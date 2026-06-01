@@ -142,6 +142,7 @@ impl LocalBatchProver {
             batch_expiration_block_num,
             transaction_logs,
             code_patch,
+            _batch_note_tree,
         ) = proposed_batch.into_parts();
 
         ProvenBatch::new_unchecked(

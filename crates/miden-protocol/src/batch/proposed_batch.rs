@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 
 use crate::account::AccountId;
 use crate::batch::note_tracker::{NoteTracker, TrackerOutput};
-use crate::batch::{BatchAccountUpdate, BatchCodePatch, BatchId};
+use crate::batch::{BatchAccountUpdate, BatchCodePatch, BatchId, BatchNoteTree};
 use crate::block::{BlockHeader, BlockNumber};
 use crate::errors::ProposedBatchError;
 use crate::note::{NoteId, NoteInclusionProof};
@@ -61,6 +61,9 @@ pub struct ProposedBatch {
     transaction_logs: TransactionLogsCollection,
     /// The merged code patch of the transactions in the batch.
     code_patch: BatchCodePatch,
+    /// The [`BatchNoteTree`] built over the batch's output notes, with note IDs packed at
+    /// contiguous leaf indices in the same order as `output_notes`.
+    batch_note_tree: BatchNoteTree,
 }
 
 impl ProposedBatch {
@@ -355,6 +358,13 @@ impl ProposedBatch {
         let code_patch = BatchCodePatch::merge(transactions.iter().map(|tx| tx.code_patch()))
             .map_err(ProposedBatchError::CodePatchMerge)?;
 
+        // Build the batch note tree over the final output notes. They are a subset of the
+        // transactions' output notes, whose number we checked above, so the tree's capacity cannot
+        // be exceeded.
+        let batch_note_tree =
+            BatchNoteTree::with_contiguous_leaves(output_notes.iter().map(Into::into))
+                .map_err(ProposedBatchError::NoteTreeRootError)?;
+
         // Compute batch ID.
         // --------------------------------------------------------------------------------------------
 
@@ -372,6 +382,7 @@ impl ProposedBatch {
             output_notes,
             transaction_logs,
             code_patch,
+            batch_note_tree,
         })
     }
 
@@ -506,6 +517,11 @@ impl ProposedBatch {
         &self.code_patch
     }
 
+    /// Returns the [`BatchNoteTree`] built over the batch's output notes.
+    pub fn batch_note_tree(&self) -> &BatchNoteTree {
+        &self.batch_note_tree
+    }
+
     /// Consumes the proposed batch and returns its underlying parts.
     #[allow(clippy::type_complexity)]
     pub fn into_parts(
@@ -522,6 +538,7 @@ impl ProposedBatch {
         BlockNumber,
         TransactionLogsCollection,
         BatchCodePatch,
+        BatchNoteTree,
     ) {
         (
             self.transactions,
@@ -535,6 +552,7 @@ impl ProposedBatch {
             self.batch_expiration_block_num,
             self.transaction_logs,
             self.code_patch,
+            self.batch_note_tree,
         )
     }
 }
