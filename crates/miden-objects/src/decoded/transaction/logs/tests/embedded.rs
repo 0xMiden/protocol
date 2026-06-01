@@ -1,5 +1,6 @@
 use alloc::vec;
 
+use miden_protocol::Word;
 use miden_protocol::batch::ProvenBatch;
 use miden_protocol::block::{BlockBody, BlockCodePatch};
 use miden_protocol::transaction::{TransactionLogError, TransactionLogsCollection};
@@ -85,6 +86,7 @@ fn logged_owners() -> (ProvenBatch, BlockBody) {
         updates,
         InputNotes::default(),
         vec![],
+        Word::empty(),
         1.into(),
         headers.clone(),
         transaction_logs.clone(),
@@ -154,6 +156,7 @@ fn checked_owners_revalidate_public_log_associations() {
         batch.account_updates().values().cloned(),
         batch.input_notes().clone(),
         batch.output_notes().to_vec(),
+        Word::empty(),
         batch.batch_expiration_block_num(),
         batch.transactions().clone(),
         TransactionLogsCollection::default(),

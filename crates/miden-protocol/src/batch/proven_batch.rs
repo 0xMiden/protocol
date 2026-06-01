@@ -40,6 +40,8 @@ pub struct ProvenBatch {
     account_updates: BTreeMap<AccountId, BatchAccountUpdate>,
     input_notes: InputNotes<InputNoteCommitment>,
     output_notes: Vec<OutputNote>,
+    /// The root of the [`BatchNoteTree`](crate::batch::BatchNoteTree) built over `output_notes`.
+    note_tree_root: Word,
     batch_expiration_block_num: BlockNumber,
     transactions: OrderedTransactionHeaders,
     transaction_logs: TransactionLogsCollection,
@@ -76,6 +78,7 @@ impl ProvenBatch {
         account_updates: impl IntoIterator<Item = BatchAccountUpdate>,
         input_notes: InputNotes<InputNoteCommitment>,
         output_notes: Vec<OutputNote>,
+        note_tree_root: Word,
         batch_expiration_block_num: BlockNumber,
         transactions: OrderedTransactionHeaders,
         transaction_logs: TransactionLogsCollection,
@@ -132,6 +135,7 @@ impl ProvenBatch {
             account_updates_by_id,
             input_notes,
             output_notes,
+            note_tree_root,
             batch_expiration_block_num,
             transactions,
             transaction_logs,
@@ -158,6 +162,7 @@ impl ProvenBatch {
         account_updates: BTreeMap<AccountId, BatchAccountUpdate>,
         input_notes: InputNotes<InputNoteCommitment>,
         output_notes: Vec<OutputNote>,
+        note_tree_root: Word,
         batch_expiration_block_num: BlockNumber,
         transactions: OrderedTransactionHeaders,
         transaction_logs: TransactionLogsCollection,
@@ -179,6 +184,7 @@ impl ProvenBatch {
             account_updates,
             input_notes,
             output_notes,
+            note_tree_root,
             batch_expiration_block_num,
             transactions,
             transaction_logs,
@@ -246,6 +252,12 @@ impl ProvenBatch {
     /// Returns the output notes supplied for this batch.
     pub fn output_notes(&self) -> &[OutputNote] {
         &self.output_notes
+    }
+
+    /// Returns the root of the [`BatchNoteTree`](crate::batch::BatchNoteTree) built over the
+    /// batch's output notes.
+    pub fn note_tree_root(&self) -> Word {
+        self.note_tree_root
     }
 
     /// Returns the [`OrderedTransactionHeaders`] included in this batch.
@@ -511,6 +523,7 @@ mod tests {
             vec![update],
             InputNotes::default(),
             Vec::new(),
+            Word::empty(),
             BlockNumber::from(2),
             transactions,
             logs,
@@ -533,6 +546,7 @@ mod tests {
             vec![update],
             InputNotes::default(),
             Vec::new(),
+            Word::empty(),
             BlockNumber::from(2),
             transactions,
             logs,
@@ -553,6 +567,7 @@ mod tests {
                 vec![private_account_update()],
                 InputNotes::default(),
                 Vec::new(),
+                Word::empty(),
                 BlockNumber::from(2),
                 transaction_headers(),
                 Default::default(),
@@ -576,6 +591,7 @@ mod tests {
             vec![update.clone(), update],
             InputNotes::default(),
             Vec::new(),
+            Word::empty(),
             BlockNumber::from(2),
             transaction_headers(),
             Default::default(),
@@ -611,6 +627,7 @@ mod tests {
             account_updates,
             InputNotes::default(),
             Vec::new(),
+            Word::empty(),
             BlockNumber::from(2),
             transaction_headers(),
             Default::default(),
@@ -641,6 +658,7 @@ mod tests {
             Vec::new(),
             InputNotes::default(),
             Vec::new(),
+            Word::empty(),
             BlockNumber::from(2),
             transaction_headers(),
             Default::default(),
@@ -663,6 +681,7 @@ mod tests {
             vec![private_account_update(), private_account_update_for(unexpected_account_id)],
             InputNotes::default(),
             Vec::new(),
+            Word::empty(),
             BlockNumber::from(2),
             transaction_headers(),
             Default::default(),
@@ -707,6 +726,7 @@ mod tests {
             vec![update],
             InputNotes::default(),
             Vec::new(),
+            Word::empty(),
             BlockNumber::from(2),
             transaction_headers(),
             Default::default(),
@@ -754,6 +774,7 @@ mod tests {
             vec![update],
             InputNotes::default(),
             Vec::new(),
+            Word::empty(),
             BlockNumber::from(2),
             transactions,
             Default::default(),
@@ -789,6 +810,7 @@ mod tests {
             vec![private_account_update()],
             InputNotes::default(),
             Vec::new(),
+            Word::empty(),
             BlockNumber::from(2),
             transactions,
             logs,
@@ -810,6 +832,7 @@ mod tests {
             vec![private_account_update()],
             InputNotes::default(),
             output_notes,
+            Word::empty(),
             BlockNumber::from(2),
             transactions,
             logs,
@@ -837,6 +860,7 @@ mod tests {
             vec![private_account_update()],
             InputNotes::default(),
             Vec::new(),
+            Word::empty(),
             BlockNumber::from(2),
             transactions,
             logs,
@@ -859,6 +883,7 @@ mod tests {
             vec![private_account_update()],
             input_notes,
             Vec::new(),
+            Word::empty(),
             BlockNumber::from(2),
             transaction_headers(),
             Default::default(),
@@ -884,6 +909,7 @@ mod tests {
             vec![private_account_update()],
             InputNotes::default(),
             vec![output_note.clone(), output_note],
+            Word::empty(),
             BlockNumber::from(2),
             transaction_headers(),
             Default::default(),
@@ -908,6 +934,7 @@ mod tests {
             vec![private_account_update()],
             input_notes,
             output_notes,
+            Word::empty(),
             BlockNumber::from(2),
             transaction_headers(),
             Default::default(),

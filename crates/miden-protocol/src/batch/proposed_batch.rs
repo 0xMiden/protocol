@@ -363,7 +363,7 @@ impl ProposedBatch {
         // be exceeded.
         let batch_note_tree =
             BatchNoteTree::with_contiguous_leaves(output_notes.iter().map(Into::into))
-                .map_err(ProposedBatchError::NoteTreeRootError)?;
+                .map_err(ProposedBatchError::BatchNoteTreeConstructionFailed)?;
 
         // Compute batch ID.
         // --------------------------------------------------------------------------------------------

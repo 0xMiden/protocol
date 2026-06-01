@@ -78,6 +78,7 @@ fn proven(proposal: &ProposedBatch) -> ProvenBatch {
             proposal.account_updates().values().cloned(),
             proposal.input_notes().clone(),
             proposal.output_notes().to_vec(),
+            proposal.batch_note_tree().root(),
             proposal.batch_expiration_block_num(),
             embedded_headers,
             embedded_logs,
@@ -122,6 +123,7 @@ fn proven_batch_rejects_changed_proposal_fields() {
     for field in [
         "reference block number",
         "reference block commitment",
+        "note tree root",
         "expiration block",
         "code patch",
     ] {
@@ -131,6 +133,7 @@ fn proven_batch_rejects_changed_proposal_fields() {
             "reference block commitment" => {
                 wire.reference_block_commitment = Some(Word::empty().into())
             },
+            "note tree root" => wire.note_tree_root = Some(Word::empty().into()),
             "expiration block" => wire.expiration_block_num.as_mut().unwrap().block_num += 1,
             "code patch" => wire.code_patch = Some((&BatchCodePatch::default()).into()),
             _ => unreachable!(),
