@@ -622,3 +622,43 @@ fn batch_kernel_rejects_too_many_notes_per_transaction() -> anyhow::Result<()> {
 
     Ok(())
 }
+
+/// An advice-map list whose length is not a multiple of its entry length is rejected.
+#[rstest]
+#[case::transaction_list(
+    |batch: &ProposedBatch| batch.id().as_word(),
+    batch_kernel::ERR_BATCH_TX_LIST_INVALID_LENGTH
+)]
+#[case::input_note_list(
+    |_: &ProposedBatch| *INPUT_NOTE_LIST_KEY,
+    batch_kernel::ERR_BATCH_NOTE_LIST_INVALID_LENGTH
+)]
+#[case::output_note_list(
+    |_: &ProposedBatch| *OUTPUT_NOTE_LIST_KEY,
+    batch_kernel::ERR_BATCH_NOTE_LIST_INVALID_LENGTH
+)]
+#[case::transaction_input_notes(
+    |batch: &ProposedBatch| batch.transactions()[0].input_notes().commitment(),
+    batch_kernel::ERR_BATCH_TX_NOTES_INVALID_LENGTH
+)]
+#[case::transaction_output_notes(
+    |batch: &ProposedBatch| batch.transactions()[0].output_notes().commitment(),
+    batch_kernel::ERR_BATCH_TX_NOTES_INVALID_LENGTH
+)]
+fn batch_kernel_rejects_list_with_partial_entry(
+    #[case] key: fn(&ProposedBatch) -> Word,
+    #[case] expected_error: MasmError,
+) -> anyhow::Result<()> {
+    let mut setup = setup_chain();
+    let batch = two_tx_batch(&mut setup)?;
+
+    let key = key(&batch);
+    let mut blob = advice_blob_for(&batch, key);
+    blob.push(Felt::from(0u32));
+    let override_advice = AdviceInputs::default().with_map([(key, blob)]);
+
+    let result = BatchExecutor::new().execute_with_advice(batch, override_advice);
+    assert_kernel_error(result, expected_error);
+
+    Ok(())
+}

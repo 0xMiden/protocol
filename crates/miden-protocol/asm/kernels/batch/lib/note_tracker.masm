@@ -20,7 +20,6 @@ use {
     NOTE_ENTRY_NUM_WORDS,
     NOTE_ENTRY_VALUE_OFFSET,
     OUTPUT_NOTES_PTR,
-    WORD_NUM_ELEMENTS,
 } from miden::batch_kernel::memory
 
 # ERRORS
@@ -43,6 +42,9 @@ const ERR_BATCH_OUTPUT_NOTE_CREATED_TWICE =
 
 const ERR_BATCH_TX_TOO_MANY_NOTES =
     "a transaction's note set contains more notes than the maximum allowed"
+
+const ERR_BATCH_TX_NOTES_INVALID_LENGTH =
+    "a transaction's note set length is not a multiple of the note entry length"
 
 const ERR_BATCH_NOTE_CONSUMED_BEFORE_CREATED =
     "an erased input note was consumed before the transaction that created it"
@@ -333,6 +335,7 @@ end
 #!   Operand stack: []
 #!
 #! Panics if:
+#! - the transaction's output-note set length is not a multiple of `NOTE_ENTRY_FELT_LEN`.
 #! - the transaction's output-note set is larger than the maximum allowed.
 #! - the piped tuples do not hash to `OUTPUT_NOTES_COMMITMENT_idx`.
 #! - [`bind_scratch_output_notes`] fails to verify.
@@ -354,18 +357,24 @@ proc process_tx_output_notes(tx_index: u32)
         # OS => [OUTPUT_NOTES_COMMITMENT_idx]
         # AS => [tx_notes_len, [tx_note_tuples]]
 
-        adv_push div.WORD_NUM_ELEMENTS
-        # OS => [num_words, OUTPUT_NOTES_COMMITMENT_idx]
+        adv_push
+        # OS => [tx_notes_len, OUTPUT_NOTES_COMMITMENT_idx]
         # AS => [[tx_note_tuples]]
 
-        dup div.NOTE_ENTRY_NUM_WORDS
-        # => [num_output_notes, num_words, OUTPUT_NOTES_COMMITMENT_idx]
+        u32assert.err=ERR_BATCH_TX_TOO_MANY_NOTES
+        u32divmod.NOTE_ENTRY_FELT_LEN
+        # => [remainder, num_output_notes, OUTPUT_NOTES_COMMITMENT_idx]
 
-        dup u32assert.err=ERR_BATCH_TX_TOO_MANY_NOTES
-        u32lte.MAX_NOTES_PER_BATCH assert.err=ERR_BATCH_TX_TOO_MANY_NOTES
-        # => [num_output_notes, num_words, OUTPUT_NOTES_COMMITMENT_idx]
+        assertz.err=ERR_BATCH_TX_NOTES_INVALID_LENGTH
+        # => [num_output_notes, OUTPUT_NOTES_COMMITMENT_idx]
 
-        movdn.5 locaddr.0 swap
+        dup u32lte.MAX_NOTES_PER_BATCH assert.err=ERR_BATCH_TX_TOO_MANY_NOTES
+        # => [num_output_notes, OUTPUT_NOTES_COMMITMENT_idx]
+
+        dup mul.NOTE_ENTRY_NUM_WORDS
+        # => [num_words, num_output_notes, OUTPUT_NOTES_COMMITMENT_idx]
+
+        swap movdn.5 locaddr.0 swap
         # => [num_words, scratch_ptr, OUTPUT_NOTES_COMMITMENT_idx, num_output_notes]
 
         exec.mem::pipe_preimage_to_memory
@@ -511,6 +520,7 @@ end
 #!   Operand stack: []
 #!
 #! Panics if:
+#! - the transaction's input-note set length is not a multiple of `NOTE_ENTRY_FELT_LEN`.
 #! - the transaction's input-note set is larger than the maximum allowed.
 #! - the piped tuples do not hash to `INPUT_NOTES_COMMITMENT_idx`.
 #! - [`bind_scratch_input_notes`] fails to verify.
@@ -533,18 +543,24 @@ proc process_tx_input_notes(tx_index: u32)
         # OS => [INPUT_NOTES_COMMITMENT_idx]
         # AS => [tx_notes_len, [tx_note_tuples]]
 
-        adv_push div.WORD_NUM_ELEMENTS
-        # OS => [num_words, INPUT_NOTES_COMMITMENT_idx]
+        adv_push
+        # OS => [tx_notes_len, INPUT_NOTES_COMMITMENT_idx]
         # AS => [[tx_note_tuples]]
 
-        dup div.NOTE_ENTRY_NUM_WORDS
-        # => [num_input_notes, num_words, INPUT_NOTES_COMMITMENT_idx]
+        u32assert.err=ERR_BATCH_TX_TOO_MANY_NOTES
+        u32divmod.NOTE_ENTRY_FELT_LEN
+        # => [remainder, num_input_notes, INPUT_NOTES_COMMITMENT_idx]
 
-        dup u32assert.err=ERR_BATCH_TX_TOO_MANY_NOTES
-        u32lte.MAX_NOTES_PER_BATCH assert.err=ERR_BATCH_TX_TOO_MANY_NOTES
-        # => [num_input_notes, num_words, INPUT_NOTES_COMMITMENT_idx]
+        assertz.err=ERR_BATCH_TX_NOTES_INVALID_LENGTH
+        # => [num_input_notes, INPUT_NOTES_COMMITMENT_idx]
 
-        movdn.5 locaddr.0 swap
+        dup u32lte.MAX_NOTES_PER_BATCH assert.err=ERR_BATCH_TX_TOO_MANY_NOTES
+        # => [num_input_notes, INPUT_NOTES_COMMITMENT_idx]
+
+        dup mul.NOTE_ENTRY_NUM_WORDS
+        # => [num_words, num_input_notes, INPUT_NOTES_COMMITMENT_idx]
+
+        swap movdn.5 locaddr.0 swap
         # => [num_words, scratch_ptr, INPUT_NOTES_COMMITMENT_idx, num_input_notes]
 
         exec.mem::pipe_preimage_to_memory

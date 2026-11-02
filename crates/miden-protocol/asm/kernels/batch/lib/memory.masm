@@ -63,10 +63,10 @@ const NUM_OUTPUT_NOTES_PTR = 2
 pub const TX_TUPLES_PTR = 4
 
 # Number of felts each transaction occupies in TX_TUPLES_PTR.
-const TX_TUPLE_FELT_LEN = 8
+pub const TX_TUPLE_FELT_LEN = 8
 
 # Number of words in a Layer 1 tuple (a TX_ID word plus an account-id word).
-pub const TX_TUPLE_NUM_WORDS = 2
+pub const TX_TUPLE_NUM_WORDS = TX_TUPLE_FELT_LEN / WORD_NUM_ELEMENTS
 
 # Base of the Layer 2 piped data region. Per transaction, 24 felts:
 #   `[INIT, FINAL, INPUT_NOTES_COMMITMENT, OUTPUT_NOTES_COMMITMENT, LOGS_COMMITMENT,
@@ -100,7 +100,7 @@ pub const INPUT_NOTES_PTR = 32772
 pub const NOTE_ENTRY_FELT_LEN = 8
 
 # Number of words in a sorted note list entry (a KEY word plus a VALUE word).
-pub const NOTE_ENTRY_NUM_WORDS = 2
+pub const NOTE_ENTRY_NUM_WORDS = NOTE_ENTRY_FELT_LEN / WORD_NUM_ELEMENTS
 
 # Offset of the VALUE word within a sorted note list entry.
 pub const NOTE_ENTRY_VALUE_OFFSET = 4
@@ -441,17 +441,21 @@ end
 #! Converts a pointer to an input-note entry (as returned by `sorted_array::find_key_value`) into
 #! its index `(input_note_ptr - INPUT_NOTES_PTR) / NOTE_ENTRY_FELT_LEN`.
 #!
+#! The pointer must point to the start of an entry within the input-note list.
+#!
 #! Inputs:  [input_note_ptr]
 #! Outputs: [input_note_idx]
 pub proc get_input_note_idx_from_ptr(input_note_ptr: ptr<InputNoteEntry>) -> u32
-    sub.INPUT_NOTES_PTR div.NOTE_ENTRY_FELT_LEN
+    sub.INPUT_NOTES_PTR u32div.NOTE_ENTRY_FELT_LEN
 end
 
-#! Converts a pointer to an output-note entry into its index
-#! `(output_note_ptr - OUTPUT_NOTES_PTR) / NOTE_ENTRY_FELT_LEN`.
+#! Converts a pointer to an output-note entry (as returned by `sorted_array::find_key_value`) into
+#! its index `(output_note_ptr - OUTPUT_NOTES_PTR) / NOTE_ENTRY_FELT_LEN`.
+#!
+#! The pointer must point to the start of an entry within the output-note list.
 #!
 #! Inputs:  [output_note_ptr]
 #! Outputs: [output_note_idx]
 pub proc get_output_note_idx_from_ptr(output_note_ptr: ptr<OutputNoteEntry>) -> u32
-    sub.OUTPUT_NOTES_PTR div.NOTE_ENTRY_FELT_LEN
+    sub.OUTPUT_NOTES_PTR u32div.NOTE_ENTRY_FELT_LEN
 end
