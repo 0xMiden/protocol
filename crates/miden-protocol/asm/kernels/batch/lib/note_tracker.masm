@@ -252,20 +252,17 @@ end
 #! - the input note it erases is not in the `ERASURE_EXPECTED` state.
 proc bind_one_output_note(verified_output_note_ptr: ptr<OutputNoteCommitments>)
     # Derive the output note's id as hash(details_commitment || metadata_commitment).
-    dup padw movup.4 mem_loadw_le
+    padw dup.4 mem_loadw_le
     # => [DETAILS, verified_output_note_ptr]
 
-    dup.4 add.NOTE_ENTRY_VALUE_OFFSET padw movup.4 mem_loadw_le
-    # => [METADATA, DETAILS, verified_output_note_ptr]
+    padw movup.8 add.NOTE_ENTRY_VALUE_OFFSET mem_loadw_le
+    # => [METADATA, DETAILS]
 
     swapw
-    # => [DETAILS, METADATA, verified_output_note_ptr]
+    # => [DETAILS, METADATA]
 
     exec.eidos::hash_double_word
-    # => [NOTE_ID, verified_output_note_ptr]   (NoteId = hash(details || metadata))
-
-    movup.4 drop
-    # => [NOTE_ID]
+    # => [NOTE_ID]   (NoteId = hash(details || metadata))
 
     # Look the note id up in the note-id-sorted output-note list and mark the entry created.
     exec.find_output_note
@@ -445,7 +442,7 @@ end
 #! - the input note was already consumed in this batch.
 proc bind_one_input_note(verified_input_note_ptr: ptr<InputNoteEntry>)
     # Look the per-transaction note up in the nullifier-sorted input-note list by its nullifier.
-    dup padw movup.4 mem_loadw_le
+    padw dup.4 mem_loadw_le
     # => [NULLIFIER, verified_input_note_ptr]
 
     exec.find_input_note
@@ -456,20 +453,17 @@ proc bind_one_input_note(verified_input_note_ptr: ptr<InputNoteEntry>)
 
     # Assert the list entry's note id equals the per-transaction note's, binding the id as well as
     # the nullifier (so an unauthenticated note cannot be matched to the wrong list entry).
-    dup add.NOTE_ENTRY_VALUE_OFFSET padw movup.4 mem_loadw_le
+    padw dup.4 add.NOTE_ENTRY_VALUE_OFFSET mem_loadw_le
     # => [CLAIMED_NOTE_ID, claimed_input_note_ptr, verified_input_note_ptr]
 
-    dup.5 add.NOTE_ENTRY_VALUE_OFFSET padw movup.4 mem_loadw_le
-    # => [VERIFIED_NOTE_ID, CLAIMED_NOTE_ID, claimed_input_note_ptr, verified_input_note_ptr]
+    padw movup.9 add.NOTE_ENTRY_VALUE_OFFSET mem_loadw_le
+    # => [VERIFIED_NOTE_ID, CLAIMED_NOTE_ID, claimed_input_note_ptr]
 
     assert_eqw.err=ERR_BATCH_INPUT_NOTE_ID_MISMATCH
-    # => [claimed_input_note_ptr, verified_input_note_ptr]
+    # => [claimed_input_note_ptr]
 
     # Enforce the erasure ordering gate (reject consume-before-create), then mark the entry
     # consumed.
-    swap drop
-    # => [claimed_input_note_ptr]
-
     exec.memory::get_input_note_idx_from_ptr
     # => [input_note_idx]
 
