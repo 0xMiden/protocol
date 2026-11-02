@@ -338,42 +338,40 @@ end
 #! - [`bind_scratch_output_notes`] fails to verify.
 @locals(8192) # MAX_NOTES_PER_BATCH * NOTE_ENTRY_FELT_LEN
 proc process_tx_output_notes(tx_index: u32)
-    dup exec.memory::get_tx_output_notes_commitment
-    # => [OUTPUT_NOTES_COMMITMENT_idx, tx_index]
+    exec.memory::get_tx_output_notes_commitment
+    # => [OUTPUT_NOTES_COMMITMENT_idx]
 
     exec.is_empty_note_set_commitment
     # => [is_empty, OUTPUT_NOTES_COMMITMENT_idx, tx_index]
 
     if.true
         # Empty commitment: the transaction has no output notes, so there is nothing to bind.
-        dropw drop
+        dropw
     else
         # Pipe this transaction's output-note tuples into the scratch region, asserting their
         # sequential hash equals OUTPUT_NOTES_COMMITMENT_idx.
-        locaddr.0 movdn.4
-        # => [OUTPUT_NOTES_COMMITMENT_idx, scratch_ptr, tx_index]
-
         adv.push_mapvaln
-        # OS => [OUTPUT_NOTES_COMMITMENT_idx, scratch_ptr, tx_index]
+        # OS => [OUTPUT_NOTES_COMMITMENT_idx]
         # AS => [tx_notes_len, [tx_note_tuples]]
 
         adv_push div.WORD_NUM_ELEMENTS
-        # OS => [num_words, OUTPUT_NOTES_COMMITMENT_idx, scratch_ptr, tx_index]
+        # OS => [num_words, OUTPUT_NOTES_COMMITMENT_idx]
         # AS => [[tx_note_tuples]]
 
-        dup div.NOTE_ENTRY_NUM_WORDS u32assert.err=ERR_BATCH_TX_TOO_MANY_NOTES
+        dup div.NOTE_ENTRY_NUM_WORDS
+        # => [num_output_notes, num_words, OUTPUT_NOTES_COMMITMENT_idx]
+
+        dup u32assert.err=ERR_BATCH_TX_TOO_MANY_NOTES
         u32lte.MAX_NOTES_PER_BATCH assert.err=ERR_BATCH_TX_TOO_MANY_NOTES
-        movup.5 swap
+        # => [num_output_notes, num_words, OUTPUT_NOTES_COMMITMENT_idx]
+
+        movdn.5 locaddr.0 swap
+        # => [num_words, scratch_ptr, OUTPUT_NOTES_COMMITMENT_idx, num_output_notes]
+
         exec.mem::pipe_preimage_to_memory
-        # => [end_ptr, tx_index]
-        # num_notes = (end_ptr - scratch base) / felts-per-entry.
-        locaddr.0 sub div.NOTE_ENTRY_FELT_LEN
-        # => [num_output_notes, tx_index]
+        # => [end_ptr, num_output_notes]
 
-        swap drop
-        # => [num_output_notes]
-
-        locaddr.0 swap
+        drop locaddr.0 swap
         # => [num_output_notes, scratch_ptr]
 
         exec.bind_scratch_output_notes
@@ -518,43 +516,41 @@ end
 #! - [`bind_scratch_input_notes`] fails to verify.
 @locals(8192) # MAX_NOTES_PER_BATCH * NOTE_ENTRY_FELT_LEN
 proc process_tx_input_notes(tx_index: u32)
-    dup exec.memory::get_tx_input_notes_commitment
-    # => [INPUT_NOTES_COMMITMENT_idx, tx_index]
+    exec.memory::get_tx_input_notes_commitment
+    # => [INPUT_NOTES_COMMITMENT_idx]
 
     exec.is_empty_note_set_commitment
     # => [is_empty, INPUT_NOTES_COMMITMENT_idx, tx_index]
 
     if.true
         # Empty commitment: the transaction has no input notes, so there is nothing to bind.
-        dropw drop
+        dropw
     else
         # Pipe this transaction's input-note tuples into the scratch region, asserting their
         # sequential hash equals INPUT_NOTES_COMMITMENT_idx (so the tuples are exactly the committed
         # ones).
-        locaddr.0 movdn.4
-        # => [INPUT_NOTES_COMMITMENT_idx, scratch_ptr, tx_index]
-
         adv.push_mapvaln
-        # OS => [INPUT_NOTES_COMMITMENT_idx, scratch_ptr, tx_index]
+        # OS => [INPUT_NOTES_COMMITMENT_idx]
         # AS => [tx_notes_len, [tx_note_tuples]]
 
         adv_push div.WORD_NUM_ELEMENTS
-        # OS => [num_words, INPUT_NOTES_COMMITMENT_idx, scratch_ptr, tx_index]
+        # OS => [num_words, INPUT_NOTES_COMMITMENT_idx]
         # AS => [[tx_note_tuples]]
 
-        dup div.NOTE_ENTRY_NUM_WORDS u32assert.err=ERR_BATCH_TX_TOO_MANY_NOTES
+        dup div.NOTE_ENTRY_NUM_WORDS
+        # => [num_input_notes, num_words, INPUT_NOTES_COMMITMENT_idx]
+
+        dup u32assert.err=ERR_BATCH_TX_TOO_MANY_NOTES
         u32lte.MAX_NOTES_PER_BATCH assert.err=ERR_BATCH_TX_TOO_MANY_NOTES
-        movup.5 swap
+        # => [num_input_notes, num_words, INPUT_NOTES_COMMITMENT_idx]
+
+        movdn.5 locaddr.0 swap
+        # => [num_words, scratch_ptr, INPUT_NOTES_COMMITMENT_idx, num_input_notes]
+
         exec.mem::pipe_preimage_to_memory
-        # => [end_ptr, tx_index]
-        # num_notes = (end_ptr - scratch base) / felts-per-entry.
-        locaddr.0 sub div.NOTE_ENTRY_FELT_LEN
-        # => [num_input_notes, tx_index]
+        # => [end_ptr, num_input_notes]
 
-        swap drop
-        # => [num_input_notes]
-
-        locaddr.0 swap
+        drop locaddr.0 swap
         # => [num_input_notes, scratch_ptr]
 
         exec.bind_scratch_input_notes
