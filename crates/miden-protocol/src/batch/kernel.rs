@@ -149,19 +149,11 @@ impl BatchKernel {
             }
 
             // Layer 3b: per-tx OUTPUT_NOTES_COMMITMENT -> [DETAILS_COMMITMENT,
-            // METADATA_COMMITMENT] tuples. Mirrors `OutputNotes::commitment`; the kernel derives
-            // each output NoteId as `hash(details_commitment || metadata_commitment)`.
-            let output_notes_commitment = tx.output_notes().commitment();
-            if !tx.output_notes().is_empty() {
-                let mut preimage_data =
-                    Vec::with_capacity(tx.output_notes().num_notes() * FELTS_PER_NOTE_ENTRY);
-                for note in tx.output_notes().iter() {
-                    preimage_data
-                        .extend_from_slice(note.details_commitment().as_word().as_elements());
-                    preimage_data.extend_from_slice(note.metadata().to_commitment().as_elements());
-                    output_list.push(note.id());
-                }
-                map_entries.push((output_notes_commitment, preimage_data));
+            // METADATA_COMMITMENT] tuples.
+            let output_notes = tx.output_notes();
+            if !output_notes.is_empty() {
+                map_entries.push((output_notes.commitment(), output_notes.to_elements()));
+                output_list.extend(output_notes.iter().map(|note| note.id()));
             }
         }
 
