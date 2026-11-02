@@ -42,11 +42,15 @@ proc assert_all_output_notes_created()
         # => [is_created, output_note_idx]
 
         assert.err=ERR_BATCH_OUTPUT_NOTE_NOT_CREATED
+        # => [output_note_idx]
 
         dup neq.0
         # => [should_loop, output_note_idx]
     end
+    # => [output_note_idx]
+
     drop
+    # => []
 end
 
 # INPUT NOTES COMMITMENT
@@ -120,7 +124,10 @@ end
 #! Outputs:
 #!   Operand stack: [BLOCK_LO', BLOCK_HI', CV', input_note_idx + 1]
 proc process_input_entry(state: eidos::State, input_note_idx: u32) -> (eidos::State, u32)
-    # Absorb the entry unless it was erased (created-and-consumed in this batch).
+    # Absorb the entry unless it was erased (created-and-consumed in this batch). The entry cannot be
+    # in the ERASURE_EXPECTED state here: it was consumed (asserted by
+    # `assert_all_input_notes_consumed`), consuming an entry asserts it is not ERASURE_EXPECTED, and
+    # no entry enters that state after setup.
     dup.12 exec.memory::get_input_note_erasure_state
     # => [erasure_state, BLOCK_LO, BLOCK_HI, CV, input_note_idx]
 

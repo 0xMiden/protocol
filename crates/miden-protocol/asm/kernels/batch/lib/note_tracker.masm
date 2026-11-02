@@ -172,11 +172,13 @@ proc cross_reference_one_input(input_note_idx: u32)
     dup exec.memory::get_input_note_id
     # => [NOTE_ID, input_note_idx]
 
+    # An empty note id marks an authenticated note, which no output note of the batch can erase.
     exec.word::testz
-    # => [is_empty, NOTE_ID, input_note_idx]
+    # => [is_authenticated, NOTE_ID, input_note_idx]
 
     if.true
         dropw drop
+        # => []
     else
         exec.find_output_note
         # => [is_found, output_note_ptr, input_note_idx]
@@ -192,6 +194,7 @@ proc cross_reference_one_input(input_note_idx: u32)
             # => []
         else
             drop drop
+            # => []
         end
     end
 end
@@ -212,11 +215,15 @@ proc cross_reference_erasure()
         # => [input_note_idx]
 
         dup exec.cross_reference_one_input
+        # => [input_note_idx]
 
         dup neq.0
         # => [should_loop, input_note_idx]
     end
+    # => [input_note_idx]
+
     drop
+    # => []
 end
 
 # PER-TRANSACTION OUTPUT NOTES
@@ -287,7 +294,7 @@ proc bind_one_output_note(verified_output_note_ptr: ptr<OutputNoteCommitments>)
     # => [DETAILS, METADATA]
 
     exec.eidos::hash_double_word
-    # => [NOTE_ID]   (NoteId = hash(details || metadata))
+    # => [NOTE_ID]
 
     # Look the note id up in the note-id-sorted output-note list and mark the entry created.
     exec.find_output_note
@@ -309,40 +316,49 @@ proc bind_one_output_note(verified_output_note_ptr: ptr<OutputNoteCommitments>)
 
     if.true
         exec.mark_input_note_erased
+        # => []
     else
         drop
+        # => []
     end
 end
 
-#! Binds all of the transaction's output notes staged in the scratch space at `scratch_ptr` (see
-#! [`bind_scratch_input_notes`] for the scratch layout).
+#! Binds all of the transaction's output notes, given as the `(DETAILS_COMMITMENT,
+#! METADATA_COMMITMENT)` tuples at `tx_output_notes_ptr`.
 #!
-#! Inputs:  [num_output_notes, scratch_ptr]
+#! Output note `tx_output_note_idx` is the tuple at
+#! `tx_output_notes_ptr + tx_output_note_idx * TX_OUTPUT_NOTE_TUPLE_FELT_LEN`.
+#!
+#! Inputs:  [num_output_notes, tx_output_notes_ptr]
 #! Outputs: []
 #!
 #! Panics if:
 #! - [`bind_one_output_note`] fails to verify any of them.
-proc bind_scratch_output_notes(
+proc bind_tx_output_notes(
     num_output_notes: u32,
-    scratch_ptr: ptr<OutputNoteCommitments>
+    tx_output_notes_ptr: ptr<OutputNoteCommitments>
 )
-    # => [num_output_notes, scratch_ptr]
+    # => [num_output_notes, tx_output_notes_ptr]
 
     # Iterate from num_output_notes - 1 down to 0.
     dup neq.0
     while.true
         sub.1
-        # => [scratch_idx, scratch_ptr]
+        # => [tx_output_note_idx, tx_output_notes_ptr]
 
         dup mul.TX_OUTPUT_NOTE_TUPLE_FELT_LEN dup.2 add
-        # => [verified_output_note_ptr, scratch_idx, scratch_ptr]
+        # => [verified_output_note_ptr, tx_output_note_idx, tx_output_notes_ptr]
 
         exec.bind_one_output_note
+        # => [tx_output_note_idx, tx_output_notes_ptr]
 
         dup neq.0
-        # => [should_loop, scratch_idx, scratch_ptr]
+        # => [should_loop, tx_output_note_idx, tx_output_notes_ptr]
     end
+    # => [tx_output_note_idx, tx_output_notes_ptr]
+
     drop drop
+    # => []
 end
 
 #! Verifies transaction `tx_index`'s `OUTPUT_NOTES_COMMITMENT_idx` against its piped
@@ -360,20 +376,21 @@ end
 #! - the transaction's output-note set length is not a multiple of `TX_OUTPUT_NOTE_TUPLE_FELT_LEN`.
 #! - the transaction's output-note set is larger than the maximum allowed.
 #! - the piped tuples do not hash to `OUTPUT_NOTES_COMMITMENT_idx`.
-#! - [`bind_scratch_output_notes`] fails to verify.
+#! - [`bind_tx_output_notes`] fails to verify.
 @locals(8192) # MAX_OUTPUT_NOTES_PER_TX * TX_OUTPUT_NOTE_TUPLE_FELT_LEN
 proc process_tx_output_notes(tx_index: u32)
     exec.memory::get_tx_output_notes_commitment
     # => [OUTPUT_NOTES_COMMITMENT_idx]
 
     exec.is_empty_note_set_commitment
-    # => [is_empty, OUTPUT_NOTES_COMMITMENT_idx, tx_index]
+    # => [is_empty, OUTPUT_NOTES_COMMITMENT_idx]
 
     if.true
         # Empty commitment: the transaction has no output notes, so there is nothing to bind.
         dropw
+        # => []
     else
-        # Pipe this transaction's output-note tuples into the scratch region, asserting their
+        # Pipe this transaction's output-note tuples into procedure-local memory, asserting their
         # sequential hash equals OUTPUT_NOTES_COMMITMENT_idx.
         adv.push_mapvaln
         # OS => [OUTPUT_NOTES_COMMITMENT_idx]
@@ -397,15 +414,16 @@ proc process_tx_output_notes(tx_index: u32)
         # => [num_words, num_output_notes, OUTPUT_NOTES_COMMITMENT_idx]
 
         swap movdn.5 locaddr.0 swap
-        # => [num_words, scratch_ptr, OUTPUT_NOTES_COMMITMENT_idx, num_output_notes]
+        # => [num_words, tx_output_notes_ptr, OUTPUT_NOTES_COMMITMENT_idx, num_output_notes]
 
         exec.mem::pipe_preimage_to_memory
         # => [end_ptr, num_output_notes]
 
         drop locaddr.0 swap
-        # => [num_output_notes, scratch_ptr]
+        # => [num_output_notes, tx_output_notes_ptr]
 
-        exec.bind_scratch_output_notes
+        exec.bind_tx_output_notes
+        # => []
     end
 end
 
@@ -497,35 +515,39 @@ proc bind_one_input_note(verified_input_note_ptr: ptr<InputNoteEntry>)
     exec.mark_input_note_consumed
 end
 
-#! Binds all of the transaction's input notes staged in the scratch space at `scratch_ptr`.
+#! Binds all of the transaction's input notes, given as the `(NULLIFIER, NOTE_ID_OR_EMPTY)` tuples
+#! at `tx_input_notes_ptr`.
 #!
-#! The scratch space is the caller's procedure-local memory; it holds the current transaction's
-#! note tuples piped from the advice provider. Entry `scratch_idx` is the 8 felts at
-#! `scratch_ptr + scratch_idx * TX_INPUT_NOTE_TUPLE_FELT_LEN`.
+#! Input note `tx_input_note_idx` is the tuple at
+#! `tx_input_notes_ptr + tx_input_note_idx * TX_INPUT_NOTE_TUPLE_FELT_LEN`.
 #!
-#! Inputs:  [num_input_notes, scratch_ptr]
+#! Inputs:  [num_input_notes, tx_input_notes_ptr]
 #! Outputs: []
 #!
 #! Panics if:
 #! - [`bind_one_input_note`] fails to verify any of them.
-proc bind_scratch_input_notes(num_input_notes: u32, scratch_ptr: ptr<InputNoteEntry>)
-    # => [num_input_notes, scratch_ptr]
+proc bind_tx_input_notes(num_input_notes: u32, tx_input_notes_ptr: ptr<InputNoteEntry>)
+    # => [num_input_notes, tx_input_notes_ptr]
 
     # Iterate from num_input_notes - 1 down to 0.
     dup neq.0
     while.true
         sub.1
-        # => [scratch_idx, scratch_ptr]
+        # => [tx_input_note_idx, tx_input_notes_ptr]
 
         dup mul.TX_INPUT_NOTE_TUPLE_FELT_LEN dup.2 add
-        # => [verified_input_note_ptr, scratch_idx, scratch_ptr]
+        # => [verified_input_note_ptr, tx_input_note_idx, tx_input_notes_ptr]
 
         exec.bind_one_input_note
+        # => [tx_input_note_idx, tx_input_notes_ptr]
 
         dup neq.0
-        # => [should_loop, scratch_idx, scratch_ptr]
+        # => [should_loop, tx_input_note_idx, tx_input_notes_ptr]
     end
+    # => [tx_input_note_idx, tx_input_notes_ptr]
+
     drop drop
+    # => []
 end
 
 #! Verifies transaction `tx_index`'s `INPUT_NOTES_COMMITMENT_idx` against its piped
@@ -543,20 +565,21 @@ end
 #! - the transaction's input-note set length is not a multiple of `TX_INPUT_NOTE_TUPLE_FELT_LEN`.
 #! - the transaction's input-note set is larger than the maximum allowed.
 #! - the piped tuples do not hash to `INPUT_NOTES_COMMITMENT_idx`.
-#! - [`bind_scratch_input_notes`] fails to verify.
+#! - [`bind_tx_input_notes`] fails to verify.
 @locals(8192) # MAX_INPUT_NOTES_PER_TX * TX_INPUT_NOTE_TUPLE_FELT_LEN
 proc process_tx_input_notes(tx_index: u32)
     exec.memory::get_tx_input_notes_commitment
     # => [INPUT_NOTES_COMMITMENT_idx]
 
     exec.is_empty_note_set_commitment
-    # => [is_empty, INPUT_NOTES_COMMITMENT_idx, tx_index]
+    # => [is_empty, INPUT_NOTES_COMMITMENT_idx]
 
     if.true
         # Empty commitment: the transaction has no input notes, so there is nothing to bind.
         dropw
+        # => []
     else
-        # Pipe this transaction's input-note tuples into the scratch region, asserting their
+        # Pipe this transaction's input-note tuples into procedure-local memory, asserting their
         # sequential hash equals INPUT_NOTES_COMMITMENT_idx (so the tuples are exactly the committed
         # ones).
         adv.push_mapvaln
@@ -581,15 +604,16 @@ proc process_tx_input_notes(tx_index: u32)
         # => [num_words, num_input_notes, INPUT_NOTES_COMMITMENT_idx]
 
         swap movdn.5 locaddr.0 swap
-        # => [num_words, scratch_ptr, INPUT_NOTES_COMMITMENT_idx, num_input_notes]
+        # => [num_words, tx_input_notes_ptr, INPUT_NOTES_COMMITMENT_idx, num_input_notes]
 
         exec.mem::pipe_preimage_to_memory
         # => [end_ptr, num_input_notes]
 
         drop locaddr.0 swap
-        # => [num_input_notes, scratch_ptr]
+        # => [num_input_notes, tx_input_notes_ptr]
 
-        exec.bind_scratch_input_notes
+        exec.bind_tx_input_notes
+        # => []
     end
 end
 
@@ -621,12 +645,18 @@ proc bind_per_tx_notes()
     while.true
         dup exec.process_tx_input_notes
         dup exec.process_tx_output_notes
+        # => [tx_index, num_transactions]
 
         add.1
+        # => [tx_index + 1, num_transactions]
+
         dup.1 dup.1 neq
-        # => [should_loop, tx_index, num_transactions]
+        # => [should_loop, tx_index + 1, num_transactions]
     end
+    # => [num_transactions, num_transactions]
+
     drop drop
+    # => []
 end
 
 # NOTE TRACKING

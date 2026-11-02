@@ -197,6 +197,7 @@ proc prepare_input_note_list()
     # => [input_notes_ptr, input_notes_end_ptr]
 
     drop drop
+    # => []
 end
 
 #! Loads and verifies the note-id-sorted output-note list into [`memory::OUTPUT_NOTES_PTR`].
@@ -226,6 +227,7 @@ proc prepare_output_note_list()
     # => [output_notes_ptr, output_notes_end_ptr]
 
     drop drop
+    # => []
 end
 
 # PROLOGUE
@@ -307,6 +309,7 @@ pub proc prepare_batch(batch_id: BatchId)
     # => [end_ptr]
 
     drop
+    # => []
 
     # Layer 2: for each transaction, pipe + verify its header.
     # ---------------------------------------------------------------------------------------------
@@ -343,12 +346,15 @@ pub proc prepare_batch(batch_id: BatchId)
         # => [end_ptr, tx_index]
 
         drop
+        # => [tx_index]
 
         dup neq.0
         # => [should_loop, tx_index]
     end
+    # => [tx_index]
 
     drop
+    # => []
 
     # Note lists: load the sorted note lists and assert each is strictly sorted by its key.
     # ---------------------------------------------------------------------------------------------
