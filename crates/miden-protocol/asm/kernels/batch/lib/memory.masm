@@ -176,7 +176,7 @@ type OutputNoteFlags = struct {
 # =================================================================================================
 
 # Maximum number of transactions in a batch. The Layer 1/2 piped-data regions are sized to hold
-# exactly this many transactions.
+# exactly this many transactions. Equals `ProposedBatch::MAX_TRANSACTIONS` in `src/batch`.
 pub const MAX_TRANSACTIONS_PER_BATCH = 1024
 
 # Maximum number of entries in a sorted note list and in a single transaction's note set. The

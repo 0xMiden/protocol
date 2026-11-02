@@ -21,7 +21,6 @@ use miden_protocol::{
     Felt,
     MAX_INPUT_NOTES_PER_BATCH,
     MAX_OUTPUT_NOTES_PER_BATCH,
-    MAX_TRANSACTIONS_PER_BATCH,
     MIN_PROOF_SECURITY_LEVEL,
     PROTOCOL_PROOF_HASH,
     WORD_SIZE,
@@ -403,47 +402,6 @@ fn batch_kernel_rejects_invalid_tx_header_length() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// A batch with more transactions than the kernel's per-transaction regions can hold is rejected
-/// before the kernel runs.
-#[test]
-fn batch_executor_rejects_too_many_transactions() -> anyhow::Result<()> {
-    let TestSetup { chain, account1, .. } = setup_chain();
-    let block1 = chain.block_header(1);
-
-    // Chain the transactions against a single account: each one picks up where the previous left
-    // off, so they merge into one account update and stay under `MAX_ACCOUNTS_PER_BATCH`.
-    let num_transactions = MAX_TRANSACTIONS_PER_BATCH + 1;
-    let mut transactions = Vec::with_capacity(num_transactions);
-    let mut state_commitment = Word::empty();
-    for i in 0..num_transactions {
-        let next_state_commitment = Word::from([i as u32 + 1, 0, 0, 0]);
-        transactions.push(Arc::new(
-            MockProvenTxBuilder::with_account(
-                account1.id(),
-                state_commitment,
-                next_state_commitment,
-            )
-            .reference_block(&block1)
-            .build()?,
-        ));
-        state_commitment = next_state_commitment;
-    }
-
-    let batch = ProposedBatch::new_unverified(
-        transactions,
-        block1,
-        chain.latest_partial_blockchain(),
-        BTreeMap::default(),
-    )?;
-
-    let err = BatchExecutor::new()
-        .execute(batch)
-        .expect_err("expected the batch execution to reject the oversized transaction list");
-    assert_matches!(err, ProvenBatchError::TooManyTransactions(count) if count == num_transactions);
-
-    Ok(())
-}
-
 // GLOBAL NOTE LIST BINDING NEGATIVE TESTS
 // ================================================================================================
 //
@@ -630,8 +588,8 @@ fn batch_kernel_rejects_oversized_output_note_list() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// A layer-1 tuple list longer than `MAX_TRANSACTIONS_PER_BATCH` is rejected before it is piped
-/// and hash-checked against `BATCH_ID`.
+/// A layer-1 tuple list longer than `ProposedBatch::MAX_TRANSACTIONS` is rejected before it is
+/// piped and hash-checked against `BATCH_ID`.
 #[test]
 fn batch_kernel_rejects_too_many_transactions() -> anyhow::Result<()> {
     let mut setup = setup_chain();
@@ -639,7 +597,7 @@ fn batch_kernel_rejects_too_many_transactions() -> anyhow::Result<()> {
 
     // A layer-1 `(tx_id, account_id)` tuple is 8 felts.
     const FELTS_PER_TX_TUPLE: usize = 2 * WORD_SIZE;
-    let blob = vec![Felt::from(0u32); (MAX_TRANSACTIONS_PER_BATCH + 1) * FELTS_PER_TX_TUPLE];
+    let blob = vec![Felt::from(0u32); (ProposedBatch::MAX_TRANSACTIONS + 1) * FELTS_PER_TX_TUPLE];
     let override_advice = AdviceInputs::default().with_map([(batch.id().as_word(), blob)]);
 
     let result = BatchExecutor::new().execute_with_advice(batch, override_advice);

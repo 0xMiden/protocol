@@ -11,15 +11,7 @@ use crate::transaction::{OrderedTransactionHeaders, TransactionCommitments};
 use crate::utils::serde::Deserializable;
 use crate::utils::sync::LazyLock;
 use crate::vm::{AdviceInputs, Package, Program, ProgramInfo, StackInputs};
-use crate::{
-    DoubleWord,
-    Felt,
-    MAX_INPUT_NOTES_PER_BATCH,
-    MAX_OUTPUT_NOTES_PER_BATCH,
-    MAX_TRANSACTIONS_PER_BATCH,
-    WORD_SIZE,
-    Word,
-};
+use crate::{DoubleWord, Felt, WORD_SIZE, Word};
 
 // CONSTANTS
 // ================================================================================================
@@ -89,43 +81,13 @@ impl BatchKernel {
         (stack_inputs, advice_inputs)
     }
 
-    /// Rejects a [`ProposedBatch`] the batch kernel cannot prove.
+    /// Rejects a [`ProposedBatch`] the batch kernel cannot prove yet.
     ///
-    /// The batch must fit the kernel's fixed-size memory regions, so it can hold at most
-    /// [`MAX_TRANSACTIONS_PER_BATCH`] transactions.
-    ///
-    /// Two of the checks cover temporary limitations:
-    /// - Authenticated input notes (converted from unauthenticated via inclusion proof). The kernel
-    ///   reconstructs their commitment from per-transaction `(NULLIFIER, NOTE_ID)` tuples, whereas
-    ///   the batch commits `(NULLIFIER, EMPTY)` for such notes, so the two commitments diverge.
-    /// - Pre-erasure note union exceeding `MAX_INPUT_NOTES_PER_BATCH` / `MAX_OUTPUT_NOTES_PER_BATCH`.
-    ///   The kernel stores the pre-erasure lists in fixed-size regions, so it rejects such batches
-    ///   even when valid post-erasure. Tracked in
-    ///   <https://github.com/0xMiden/protocol/issues/3184>.
+    /// Authenticated input notes (converted from unauthenticated via inclusion proof) are not yet
+    /// supported. The kernel reconstructs their commitment from per-transaction
+    /// `(NULLIFIER, NOTE_ID)` tuples, whereas the batch commits `(NULLIFIER, EMPTY)` for such
+    /// notes, so the two commitments diverge.
     pub fn ensure_supported(proposed_batch: &ProposedBatch) -> Result<(), ProvenBatchError> {
-        let num_transactions = proposed_batch.transactions().len();
-        if num_transactions > MAX_TRANSACTIONS_PER_BATCH {
-            return Err(ProvenBatchError::TooManyTransactions(num_transactions));
-        }
-
-        // The pre-erasure note unions must fit the kernel's fixed-size note regions.
-        let num_input_notes = proposed_batch
-            .transactions()
-            .iter()
-            .map(|tx| usize::from(tx.input_notes().num_notes()))
-            .sum();
-        if num_input_notes > MAX_INPUT_NOTES_PER_BATCH {
-            return Err(ProvenBatchError::TooManyPreErasureInputNotes(num_input_notes));
-        }
-        let num_output_notes = proposed_batch
-            .transactions()
-            .iter()
-            .map(|tx| tx.output_notes().num_notes())
-            .sum();
-        if num_output_notes > MAX_OUTPUT_NOTES_PER_BATCH {
-            return Err(ProvenBatchError::TooManyPreErasureOutputNotes(num_output_notes));
-        }
-
         // An input note that some transaction consumed as unauthenticated but which the batch
         // authenticated (header erased to the `(NULLIFIER, EMPTY)` form) is not yet supported.
         // Erased notes are absent from `input_notes()`, so they are not flagged.

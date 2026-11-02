@@ -40,7 +40,7 @@ use crate::account::{
 };
 use crate::address::AddressType;
 use crate::asset::AssetClass;
-use crate::batch::{BatchId, BatchOutputs};
+use crate::batch::{BatchId, BatchOutputs, ProposedBatch};
 use crate::block::code_tree::CodeTreeRoot;
 use crate::block::{BlockNumber, ValidatorConfig};
 use crate::code::ProcedureRoot;
@@ -66,7 +66,6 @@ use crate::{
     MAX_INPUT_NOTES_PER_TX,
     MAX_NOTE_STORAGE_ITEMS,
     MAX_OUTPUT_NOTES_PER_TX,
-    MAX_TRANSACTIONS_PER_BATCH,
     NOTE_MAX_SIZE,
 };
 
@@ -1390,6 +1389,12 @@ pub enum ProposedBatchError {
     TooManyAccountUpdates(usize),
 
     #[error(
+        "transaction batch has {0} transactions but at most {max} are allowed",
+        max = ProposedBatch::MAX_TRANSACTIONS
+    )]
+    TooManyTransactions(usize),
+
+    #[error(
         "transaction {transaction_id} expires at block number {transaction_expiration_num} which is not greater than the number of the batch's reference block {reference_block_num}"
     )]
     ExpiredTransaction {
@@ -1572,16 +1577,6 @@ pub enum ProvenBatchError {
         "input note {0} is authenticated within the batch, which the batch kernel does not yet support (see the note-authentication TODO in asm/kernels/batch/main.masm)"
     )]
     UnsupportedInBatchAuthenticatedNote(Nullifier),
-    #[error(
-        "batch has {0} pre-erasure input notes but the batch kernel temporarily supports at most {MAX_INPUT_NOTES_PER_BATCH} (see https://github.com/0xMiden/protocol/issues/3184)"
-    )]
-    TooManyPreErasureInputNotes(usize),
-    #[error(
-        "batch has {0} pre-erasure output notes but the batch kernel temporarily supports at most {MAX_OUTPUT_NOTES_PER_BATCH} (see https://github.com/0xMiden/protocol/issues/3184)"
-    )]
-    TooManyPreErasureOutputNotes(usize),
-    #[error("batch has {0} transactions but at most {MAX_TRANSACTIONS_PER_BATCH} are allowed")]
-    TooManyTransactions(usize),
 }
 
 // BATCH OUTPUT ERROR
