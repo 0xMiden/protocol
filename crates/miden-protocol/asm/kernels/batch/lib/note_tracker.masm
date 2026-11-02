@@ -15,12 +15,40 @@ use {
     ERASED,
     ERASURE_EXPECTED,
     INPUT_NOTES_PTR,
-    MAX_NOTES_PER_BATCH,
-    NOTE_ENTRY_FELT_LEN,
-    NOTE_ENTRY_NUM_WORDS,
-    NOTE_ENTRY_VALUE_OFFSET,
     OUTPUT_NOTES_PTR,
+    WORD_NUM_ELEMENTS,
 } from miden::batch_kernel::memory
+
+# CONSTANTS
+# =================================================================================================
+
+# Maximum number of input notes a transaction can consume. Equals `MAX_INPUT_NOTES_PER_TX` in
+# `src/constants.rs`.
+const MAX_INPUT_NOTES_PER_TX = 1024
+
+# Maximum number of output notes a transaction can create. Equals `MAX_OUTPUT_NOTES_PER_TX` in
+# `src/constants.rs`.
+const MAX_OUTPUT_NOTES_PER_TX = 1024
+
+# Number of felts per note in a transaction's INPUT_NOTES_COMMITMENT preimage:
+#   `[NULLIFIER, NOTE_ID_OR_EMPTY]`.
+const TX_INPUT_NOTE_TUPLE_FELT_LEN = 8
+
+# Number of words per note in a transaction's INPUT_NOTES_COMMITMENT preimage.
+const TX_INPUT_NOTE_TUPLE_NUM_WORDS = TX_INPUT_NOTE_TUPLE_FELT_LEN / WORD_NUM_ELEMENTS
+
+# Felt offset of the NOTE_ID_OR_EMPTY word within a transaction input note tuple.
+const TX_INPUT_NOTE_TUPLE_NOTE_ID_OFFSET = 4
+
+# Number of felts per note in a transaction's OUTPUT_NOTES_COMMITMENT preimage:
+#   `[DETAILS_COMMITMENT, METADATA_COMMITMENT]`.
+const TX_OUTPUT_NOTE_TUPLE_FELT_LEN = 8
+
+# Number of words per note in a transaction's OUTPUT_NOTES_COMMITMENT preimage.
+const TX_OUTPUT_NOTE_TUPLE_NUM_WORDS = TX_OUTPUT_NOTE_TUPLE_FELT_LEN / WORD_NUM_ELEMENTS
+
+# Felt offset of the METADATA_COMMITMENT word within a transaction output note tuple.
+const TX_OUTPUT_NOTE_TUPLE_METADATA_OFFSET = 4
 
 # ERRORS
 # =================================================================================================
@@ -141,10 +169,7 @@ end
 #! Inputs:  [input_note_idx]
 #! Outputs: []
 proc cross_reference_one_input(input_note_idx: u32)
-    dup exec.memory::get_input_note_entry_ptr add.NOTE_ENTRY_VALUE_OFFSET
-    # => [note_id_ptr, input_note_idx]
-
-    padw movup.4 mem_loadw_le
+    dup exec.memory::get_input_note_id
     # => [NOTE_ID, input_note_idx]
 
     exec.word::testz
@@ -255,7 +280,7 @@ proc bind_one_output_note(verified_output_note_ptr: ptr<OutputNoteCommitments>)
     padw dup.4 mem_loadw_le
     # => [DETAILS, verified_output_note_ptr]
 
-    padw movup.8 add.NOTE_ENTRY_VALUE_OFFSET mem_loadw_le
+    padw movup.8 add.TX_OUTPUT_NOTE_TUPLE_METADATA_OFFSET mem_loadw_le
     # => [METADATA, DETAILS]
 
     swapw
@@ -309,7 +334,7 @@ proc bind_scratch_output_notes(
         sub.1
         # => [scratch_idx, scratch_ptr]
 
-        dup mul.NOTE_ENTRY_FELT_LEN dup.2 add
+        dup mul.TX_OUTPUT_NOTE_TUPLE_FELT_LEN dup.2 add
         # => [verified_output_note_ptr, scratch_idx, scratch_ptr]
 
         exec.bind_one_output_note
@@ -332,11 +357,11 @@ end
 #!   Operand stack: []
 #!
 #! Panics if:
-#! - the transaction's output-note set length is not a multiple of `NOTE_ENTRY_FELT_LEN`.
+#! - the transaction's output-note set length is not a multiple of `TX_OUTPUT_NOTE_TUPLE_FELT_LEN`.
 #! - the transaction's output-note set is larger than the maximum allowed.
 #! - the piped tuples do not hash to `OUTPUT_NOTES_COMMITMENT_idx`.
 #! - [`bind_scratch_output_notes`] fails to verify.
-@locals(8192) # MAX_NOTES_PER_BATCH * NOTE_ENTRY_FELT_LEN
+@locals(8192) # MAX_OUTPUT_NOTES_PER_TX * TX_OUTPUT_NOTE_TUPLE_FELT_LEN
 proc process_tx_output_notes(tx_index: u32)
     exec.memory::get_tx_output_notes_commitment
     # => [OUTPUT_NOTES_COMMITMENT_idx]
@@ -359,16 +384,16 @@ proc process_tx_output_notes(tx_index: u32)
         # AS => [[tx_note_tuples]]
 
         u32assert.err=ERR_BATCH_TX_TOO_MANY_NOTES
-        u32divmod.NOTE_ENTRY_FELT_LEN
+        u32divmod.TX_OUTPUT_NOTE_TUPLE_FELT_LEN
         # => [remainder, num_output_notes, OUTPUT_NOTES_COMMITMENT_idx]
 
         assertz.err=ERR_BATCH_TX_NOTES_INVALID_LENGTH
         # => [num_output_notes, OUTPUT_NOTES_COMMITMENT_idx]
 
-        dup u32lte.MAX_NOTES_PER_BATCH assert.err=ERR_BATCH_TX_TOO_MANY_NOTES
+        dup u32lte.MAX_OUTPUT_NOTES_PER_TX assert.err=ERR_BATCH_TX_TOO_MANY_NOTES
         # => [num_output_notes, OUTPUT_NOTES_COMMITMENT_idx]
 
-        dup mul.NOTE_ENTRY_NUM_WORDS
+        dup mul.TX_OUTPUT_NOTE_TUPLE_NUM_WORDS
         # => [num_words, num_output_notes, OUTPUT_NOTES_COMMITMENT_idx]
 
         swap movdn.5 locaddr.0 swap
@@ -451,21 +476,22 @@ proc bind_one_input_note(verified_input_note_ptr: ptr<InputNoteEntry>)
     assert.err=ERR_BATCH_INPUT_NOTE_NOT_IN_LIST
     # => [claimed_input_note_ptr, verified_input_note_ptr]
 
+    exec.memory::get_input_note_idx_from_ptr
+    # => [input_note_idx, verified_input_note_ptr]
+
     # Assert the list entry's note id equals the per-transaction note's, binding the id as well as
     # the nullifier (so an unauthenticated note cannot be matched to the wrong list entry).
-    padw dup.4 add.NOTE_ENTRY_VALUE_OFFSET mem_loadw_le
-    # => [CLAIMED_NOTE_ID, claimed_input_note_ptr, verified_input_note_ptr]
+    dup exec.memory::get_input_note_id
+    # => [CLAIMED_NOTE_ID, input_note_idx, verified_input_note_ptr]
 
-    padw movup.9 add.NOTE_ENTRY_VALUE_OFFSET mem_loadw_le
-    # => [VERIFIED_NOTE_ID, CLAIMED_NOTE_ID, claimed_input_note_ptr]
+    padw movup.9 add.TX_INPUT_NOTE_TUPLE_NOTE_ID_OFFSET mem_loadw_le
+    # => [VERIFIED_NOTE_ID, CLAIMED_NOTE_ID, input_note_idx]
 
     assert_eqw.err=ERR_BATCH_INPUT_NOTE_ID_MISMATCH
-    # => [claimed_input_note_ptr]
+    # => [input_note_idx]
 
     # Enforce the erasure ordering gate (reject consume-before-create), then mark the entry
     # consumed.
-    exec.memory::get_input_note_idx_from_ptr
-    # => [input_note_idx]
 
     dup exec.assert_input_not_consumed_before_created
     exec.mark_input_note_consumed
@@ -475,7 +501,7 @@ end
 #!
 #! The scratch space is the caller's procedure-local memory; it holds the current transaction's
 #! note tuples piped from the advice provider. Entry `scratch_idx` is the 8 felts at
-#! `scratch_ptr + scratch_idx * NOTE_ENTRY_FELT_LEN`.
+#! `scratch_ptr + scratch_idx * TX_INPUT_NOTE_TUPLE_FELT_LEN`.
 #!
 #! Inputs:  [num_input_notes, scratch_ptr]
 #! Outputs: []
@@ -491,7 +517,7 @@ proc bind_scratch_input_notes(num_input_notes: u32, scratch_ptr: ptr<InputNoteEn
         sub.1
         # => [scratch_idx, scratch_ptr]
 
-        dup mul.NOTE_ENTRY_FELT_LEN dup.2 add
+        dup mul.TX_INPUT_NOTE_TUPLE_FELT_LEN dup.2 add
         # => [verified_input_note_ptr, scratch_idx, scratch_ptr]
 
         exec.bind_one_input_note
@@ -514,11 +540,11 @@ end
 #!   Operand stack: []
 #!
 #! Panics if:
-#! - the transaction's input-note set length is not a multiple of `NOTE_ENTRY_FELT_LEN`.
+#! - the transaction's input-note set length is not a multiple of `TX_INPUT_NOTE_TUPLE_FELT_LEN`.
 #! - the transaction's input-note set is larger than the maximum allowed.
 #! - the piped tuples do not hash to `INPUT_NOTES_COMMITMENT_idx`.
 #! - [`bind_scratch_input_notes`] fails to verify.
-@locals(8192) # MAX_NOTES_PER_BATCH * NOTE_ENTRY_FELT_LEN
+@locals(8192) # MAX_INPUT_NOTES_PER_TX * TX_INPUT_NOTE_TUPLE_FELT_LEN
 proc process_tx_input_notes(tx_index: u32)
     exec.memory::get_tx_input_notes_commitment
     # => [INPUT_NOTES_COMMITMENT_idx]
@@ -542,16 +568,16 @@ proc process_tx_input_notes(tx_index: u32)
         # AS => [[tx_note_tuples]]
 
         u32assert.err=ERR_BATCH_TX_TOO_MANY_NOTES
-        u32divmod.NOTE_ENTRY_FELT_LEN
+        u32divmod.TX_INPUT_NOTE_TUPLE_FELT_LEN
         # => [remainder, num_input_notes, INPUT_NOTES_COMMITMENT_idx]
 
         assertz.err=ERR_BATCH_TX_NOTES_INVALID_LENGTH
         # => [num_input_notes, INPUT_NOTES_COMMITMENT_idx]
 
-        dup u32lte.MAX_NOTES_PER_BATCH assert.err=ERR_BATCH_TX_TOO_MANY_NOTES
+        dup u32lte.MAX_INPUT_NOTES_PER_TX assert.err=ERR_BATCH_TX_TOO_MANY_NOTES
         # => [num_input_notes, INPUT_NOTES_COMMITMENT_idx]
 
-        dup mul.NOTE_ENTRY_NUM_WORDS
+        dup mul.TX_INPUT_NOTE_TUPLE_NUM_WORDS
         # => [num_words, num_input_notes, INPUT_NOTES_COMMITMENT_idx]
 
         swap movdn.5 locaddr.0 swap

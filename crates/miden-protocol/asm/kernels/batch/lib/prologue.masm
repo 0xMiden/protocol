@@ -6,7 +6,8 @@ use miden::core::word
 use miden::batch_kernel::memory
 use {
     INPUT_NOTES_PTR,
-    MAX_NOTES_PER_BATCH,
+    MAX_INPUT_NOTES_PER_BATCH,
+    MAX_OUTPUT_NOTES_PER_BATCH,
     MAX_TRANSACTIONS_PER_BATCH,
     NOTE_ENTRY_FELT_LEN,
     NOTE_ENTRY_NUM_WORDS,
@@ -68,35 +69,42 @@ const ERR_BATCH_NOTE_LIST_INVALID_LENGTH =
 #! established later by binding every entry to a verified per-transaction note.
 #!
 #! Inputs:
-#!   Operand stack: [KEY, write_ptr]
+#!   Operand stack: [KEY, write_ptr, max_num_notes]
 #!   Advice map:
 #!     KEY |-> [[KEY_0, VALUE_0], ..., [KEY_n, VALUE_n]]
 #! Outputs:
 #!   Operand stack: [num_notes]
 #!
+#! Where:
+#! - max_num_notes is the number of entries the memory region at `write_ptr` can hold.
+#!
 #! Panics if:
 #! - the advice-supplied list length is not a multiple of `NOTE_ENTRY_FELT_LEN`.
-#! - the list contains more entries than the maximum allowed.
-proc load_note_list(key: word, write_ptr: ptr<sorted_array::Entry>) -> u32
+#! - the list contains more than `max_num_notes` entries.
+proc load_note_list(
+    key: word,
+    write_ptr: ptr<sorted_array::Entry>,
+    max_num_notes: u32
+) -> u32
     adv.push_mapvaln
-    # OS => [KEY, write_ptr]
+    # OS => [KEY, write_ptr, max_num_notes]
     # AS => [len_felts, [note_list_entries]]
 
     dropw
-    # OS => [write_ptr]
+    # OS => [write_ptr, max_num_notes]
 
     adv_push
-    # OS => [len_felts, write_ptr]
+    # OS => [len_felts, write_ptr, max_num_notes]
     # AS => [[note_list_entries]]
 
     u32assert.err=ERR_BATCH_NOTE_LIST_TOO_LONG
     u32divmod.NOTE_ENTRY_FELT_LEN
-    # => [remainder, num_notes, write_ptr]
+    # => [remainder, num_notes, write_ptr, max_num_notes]
 
     assertz.err=ERR_BATCH_NOTE_LIST_INVALID_LENGTH
-    # => [num_notes, write_ptr]
+    # => [num_notes, write_ptr, max_num_notes]
 
-    dup u32lte.MAX_NOTES_PER_BATCH assert.err=ERR_BATCH_NOTE_LIST_TOO_LONG
+    dup movup.3 u32lte assert.err=ERR_BATCH_NOTE_LIST_TOO_LONG
     # => [num_notes, write_ptr]
 
     dup mul.NOTE_ENTRY_NUM_WORDS
@@ -171,9 +179,10 @@ end
 #! - [`load_note_list`] fails to verify.
 #! - the list is not strictly sorted (see [`assert_list_strictly_sorted`]).
 proc prepare_input_note_list()
+    push.MAX_INPUT_NOTES_PER_BATCH
     push.INPUT_NOTES_PTR
     push.INPUT_NOTE_LIST_KEY
-    # => [KEY, input_notes_ptr]
+    # => [KEY, input_notes_ptr, max_num_input_notes]
 
     exec.load_note_list
     # => [num_input_notes]
@@ -199,9 +208,10 @@ end
 #! - [`load_note_list`] fails to verify.
 #! - the list is not strictly sorted (see [`assert_list_strictly_sorted`]).
 proc prepare_output_note_list()
+    push.MAX_OUTPUT_NOTES_PER_BATCH
     push.OUTPUT_NOTES_PTR
     push.OUTPUT_NOTE_LIST_KEY
-    # => [KEY, output_notes_ptr]
+    # => [KEY, output_notes_ptr, max_num_output_notes]
 
     exec.load_note_list
     # => [num_output_notes]

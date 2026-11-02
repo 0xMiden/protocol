@@ -103,7 +103,7 @@ pub const NOTE_ENTRY_FELT_LEN = 8
 pub const NOTE_ENTRY_NUM_WORDS = NOTE_ENTRY_FELT_LEN / WORD_NUM_ELEMENTS
 
 # Offset of the VALUE word within a sorted note list entry.
-pub const NOTE_ENTRY_VALUE_OFFSET = 4
+const NOTE_ENTRY_VALUE_OFFSET = 4
 
 # Base of the parallel input-note flags array. Per note, one word
 #   `[erasure_state, is_consumed, 0, 0]`
@@ -179,10 +179,13 @@ type OutputNoteFlags = struct {
 # exactly this many transactions. Equals `ProposedBatch::MAX_TRANSACTIONS` in `src/batch`.
 pub const MAX_TRANSACTIONS_PER_BATCH = 1024
 
-# Maximum number of entries in a sorted note list and in a single transaction's note set. The
-# input/output note regions and the per-transaction scratch space each hold exactly this many
-# entries. Equals `MAX_INPUT_NOTES_PER_BATCH` = `MAX_OUTPUT_NOTES_PER_BATCH` in `src/constants.rs`.
-pub const MAX_NOTES_PER_BATCH = 1024
+# Maximum number of entries in the input-note list. The input-note region holds exactly this many
+# entries. Equals `MAX_INPUT_NOTES_PER_BATCH` in `src/constants.rs`.
+pub const MAX_INPUT_NOTES_PER_BATCH = 1024
+
+# Maximum number of entries in the output-note list. The output-note region holds exactly this many
+# entries. Equals `MAX_OUTPUT_NOTES_PER_BATCH` in `src/constants.rs`.
+pub const MAX_OUTPUT_NOTES_PER_BATCH = 1024
 
 
 # NUM TRANSACTIONS
@@ -308,6 +311,19 @@ end
 #! Outputs: [input_note_ptr]
 pub proc get_input_note_entry_ptr(input_note_idx: u32) -> ptr<InputNoteEntry>
     mul.NOTE_ENTRY_FELT_LEN add.INPUT_NOTES_PTR
+end
+
+#! Returns the VALUE word of input-note entry `input_note_idx`: the note id for an unauthenticated
+#! note and the empty word otherwise.
+#!
+#! Inputs:  [input_note_idx]
+#! Outputs: [NOTE_ID_OR_EMPTY]
+pub proc get_input_note_id(input_note_idx: u32) -> word
+    exec.get_input_note_entry_ptr add.NOTE_ENTRY_VALUE_OFFSET
+    # => [note_id_ptr]
+
+    padw movup.4 mem_loadw_le
+    # => [NOTE_ID_OR_EMPTY]
 end
 
 #! Returns a pointer to input-note flag word index in INPUT_NOTE_FLAGS_PTR.
