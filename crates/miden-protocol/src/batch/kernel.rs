@@ -39,7 +39,7 @@ pub static OUTPUT_NOTE_LIST_KEY: LazyLock<Word> =
 ///
 /// The kernel takes `[BLOCK_COMMITMENT, BATCH_ID]` as public inputs and emits
 /// `[INPUT_NOTES_COMMITMENT, BATCH_NOTE_TREE_ROOT, batch_expiration_block_num]`. See
-/// `asm/kernels/batch/main.masm` for the input/output contract.
+/// `asm/kernels/batch/src/main.masm` for the input/output contract.
 pub struct BatchKernel;
 
 impl BatchKernel {
@@ -113,11 +113,7 @@ impl BatchKernel {
     ///
     /// It also provides two sorted lists: the pre-erasure union of every transaction's input
     /// notes, sorted by nullifier (keyed by [`INPUT_NOTE_LIST_KEY`]), and of their output notes,
-    /// sorted by note id (keyed by [`OUTPUT_NOTE_LIST_KEY`]). The kernel binds every entry of
-    /// these lists to the per-transaction notes above (so the host cannot inject, omit, or
-    /// duplicate notes), derives erasure by cross-referencing the two lists, and hashes the
-    /// non-erased input notes in nullifier order to reproduce
-    /// `ProposedBatch::input_notes().commitment()`.
+    /// sorted by note id (keyed by [`OUTPUT_NOTE_LIST_KEY`]).
     fn build_advice_inputs(proposed_batch: &ProposedBatch) -> AdviceInputs {
         let mut map_entries: Vec<(Word, Vec<Felt>)> = Vec::new();
 
@@ -159,9 +155,6 @@ impl BatchKernel {
         }
 
         // Sort the input-note list by nullifier and the output-note list by note id, ascending.
-        // `Word`'s ordering compares the most-significant felt first, matching the batch kernel's
-        // `word::lt` strict-sort check, `sorted_array`'s lookup order, and `ProposedBatch`'s
-        // `InputNoteCommitment::nullifier` order.
         input_list.sort_by_key(|entry| entry.0);
         output_list.sort_unstable();
 

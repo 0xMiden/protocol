@@ -72,9 +72,6 @@ impl OrderedTransactionHeaders {
     ///
     /// The layout is, for each `(transaction_id, account_id)` pair in iteration order:
     ///   `[transaction_id[4], account_id_suffix, account_id_prefix, 0, 0]`
-    ///
-    /// The batch kernel pipes this same felt sequence from the advice provider to memory and
-    /// asserts the resulting hash matches the public input `BATCH_ID`.
     pub(crate) fn hash_input_elements(
         transactions: impl IntoIterator<Item = (TransactionId, AccountId)>,
     ) -> Vec<Felt> {
