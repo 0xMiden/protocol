@@ -105,7 +105,7 @@ impl BatchKernel {
     /// - `BATCH_ID` -> the `(tx_id, account_id)` tuple list (matching
     ///   `OrderedTransactionHeaders::hash_input_elements`).
     /// - each `tx_id` -> the transaction header felt sequence (matching
-    ///   [`TransactionCommitments::elements`]).
+    ///   [`TransactionCommitments`]'s [`SequentialCommit::to_elements`]).
     /// - each per-tx `INPUT_NOTES_COMMITMENT` -> the `(NULLIFIER, NOTE_ID_OR_EMPTY)` tuples.
     /// - each per-tx `OUTPUT_NOTES_COMMITMENT` -> the `(DETAILS_COMMITMENT, METADATA_COMMITMENT)`
     ///   tuples (the kernel derives each output `NoteId` from these via `eidos::hash_double_word`).
@@ -134,8 +134,8 @@ impl BatchKernel {
 
         for tx in proposed_batch.transactions().iter() {
             // Layer 2: tx_id -> the felt sequence TransactionId::new hashes.
-            let header_data = TransactionCommitments::from(tx.as_ref()).elements();
-            map_entries.push((tx.id().as_word(), header_data.to_vec()));
+            let header_data = TransactionCommitments::from(tx.as_ref()).to_elements();
+            map_entries.push((tx.id().as_word(), header_data));
 
             // Layer 3a: per-tx INPUT_NOTES_COMMITMENT -> [NULLIFIER, NOTE_ID_OR_EMPTY] tuples.
             let input_notes = tx.input_notes();

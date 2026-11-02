@@ -393,7 +393,7 @@ fn batch_kernel_rejects_invalid_tx_header_length() -> anyhow::Result<()> {
     let batch = two_tx_batch(&mut setup)?;
 
     let tx_id = batch.transactions()[0].id().as_word();
-    let blob = vec![Felt::from(0u32); 2 * TransactionCommitments::ELEMENTS_LEN];
+    let blob = vec![Felt::from(0u32); 2 * TransactionCommitments::NUM_ELEMENTS];
     let override_advice = AdviceInputs::default().with_map([(tx_id, blob)]);
 
     let result = BatchExecutor::new().execute_with_advice(batch, override_advice);

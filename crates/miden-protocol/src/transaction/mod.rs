@@ -1,6 +1,6 @@
 use super::account::{AccountHeader, AccountId};
 use super::note::{NoteId, Nullifier};
-use super::{Felt, Hasher, Word};
+use super::{Felt, Word};
 
 mod code_patch;
 mod effects;
