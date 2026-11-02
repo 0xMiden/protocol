@@ -97,6 +97,7 @@ const TX_HEADER_OUTPUT_NOTES_OFFSET = 12
 pub const INPUT_NOTES_PTR = 32772
 
 # Number of felts each note occupies in INPUT_NOTES_PTR / OUTPUT_NOTES_PTR (KEY word + VALUE word).
+# Equals `BatchKernel::NOTE_LIST_ENTRY_NUM_ELEMENTS` in `src/batch/kernel.rs`.
 pub const NOTE_ENTRY_FELT_LEN = 8
 
 # Number of words in a sorted note list entry (a KEY word plus a VALUE word).

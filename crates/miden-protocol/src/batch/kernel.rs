@@ -25,12 +25,6 @@ static KERNEL_MAIN: LazyLock<Program> = LazyLock::new(|| {
         .expect("batch kernel package should contain a program")
 });
 
-/// Number of felts a sorted note-list entry occupies: a KEY word plus a VALUE word.
-///
-/// Must match `NOTE_ENTRY_FELT_LEN` in `asm/kernels/batch/lib/memory.masm`, which sizes the
-/// kernel's note-list memory regions.
-pub const FELTS_PER_NOTE_ENTRY: usize = 2 * WORD_SIZE;
-
 // Advice-map keys under which the sorted (pre-erasure) note lists are provided to the kernel.
 pub static INPUT_NOTE_LIST_KEY: LazyLock<Word> =
     LazyLock::new(|| hash_string_to_word("miden::batch_kernel::input_note_list"));
@@ -49,6 +43,13 @@ pub static OUTPUT_NOTE_LIST_KEY: LazyLock<Word> =
 pub struct BatchKernel;
 
 impl BatchKernel {
+    // CONSTANTS
+    // --------------------------------------------------------------------------------------------
+
+    /// The number of field elements of an entry in the sorted note lists provided to the kernel: a
+    /// KEY word plus a VALUE word.
+    pub const NOTE_LIST_ENTRY_NUM_ELEMENTS: usize = 2 * WORD_SIZE;
+
     // KERNEL SOURCE CODE
     // --------------------------------------------------------------------------------------------
 
@@ -165,7 +166,8 @@ impl BatchKernel {
         output_list.sort_unstable();
 
         // INPUT_NOTE_LIST_KEY -> [NULLIFIER, NOTE_ID_OR_EMPTY] per note.
-        let mut input_blob = Vec::with_capacity(input_list.len() * FELTS_PER_NOTE_ENTRY);
+        let mut input_blob =
+            Vec::with_capacity(input_list.len() * Self::NOTE_LIST_ENTRY_NUM_ELEMENTS);
         for (nullifier, note_id_or_empty) in &input_list {
             input_blob.extend_from_slice(nullifier.as_word().as_elements());
             input_blob.extend_from_slice(note_id_or_empty.as_elements());
@@ -174,7 +176,8 @@ impl BatchKernel {
 
         // OUTPUT_NOTE_LIST_KEY -> [NOTE_ID, 0, 0, 0, 0] per note; the VALUE word is unused,
         // present only so the entries fit `sorted_array`'s KEY+VALUE layout.
-        let mut output_blob = Vec::with_capacity(output_list.len() * FELTS_PER_NOTE_ENTRY);
+        let mut output_blob =
+            Vec::with_capacity(output_list.len() * Self::NOTE_LIST_ENTRY_NUM_ELEMENTS);
         for note_id in &output_list {
             output_blob.extend_from_slice(note_id.as_word().as_elements());
             output_blob.extend_from_slice(Word::empty().as_elements());

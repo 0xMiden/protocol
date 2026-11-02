@@ -7,7 +7,6 @@ use anyhow::Context;
 use assert_matches::assert_matches;
 use miden_protocol::batch::{
     BatchKernel,
-    FELTS_PER_NOTE_ENTRY,
     INPUT_NOTE_LIST_KEY,
     OUTPUT_NOTE_LIST_KEY,
     ProposedBatch,
@@ -146,7 +145,7 @@ fn advice_blob_for(batch: &ProposedBatch, key: Word) -> Vec<Felt> {
 
 /// Splits a note-list blob into its `(KEY, VALUE)` word pairs.
 fn note_list_entries(blob: &[Felt]) -> Vec<(Word, Word)> {
-    blob.as_chunks::<FELTS_PER_NOTE_ENTRY>()
+    blob.as_chunks::<{ BatchKernel::NOTE_LIST_ENTRY_NUM_ELEMENTS }>()
         .0
         .iter()
         .map(|entry| {
@@ -162,7 +161,7 @@ fn note_list_entries(blob: &[Felt]) -> Vec<(Word, Word)> {
 /// requires.
 fn note_list_blob_from(mut entries: Vec<(Word, Word)>) -> Vec<Felt> {
     entries.sort_by_key(|entry| entry.0);
-    let mut blob = Vec::with_capacity(entries.len() * FELTS_PER_NOTE_ENTRY);
+    let mut blob = Vec::with_capacity(entries.len() * BatchKernel::NOTE_LIST_ENTRY_NUM_ELEMENTS);
     for (key, value) in &entries {
         blob.extend_from_slice(key.as_elements());
         blob.extend_from_slice(value.as_elements());
@@ -414,7 +413,7 @@ fn batch_kernel_rejects_input_note_missing_from_list() -> anyhow::Result<()> {
     let batch = two_tx_batch(&mut setup)?;
 
     let mut blob = advice_blob_for(&batch, *INPUT_NOTE_LIST_KEY);
-    blob.truncate(blob.len() - FELTS_PER_NOTE_ENTRY); // drop the last (highest-nullifier) note
+    blob.truncate(blob.len() - BatchKernel::NOTE_LIST_ENTRY_NUM_ELEMENTS); // drop the last (highest-nullifier) note
     let override_advice = AdviceInputs::default().with_map([(*INPUT_NOTE_LIST_KEY, blob)]);
 
     let result = BatchExecutor::new().execute_with_advice(batch, override_advice);
@@ -431,7 +430,7 @@ fn batch_kernel_rejects_duplicated_input_note_list_entry() -> anyhow::Result<()>
 
     let blob = advice_blob_for(&batch, *INPUT_NOTE_LIST_KEY);
     // Prepend a copy of the first entry, so two equal nullifiers are adjacent.
-    let mut duplicated: Vec<Felt> = blob[0..FELTS_PER_NOTE_ENTRY].to_vec();
+    let mut duplicated: Vec<Felt> = blob[0..BatchKernel::NOTE_LIST_ENTRY_NUM_ELEMENTS].to_vec();
     duplicated.extend_from_slice(&blob);
     let override_advice = AdviceInputs::default().with_map([(*INPUT_NOTE_LIST_KEY, duplicated)]);
 
@@ -450,13 +449,15 @@ fn batch_kernel_rejects_descending_input_note_list() -> anyhow::Result<()> {
 
     let blob = advice_blob_for(&batch, *INPUT_NOTE_LIST_KEY);
     assert!(
-        blob.len() >= 2 * FELTS_PER_NOTE_ENTRY,
+        blob.len() >= 2 * BatchKernel::NOTE_LIST_ENTRY_NUM_ELEMENTS,
         "the batch should have at least two notes"
     );
     // Swap the first two (distinct, ascending) entries so the pair is strictly descending.
-    let mut swapped = blob[FELTS_PER_NOTE_ENTRY..2 * FELTS_PER_NOTE_ENTRY].to_vec();
-    swapped.extend_from_slice(&blob[0..FELTS_PER_NOTE_ENTRY]);
-    swapped.extend_from_slice(&blob[2 * FELTS_PER_NOTE_ENTRY..]);
+    let mut swapped = blob
+        [BatchKernel::NOTE_LIST_ENTRY_NUM_ELEMENTS..2 * BatchKernel::NOTE_LIST_ENTRY_NUM_ELEMENTS]
+        .to_vec();
+    swapped.extend_from_slice(&blob[0..BatchKernel::NOTE_LIST_ENTRY_NUM_ELEMENTS]);
+    swapped.extend_from_slice(&blob[2 * BatchKernel::NOTE_LIST_ENTRY_NUM_ELEMENTS..]);
     let override_advice = AdviceInputs::default().with_map([(*INPUT_NOTE_LIST_KEY, swapped)]);
 
     let result = BatchExecutor::new().execute_with_advice(batch, override_advice);
@@ -490,7 +491,7 @@ fn batch_kernel_rejects_output_note_missing_from_list() -> anyhow::Result<()> {
     let batch = two_tx_batch(&mut setup)?;
 
     let mut blob = advice_blob_for(&batch, *OUTPUT_NOTE_LIST_KEY);
-    blob.truncate(blob.len() - FELTS_PER_NOTE_ENTRY); // drop the last (highest-note-id) output note
+    blob.truncate(blob.len() - BatchKernel::NOTE_LIST_ENTRY_NUM_ELEMENTS); // drop the last (highest-note-id) output note
     let override_advice = AdviceInputs::default().with_map([(*OUTPUT_NOTE_LIST_KEY, blob)]);
 
     let result = BatchExecutor::new().execute_with_advice(batch, override_advice);
@@ -564,7 +565,10 @@ fn batch_kernel_rejects_oversized_input_note_list() -> anyhow::Result<()> {
     let mut setup = setup_chain();
     let batch = two_tx_batch(&mut setup)?;
 
-    let blob = vec![Felt::from(0u32); (MAX_INPUT_NOTES_PER_BATCH + 1) * FELTS_PER_NOTE_ENTRY];
+    let blob = vec![
+        Felt::from(0u32);
+        (MAX_INPUT_NOTES_PER_BATCH + 1) * BatchKernel::NOTE_LIST_ENTRY_NUM_ELEMENTS
+    ];
     let override_advice = AdviceInputs::default().with_map([(*INPUT_NOTE_LIST_KEY, blob)]);
 
     let result = BatchExecutor::new().execute_with_advice(batch, override_advice);
@@ -579,7 +583,10 @@ fn batch_kernel_rejects_oversized_output_note_list() -> anyhow::Result<()> {
     let mut setup = setup_chain();
     let batch = two_tx_batch(&mut setup)?;
 
-    let blob = vec![Felt::from(0u32); (MAX_OUTPUT_NOTES_PER_BATCH + 1) * FELTS_PER_NOTE_ENTRY];
+    let blob = vec![
+        Felt::from(0u32);
+        (MAX_OUTPUT_NOTES_PER_BATCH + 1) * BatchKernel::NOTE_LIST_ENTRY_NUM_ELEMENTS
+    ];
     let override_advice = AdviceInputs::default().with_map([(*OUTPUT_NOTE_LIST_KEY, blob)]);
 
     let result = BatchExecutor::new().execute_with_advice(batch, override_advice);
@@ -614,7 +621,10 @@ fn batch_kernel_rejects_too_many_notes_per_transaction() -> anyhow::Result<()> {
     let batch = two_tx_batch(&mut setup)?;
 
     let key = batch.transactions()[0].input_notes().commitment();
-    let blob = vec![Felt::from(0u32); (MAX_INPUT_NOTES_PER_BATCH + 1) * FELTS_PER_NOTE_ENTRY];
+    let blob = vec![
+        Felt::from(0u32);
+        (MAX_INPUT_NOTES_PER_BATCH + 1) * BatchKernel::NOTE_LIST_ENTRY_NUM_ELEMENTS
+    ];
     let override_advice = AdviceInputs::default().with_map([(key, blob)]);
 
     let result = BatchExecutor::new().execute_with_advice(batch, override_advice);
