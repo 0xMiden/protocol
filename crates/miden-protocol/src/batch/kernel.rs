@@ -4,6 +4,7 @@ use miden_core::program::KernelDescriptor;
 use miden_core::utils::hash_string_to_word;
 
 use crate::batch::{BatchId, ProposedBatch};
+use crate::crypto::SequentialCommit;
 use crate::transaction::{OrderedTransactionHeaders, TransactionCommitments};
 use crate::utils::serde::Deserializable;
 use crate::utils::sync::LazyLock;
@@ -137,21 +138,14 @@ impl BatchKernel {
             map_entries.push((tx.id().as_word(), header_data.to_vec()));
 
             // Layer 3a: per-tx INPUT_NOTES_COMMITMENT -> [NULLIFIER, NOTE_ID_OR_EMPTY] tuples.
-            // This must reproduce `build_input_note_commitment` exactly.
-            let input_notes_commitment = tx.input_notes().commitment();
-            if !tx.input_notes().is_empty() {
-                let mut preimage_data = Vec::with_capacity(
-                    usize::from(tx.input_notes().num_notes()) * FELTS_PER_NOTE_ENTRY,
-                );
-                for note_commit in tx.input_notes().iter() {
-                    let nullifier = note_commit.nullifier();
+            let input_notes = tx.input_notes();
+            if !input_notes.is_empty() {
+                map_entries.push((input_notes.commitment(), input_notes.to_elements()));
+                input_list.extend(input_notes.iter().map(|note| {
                     let note_id_or_empty =
-                        note_commit.header().map_or(Word::empty(), |header| header.id().as_word());
-                    preimage_data.extend_from_slice(nullifier.as_word().as_elements());
-                    preimage_data.extend_from_slice(note_id_or_empty.as_elements());
-                    input_list.push((nullifier, note_id_or_empty));
-                }
-                map_entries.push((input_notes_commitment, preimage_data));
+                        note.header().map_or(Word::empty(), |header| header.id().as_word());
+                    (note.nullifier(), note_id_or_empty)
+                }));
             }
 
             // Layer 3b: per-tx OUTPUT_NOTES_COMMITMENT -> [DETAILS_COMMITMENT,
