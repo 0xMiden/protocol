@@ -769,9 +769,8 @@ async fn unauthenticated_note_converted_to_authenticated() -> anyhow::Result<()>
 /// A note authenticated within the batch (an unauthenticated note converted to authenticated via a
 /// supplied inclusion proof) is not yet supported by the batch kernel: the kernel reconstructs the
 /// commitment from the per-transaction `(NULLIFIER, NOTE_ID)` tuple, while the batch commits
-/// `(NULLIFIER, EMPTY)`, so the two diverge. Execution must reject such a batch early rather than
-/// emit an unverifiable proof. Proper support is the note-authentication TODO in
-/// `asm/kernels/batch/main.masm`.
+/// `(NULLIFIER, EMPTY)`, so the kernel's input notes commitment does not match the batch's. Proper
+/// support is the note-authentication TODO in `asm/kernels/batch/src/main.masm`.
 #[tokio::test]
 async fn batch_kernel_rejects_in_batch_authenticated_note() -> anyhow::Result<()> {
     let mut builder = MockChain::builder();
@@ -821,7 +820,9 @@ async fn batch_kernel_rejects_in_batch_authenticated_note() -> anyhow::Result<()
     let err = BatchExecutor::new()
         .execute(batch)
         .expect_err("expected the batch execution to reject the in-batch authenticated note");
-    assert_matches!(err, ProvenBatchError::UnsupportedInBatchAuthenticatedNote(_));
+    assert_matches!(err, ProvenBatchError::BatchKernelOutputMismatch { expected, actual } => {
+        assert_ne!(expected.input_notes_commitment(), actual.input_notes_commitment());
+    });
 
     Ok(())
 }

@@ -1,12 +1,9 @@
-use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
 use miden_core::program::KernelDescriptor;
 use miden_core::utils::hash_string_to_word;
 
 use crate::batch::{BatchId, ProposedBatch};
-use crate::errors::ProvenBatchError;
-use crate::note::Nullifier;
 use crate::transaction::{OrderedTransactionHeaders, TransactionCommitments};
 use crate::utils::serde::Deserializable;
 use crate::utils::sync::LazyLock;
@@ -79,35 +76,6 @@ impl BatchKernel {
         let advice_inputs = Self::build_advice_inputs(proposed_batch);
 
         (stack_inputs, advice_inputs)
-    }
-
-    /// Rejects a [`ProposedBatch`] the batch kernel cannot prove yet.
-    ///
-    /// Authenticated input notes (converted from unauthenticated via inclusion proof) are not yet
-    /// supported. The kernel reconstructs their commitment from per-transaction
-    /// `(NULLIFIER, NOTE_ID)` tuples, whereas the batch commits `(NULLIFIER, EMPTY)` for such
-    /// notes, so the two commitments diverge.
-    pub fn ensure_supported(proposed_batch: &ProposedBatch) -> Result<(), ProvenBatchError> {
-        // An input note that some transaction consumed as unauthenticated but which the batch
-        // authenticated (header erased to the `(NULLIFIER, EMPTY)` form) is not yet supported.
-        // Erased notes are absent from `input_notes()`, so they are not flagged.
-        let consumed_unauthenticated: BTreeSet<Nullifier> = proposed_batch
-            .transactions()
-            .iter()
-            .flat_map(|tx| tx.input_notes().iter())
-            .filter_map(|note| note.header().is_some().then_some(note.nullifier()))
-            .collect();
-        let unsupported_note = proposed_batch
-            .input_notes()
-            .iter()
-            .filter(|note| note.header().is_none())
-            .find(|note| consumed_unauthenticated.contains(&note.nullifier()));
-
-        if let Some(note) = unsupported_note {
-            return Err(ProvenBatchError::UnsupportedInBatchAuthenticatedNote(note.nullifier()));
-        }
-
-        Ok(())
     }
 
     /// Returns the stack with the public inputs required by the batch kernel.

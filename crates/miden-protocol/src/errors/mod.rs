@@ -1573,10 +1573,6 @@ pub enum ProvenBatchError {
         expected: Box<BatchOutputs>,
         actual: Box<BatchOutputs>,
     },
-    #[error(
-        "input note {0} is authenticated within the batch, which the batch kernel does not yet support (see the note-authentication TODO in asm/kernels/batch/main.masm)"
-    )]
-    UnsupportedInBatchAuthenticatedNote(Nullifier),
 }
 
 // BATCH OUTPUT ERROR
