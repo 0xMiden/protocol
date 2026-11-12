@@ -54,20 +54,21 @@ miden-tx                   = { default-features = false, path = "crates/miden-tx
 miden-tx-batch             = { default-features = false, path = "crates/miden-tx-batch", version = "=1.0.0-rc.1" }
 
 # Miden dependencies
-miden-assembly         = { default-features = false, version = "=1.0.0-rc.2" }
-miden-assembly-syntax  = { default-features = false, version = "=1.0.0-rc.2" }
-miden-core             = { default-features = false, version = "=1.0.0-rc.2" }
-miden-core-lib         = { default-features = false, version = "=1.0.0-rc.2" }
-miden-crypto           = { default-features = false, version = "=1.0.0-rc.2" }
-miden-crypto-derive    = { default-features = false, version = "=1.0.0-rc.2" }
-miden-mast-package     = { default-features = false, version = "=1.0.0-rc.2" }
-miden-package-registry = { default-features = false, version = "=1.0.0-rc.2" }
-miden-processor        = { default-features = false, version = "=1.0.0-rc.2" }
-miden-project          = { default-features = false, version = "=1.0.0-rc.2" }
-miden-prover           = { default-features = false, version = "=1.0.0-rc.2" }
-miden-utils-sync       = { default-features = false, version = "=1.0.0-rc.2" }
-miden-verifier         = { default-features = false, version = "=1.0.0-rc.2" }
-miden-vm-stark         = { default-features = false, version = "=1.0.0-rc.2" }
+miden-assembly          = { default-features = false, version = "=1.0.0-rc.2" }
+miden-assembly-syntax   = { default-features = false, version = "=1.0.0-rc.2" }
+miden-core              = { default-features = false, version = "=1.0.0-rc.2" }
+miden-core-lib          = { default-features = false, version = "=1.0.0-rc.2" }
+miden-crypto            = { default-features = false, version = "=1.0.0-rc.2" }
+miden-crypto-derive     = { default-features = false, version = "=1.0.0-rc.2" }
+miden-mast-package      = { default-features = false, version = "=1.0.0-rc.2" }
+miden-package-registry  = { default-features = false, version = "=1.0.0-rc.2" }
+miden-precompiles-stark = { default-features = false, version = "=1.0.0-rc.2" }
+miden-processor         = { default-features = false, version = "=1.0.0-rc.2" }
+miden-project           = { default-features = false, version = "=1.0.0-rc.2" }
+miden-prover            = { default-features = false, version = "=1.0.0-rc.2" }
+miden-utils-sync        = { default-features = false, version = "=1.0.0-rc.2" }
+miden-verifier          = { default-features = false, version = "=1.0.0-rc.2" }
+miden-vm-stark          = { default-features = false, version = "=1.0.0-rc.2" }
 
 # External dependencies
 alloy-sol-types  = { default-features = false, version = "1.5" }

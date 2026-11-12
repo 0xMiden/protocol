@@ -8,6 +8,8 @@ use miden::tx_kernel_core::note
 use miden::tx_kernel_core::tx
 
 use miden::core::crypto::hashes::eidos
+use miden::core::stark::security
+use miden::core::sys::pvm
 use miden::core::word
 use {ASSET_SIZE} from miden::tx_kernel_core::asset
 use {NOTE_MEM_SIZE} from miden::tx_kernel_core::constants
@@ -29,6 +31,15 @@ const ERR_EPILOGUE_NONCE_CANNOT_BE_0 = "nonce cannot be 0 after an account-creat
 
 const ERR_EPILOGUE_OUTPUT_NOTE_NOT_SEALED =
     "every output note must be sealed before the transaction ends"
+
+const ERR_EPILOGUE_PRECOMPILE_VERIFIER_ROOT_MISMATCH =
+    "linked precompile verifier does not match the protocol config"
+
+const ERR_EPILOGUE_SECURITY_ESTIMATOR_ROOT_MISMATCH =
+    "linked proof security estimator does not match the protocol config"
+
+const ERR_EPILOGUE_INSUFFICIENT_PRECOMPILE_PROOF_SECURITY =
+    "precompile proof security is below the protocol's required minimum"
 
 # CONSTANTS
 # =================================================================================================
@@ -289,6 +300,49 @@ proc apply_code_upgrade()
     # => []
 end
 
+# PRECOMPILE SETTLEMENT
+# =================================================================================================
+
+#! Settles the transaction's deferred work, including its authentication procedure's precompiles.
+#! Preserves the caller's memory and operand stack.
+#!
+#! Only the trusted root-context epilogue may reach this helper: it is not a kernel syscall API.
+#! The root hint is untrusted. The verifier proves the same root retained for clear_deferred,
+#! and its transcript-bound security descriptor must satisfy the authenticated protocol policy.
+#! The zero branch still clears its supplied root. The VM AIR accounts for cleared and remaining
+#! roots through a multiset rather than chronological execution; accepting verifiers must require
+#! the authenticated final root to be TRUE, so no unproved obligations can remain outstanding.
+proc settle_precompiles()
+    adv.push_deferred_root padw adv_loadw
+    # => [ROOT, ...]
+
+    dupw exec.word::eqz
+    if.false
+        exec.memory::get_precompile_verifier_root
+        procref.pvm::verify_proof
+        assert_eqw.err=ERR_EPILOGUE_PRECOMPILE_VERIFIER_ROOT_MISMATCH
+
+        exec.memory::get_proof_security_estimator_root
+        procref.security::compute_conjectured_security_level
+        assert_eqw.err=ERR_EPILOGUE_SECURITY_ESTIMATOR_ROOT_MISMATCH
+        # => [ROOT, ...]
+
+        adv.export_deferred_witness
+        exec.pvm::request_proof
+        dupw exec.pvm::verify_proof
+        # => [security_descriptor(12), ROOT, ...]
+
+        exec.security::compute_conjectured_security_level
+        exec.memory::get_minimum_proof_security_bits
+        # => [minimum_bits, security_bits, ROOT, ...]
+        u32gte assert.err=ERR_EPILOGUE_INSUFFICIENT_PRECOMPILE_PROOF_SECURITY
+        # => [ROOT, ...]
+    end
+
+    clear_deferred dropw
+    # => [...]
+end
+
 # TRANSACTION EPILOGUE PROCEDURE
 # =================================================================================================
 
@@ -300,6 +354,7 @@ end
 #!   expiration block number.
 #! - computes the account delta commitment and the final account commitment, and the merged
 #!   hash of both.
+#! - recursively verifies its precompile proof and clears the settled deferred obligation.
 #!
 #! Inputs:  []
 #! Outputs: [
@@ -435,6 +490,11 @@ pub proc finalize_transaction() -> (Commitment, Commitment, Commitment, Commitme
     # => [FINAL_ACCOUNT_COMMITMENT, ACCOUNT_PATCH_COMMITMENT]
 
     exec.eidos::hash_double_word
+    # => [ACCOUNT_UPDATE_COMMITMENT]
+
+    # All user effects have finished, including authentication. No untrusted code or precompile
+    # logging may follow settlement.
+    exec.settle_precompiles
     # => [ACCOUNT_UPDATE_COMMITMENT]
 
     # ------ Build output stack ------
