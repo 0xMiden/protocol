@@ -32,6 +32,8 @@
 //! A fifth test shows how the originator tracks the bond while it changes hands privately between
 //! issuance and repayment.
 
+use std::sync::Arc;
+
 use anyhow::Context;
 use miden_protocol::account::auth::{AuthScheme, AuthSecretKey};
 use miden_protocol::account::{Account, AccountBuilder, AccountId, AccountType, StorageMapKey};
@@ -44,7 +46,7 @@ use miden_protocol::asset::{
     TokenSymbol,
 };
 use miden_protocol::block::account_tree::AccountIdKey;
-use miden_protocol::crypto::ecdh::ecgfp5::SecretKey;
+use miden_protocol::crypto::ecdh::ecgfp5::{PreparedPublicKey, SecretKey};
 use miden_protocol::note::{Note, NoteAssets, NoteDetails, NoteTag, NoteType, PartialNote};
 use miden_protocol::testing::account_id::{
     ACCOUNT_ID_FEE_FAUCET,
@@ -496,9 +498,9 @@ async fn credit_issuance_and_repayment() -> anyhow::Result<()> {
     // the stablecoin faucet attaches the details of every private note holding the stablecoin,
     // encrypted to the stablecoin issuer's key
     let issuer_secret_key = SecretKey::with_rng(&mut rand::rng());
+    let issuer_prepared_key = Arc::new(PreparedPublicKey::new(issuer_secret_key.public_key()));
     let (mut mock_chain, mut setup) =
-        TestSetup::new(Some(EncryptedAssetsIssuerKey::new(issuer_secret_key.public_key())), None)
-            .await?;
+        TestSetup::new(Some(EncryptedAssetsIssuerKey::new(&issuer_prepared_key)), None).await?;
     let nft_faucet_id = setup.nft_faucet.id();
     let stablecoin_faucet_id = setup.loan.stablecoin_faucet_id;
     let repayment_amount = setup.loan.repayment_amount()?;
@@ -509,7 +511,7 @@ async fn credit_issuance_and_repayment() -> anyhow::Result<()> {
     // No creditor is known yet. The borrower shares the private `MINT_ON_PAYMENT` note with the
     // originator off-chain.
     let mint_note =
-        send_note(&mut mock_chain, &mut setup.borrower, setup.loan.mint_note()?, []).await?;
+        send_note(&mut mock_chain, &mut setup.borrower, setup.loan.mint_note()?, [], None).await?;
     assert!(mint_note.assets().is_empty());
 
     // STEP 2: the originator offers the loan and the creditor escrows the principal
@@ -530,9 +532,14 @@ async fn credit_issuance_and_repayment() -> anyhow::Result<()> {
     let bond = mint_note_storage.asset();
 
     // the creditor shares the `ESCROW` note, with its attachment, with the originator off-chain
-    let escrow_note =
-        send_note(&mut mock_chain, &mut setup.creditor, escrow_note.into(), [stablecoin_faucet_id])
-            .await?;
+    let escrow_note = send_note(
+        &mut mock_chain,
+        &mut setup.creditor,
+        escrow_note.into(),
+        [stablecoin_faucet_id],
+        Some(&issuer_prepared_key),
+    )
+    .await?;
     assert_eq!(
         setup.creditor.vault().get_balance(setup.stablecoin_asset_id)?,
         AssetAmount::ZERO
@@ -567,6 +574,7 @@ async fn credit_issuance_and_repayment() -> anyhow::Result<()> {
     let issue_tx = setup
         .issue_transaction(&mock_chain, mint_note.clone(), escrow_note)
         .foreign_accounts([mock_chain.get_foreign_account_inputs(stablecoin_faucet_id)?])
+        .ies_prepared_public_key(Arc::clone(&issuer_prepared_key))
         .build()?
         .execute()
         .await?;
@@ -631,6 +639,7 @@ async fn credit_issuance_and_repayment() -> anyhow::Result<()> {
         &mut setup.borrower,
         setup.loan.repayment_note(bond)?,
         [stablecoin_faucet_id],
+        Some(&issuer_prepared_key),
     )
     .await?;
 
@@ -689,7 +698,7 @@ async fn creditor_reclaims_escrowed_principal() -> anyhow::Result<()> {
     let (mut mock_chain, mut setup) = TestSetup::new(None, None).await?;
 
     let mint_note =
-        send_note(&mut mock_chain, &mut setup.borrower, setup.loan.mint_note()?, []).await?;
+        send_note(&mut mock_chain, &mut setup.borrower, setup.loan.mint_note()?, [], None).await?;
     let mint_note_storage = MintOnPaymentNoteStorage::try_from(mint_note.storage().items())?;
     let (escrow_note, _bond_note) = creditor_escrow_note(
         setup.creditor.id(),
@@ -699,7 +708,7 @@ async fn creditor_reclaims_escrowed_principal() -> anyhow::Result<()> {
         mint_note_storage,
     )?;
     let escrow_note =
-        send_note(&mut mock_chain, &mut setup.creditor, escrow_note.into(), []).await?;
+        send_note(&mut mock_chain, &mut setup.creditor, escrow_note.into(), [], None).await?;
     assert_eq!(
         setup.creditor.vault().get_balance(setup.stablecoin_asset_id)?,
         AssetAmount::ZERO
@@ -742,13 +751,14 @@ async fn stablecoin_confiscation_and_remint() -> anyhow::Result<()> {
     let mut builder = MockChain::builder();
     let issuer_id = AccountId::mock_private(1);
     let issuer_secret_key = SecretKey::with_rng(&mut rand::rng());
+    let issuer_prepared_key = Arc::new(PreparedPublicKey::new(issuer_secret_key.public_key()));
 
     // the holder already holds all stablecoins in circulation
     let stablecoin_faucet = add_stablecoin_faucet(
         &mut builder,
         issuer_id,
         holder_amount,
-        EncryptedAssetsIssuerKey::new(issuer_secret_key.public_key()),
+        EncryptedAssetsIssuerKey::new(&issuer_prepared_key),
     )?;
     let stablecoin_faucet_id = stablecoin_faucet.id();
     let holder_asset = FungibleAsset::new(stablecoin_faucet_id, holder_amount.as_u64())?;
@@ -810,8 +820,14 @@ async fn stablecoin_confiscation_and_remint() -> anyhow::Result<()> {
 
     mock_chain.consume_notes_and_commit(stablecoin_faucet_id, [block_note]).await?;
 
-    let result =
-        send_stablecoins(&mock_chain, &holder, stablecoin_faucet_id, SPENDABLE_AMOUNT).await?;
+    let result = send_stablecoins(
+        &mock_chain,
+        &holder,
+        stablecoin_faucet_id,
+        &issuer_prepared_key,
+        SPENDABLE_AMOUNT,
+    )
+    .await?;
     assert_transaction_executor_error!(result, ERR_ACCOUNT_IS_BLOCKED);
 
     // STEP 2: the faucet consumes the confiscate note
@@ -865,15 +881,27 @@ async fn stablecoin_confiscation_and_remint() -> anyhow::Result<()> {
     let holder_account = mock_chain.committed_account(holder.id())?;
     assert_eq!(holder_account.vault().get_balance(stablecoin_asset_id)?, holder_amount);
 
-    let result =
-        send_stablecoins(&mock_chain, &holder, stablecoin_faucet_id, SPENDABLE_AMOUNT + 1).await?;
+    let result = send_stablecoins(
+        &mock_chain,
+        &holder,
+        stablecoin_faucet_id,
+        &issuer_prepared_key,
+        SPENDABLE_AMOUNT + 1,
+    )
+    .await?;
     assert_transaction_executor_error!(
         result,
         ERR_SUPPLY_RESTRICTION_TRANSFER_EXCEEDS_UNRESTRICTED_BALANCE
     );
 
-    let send_tx =
-        send_stablecoins(&mock_chain, &holder, stablecoin_faucet_id, SPENDABLE_AMOUNT).await??;
+    let send_tx = send_stablecoins(
+        &mock_chain,
+        &holder,
+        stablecoin_faucet_id,
+        &issuer_prepared_key,
+        SPENDABLE_AMOUNT,
+    )
+    .await??;
     commit(&mut mock_chain, &send_tx)?;
 
     // the issuer decrypts the private note in which the holder sent the spendable amount
@@ -905,13 +933,13 @@ async fn stablecoin_confiscation_and_remint() -> anyhow::Result<()> {
 #[tokio::test]
 async fn issuer_tracks_private_stablecoin_transfers() -> anyhow::Result<()> {
     let issuer_secret_key = SecretKey::with_rng(&mut rand::rng());
+    let issuer_prepared_key = Arc::new(PreparedPublicKey::new(issuer_secret_key.public_key()));
     // The creditor holds the principal and the borrower holds the interest, which are all
     // stablecoins in circulation. The faucet is public: every transfer of the stablecoin invokes
     // the faucet's callbacks as a foreign account, so the holder executing the transfer needs the
     // faucet's code and storage, which the chain provides only for a public account.
     let (mut mock_chain, mut setup) =
-        TestSetup::new(Some(EncryptedAssetsIssuerKey::new(issuer_secret_key.public_key())), None)
-            .await?;
+        TestSetup::new(Some(EncryptedAssetsIssuerKey::new(&issuer_prepared_key)), None).await?;
     let stablecoin_faucet_id = setup.loan.stablecoin_faucet_id;
     let principal = setup.loan.principal()?;
     let repayment_amount = setup.loan.repayment_amount()?;
@@ -921,7 +949,7 @@ async fn issuer_tracks_private_stablecoin_transfers() -> anyhow::Result<()> {
 
     // the borrower's `MINT_ON_PAYMENT` note holds no stablecoins
     let mint_note =
-        send_note(&mut mock_chain, &mut setup.borrower, setup.loan.mint_note()?, []).await?;
+        send_note(&mut mock_chain, &mut setup.borrower, setup.loan.mint_note()?, [], None).await?;
     let mint_note_storage = MintOnPaymentNoteStorage::try_from(mint_note.storage().items())?;
     let bond = mint_note_storage.asset();
     let (escrow_note, bond_note) = creditor_escrow_note(
@@ -933,9 +961,14 @@ async fn issuer_tracks_private_stablecoin_transfers() -> anyhow::Result<()> {
     )?;
 
     // the creditor shares the note, with its attachment, with the originator off-chain
-    let escrow_note =
-        send_note(&mut mock_chain, &mut setup.creditor, escrow_note.into(), [stablecoin_faucet_id])
-            .await?;
+    let escrow_note = send_note(
+        &mut mock_chain,
+        &mut setup.creditor,
+        escrow_note.into(),
+        [stablecoin_faucet_id],
+        Some(&issuer_prepared_key),
+    )
+    .await?;
 
     // STEP 2: the issuer decrypts the `ESCROW` note in the new block
     // --------------------------------------------------------------------------------------------
@@ -973,6 +1006,7 @@ async fn issuer_tracks_private_stablecoin_transfers() -> anyhow::Result<()> {
     let issue_tx = setup
         .issue_transaction(&mock_chain, mint_note.clone(), escrow_note)
         .foreign_accounts([mock_chain.get_foreign_account_inputs(stablecoin_faucet_id)?])
+        .ies_prepared_public_key(Arc::clone(&issuer_prepared_key))
         .build()?
         .execute()
         .await?;
@@ -1021,6 +1055,7 @@ async fn issuer_tracks_private_stablecoin_transfers() -> anyhow::Result<()> {
         &mut setup.borrower,
         setup.loan.repayment_note(bond)?,
         [stablecoin_faucet_id],
+        Some(&issuer_prepared_key),
     )
     .await?;
 
@@ -1061,10 +1096,11 @@ async fn issuer_tracks_private_stablecoin_transfers() -> anyhow::Result<()> {
 #[tokio::test]
 async fn issuer_tracks_private_bond_transfers() -> anyhow::Result<()> {
     let originator_secret_key = SecretKey::with_rng(&mut rand::rng());
+    let originator_prepared_key =
+        Arc::new(PreparedPublicKey::new(originator_secret_key.public_key()));
     // the faucet encrypts the details of the private notes holding the bond to the originator's key
-    let bond_send_policy = SendPolicy::with_encrypted_assets(EncryptedAssetsIssuerKey::new(
-        originator_secret_key.public_key(),
-    ));
+    let bond_send_policy =
+        SendPolicy::with_encrypted_assets(EncryptedAssetsIssuerKey::new(&originator_prepared_key));
     let (mut mock_chain, mut setup) = TestSetup::new(None, Some(bond_send_policy)).await?;
     let nft_faucet_id = setup.nft_faucet.id();
 
@@ -1072,7 +1108,7 @@ async fn issuer_tracks_private_bond_transfers() -> anyhow::Result<()> {
     // --------------------------------------------------------------------------------------------
 
     let mint_note =
-        send_note(&mut mock_chain, &mut setup.borrower, setup.loan.mint_note()?, []).await?;
+        send_note(&mut mock_chain, &mut setup.borrower, setup.loan.mint_note()?, [], None).await?;
     let mint_note_storage = MintOnPaymentNoteStorage::try_from(mint_note.storage().items())?;
     let bond = mint_note_storage.asset();
     let (escrow_note, bond_note) = creditor_escrow_note(
@@ -1083,7 +1119,7 @@ async fn issuer_tracks_private_bond_transfers() -> anyhow::Result<()> {
         mint_note_storage,
     )?;
     let escrow_note =
-        send_note(&mut mock_chain, &mut setup.creditor, escrow_note.into(), []).await?;
+        send_note(&mut mock_chain, &mut setup.creditor, escrow_note.into(), [], None).await?;
 
     // The bond note is derived from the sender and serial number of the `ESCROW` note, so the
     // originator computes the bond note and its nullifier itself.
@@ -1138,8 +1174,14 @@ async fn issuer_tracks_private_bond_transfers() -> anyhow::Result<()> {
 
     // the creditor shares the note as the transaction created it, i.e. with the attachment, with
     // the other fund off-chain
-    let transfer_note =
-        send_note(&mut mock_chain, &mut setup.creditor, transfer_note, [nft_faucet_id]).await?;
+    let transfer_note = send_note(
+        &mut mock_chain,
+        &mut setup.creditor,
+        transfer_note,
+        [nft_faucet_id],
+        Some(&originator_prepared_key),
+    )
+    .await?;
 
     // STEP 4: the originator decrypts the transfer note in the new block
     // --------------------------------------------------------------------------------------------
@@ -1167,7 +1209,7 @@ async fn issuer_tracks_private_bond_transfers() -> anyhow::Result<()> {
     // --------------------------------------------------------------------------------------------
 
     let repayment_note =
-        send_note(&mut mock_chain, &mut setup.borrower, setup.loan.repayment_note(bond)?, [])
+        send_note(&mut mock_chain, &mut setup.borrower, setup.loan.repayment_note(bond)?, [], None)
             .await?;
 
     // STEP 7: the other fund fills the repayment note, returning the bond in the public `BURN` note
@@ -1384,12 +1426,13 @@ fn confiscated_amount(
 
 /// Executes a transaction in which `holder` sends `amount` stablecoins in a private `P2ID` note.
 ///
-/// The stablecoin faucet's send policy encrypts the details of the note, so the transaction
-/// provides them by expecting the note.
+/// The stablecoin faucet's send policy encrypts the details of the note to the issuer's key, so the
+/// transaction provides them by expecting the note, and provides the issuer's `prepared_key`.
 async fn send_stablecoins(
     mock_chain: &MockChain,
     holder: &Account,
     stablecoin_faucet_id: AccountId,
+    prepared_key: &Arc<PreparedPublicKey>,
     amount: u32,
 ) -> anyhow::Result<Result<ExecutedTransaction, TransactionExecutorError>> {
     let note: Note = P2idNote::builder()
@@ -1410,6 +1453,7 @@ async fn send_stablecoins(
         .send_notes_script(&script)
         .expected_output_note(RawOutputNote::Full(note))
         .foreign_accounts(vec![mock_chain.get_foreign_account_inputs(stablecoin_faucet_id)?])
+        .ies_prepared_public_key(Arc::clone(prepared_key))
         .build()?
         .execute()
         .await)
@@ -1421,12 +1465,14 @@ async fn send_stablecoins(
 ///
 /// Sealing the note invokes the send policy of the faucet of each of its assets, so the
 /// transaction reads the `policy_faucet_ids` as foreign accounts and provides the note's details
-/// by expecting the note.
+/// by expecting the note. A send policy that encrypts the details of the note to an issuer's key
+/// needs the issuer's `prepared_key`.
 async fn send_note(
     mock_chain: &mut MockChain,
     sender: &mut Account,
     note: Note,
     policy_faucet_ids: impl IntoIterator<Item = AccountId>,
+    prepared_key: Option<&Arc<PreparedPublicKey>>,
 ) -> anyhow::Result<Note> {
     let send_notes_script = SendNotesTransactionScript::new(
         &sender.code_interface(),
@@ -1437,15 +1483,16 @@ async fn send_note(
         .map(|faucet_id| mock_chain.get_foreign_account_inputs(faucet_id))
         .collect::<anyhow::Result<Vec<_>>>()?;
 
-    let send_tx = mock_chain
+    let mut send_tx = mock_chain
         .build_transaction(sender.clone())
         .send_notes_script(&send_notes_script)
         .expected_output_note(RawOutputNote::Full(note))
         .foreign_accounts(foreign_accounts)
-        .native_fee_auth_args()
-        .build()?
-        .execute()
-        .await?;
+        .native_fee_auth_args();
+    if let Some(prepared_key) = prepared_key {
+        send_tx = send_tx.ies_prepared_public_key(Arc::clone(prepared_key));
+    }
+    let send_tx = send_tx.build()?.execute().await?;
     let [RawOutputNote::Full(sent_note)] = non_fee_output_notes(&send_tx)[..] else {
         anyhow::bail!("the transaction must create exactly the full note");
     };

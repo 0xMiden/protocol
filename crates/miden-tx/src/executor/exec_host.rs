@@ -29,6 +29,7 @@ use miden_protocol::asset::{AssetId, AssetWitness};
 use miden_protocol::block::BlockNumber;
 use miden_protocol::block::code_tree::{CodeTreeRoot, CodeWitness, PartialCodeTree};
 use miden_protocol::code::ProcedureRoot;
+use miden_protocol::crypto::ecdh::ecgfp5::PreparedPublicKey;
 use miden_protocol::crypto::merkle::smt::SmtProof;
 use miden_protocol::errors::TransactionInputError;
 use miden_protocol::note::NoteRecipient;
@@ -136,6 +137,7 @@ where
         expected_output_note_recipients: Vec<NoteRecipient>,
         source_manager: Arc<dyn SourceManagerSync>,
         ies_seal_seed: Option<IesSealSeed>,
+        ies_prepared_public_keys: BTreeMap<Word, Arc<PreparedPublicKey>>,
     ) -> Result<Self, TransactionKernelError> {
         let base_host = TransactionBaseHost::new(
             account,
@@ -147,6 +149,7 @@ where
             PartialCodeTree::new(code_tree_root),
             expected_output_note_recipients,
             ies_seal_seed,
+            ies_prepared_public_keys,
         )?;
 
         Ok(Self {
@@ -748,6 +751,10 @@ where
 
                 TransactionEvent::IesEcgfp5EidosSeal(request) => {
                     self.base_host.on_ies_seal_requested(request)
+                },
+
+                TransactionEvent::IesEcgfp5EidosSealPreprocessed(request) => {
+                    self.base_host.on_ies_seal_preprocessed_requested(request)
                 },
 
                 TransactionEvent::LinkMapSet { advice_mutation } => Ok(advice_mutation),
