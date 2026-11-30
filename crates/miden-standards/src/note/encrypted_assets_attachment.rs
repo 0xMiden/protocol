@@ -1,6 +1,12 @@
 use alloc::vec::Vec;
 
-use miden_protocol::account::{StorageSlot, StorageSlotName};
+use miden_protocol::account::component::{AccountComponentCode, AccountComponentMetadata};
+use miden_protocol::account::{
+    AccountComponent,
+    AccountProcedureRoot,
+    StorageSlot,
+    StorageSlotName,
+};
 use miden_protocol::asset::Asset;
 use miden_protocol::crypto::ecdh::ecgfp5::{PublicKey, SecretKey};
 use miden_protocol::crypto::ies::ecgfp5_eidos::{self, Envelope};
@@ -18,19 +24,38 @@ use miden_protocol::note::{
     NoteScriptRoot,
     Nullifier,
 };
+use miden_protocol::utils::FeltSliceExt;
 use miden_protocol::utils::sync::LazyLock;
 use miden_protocol::{Felt, Word};
 
+use crate::account::account_component_package;
 use crate::note::StandardNoteAttachment;
+use crate::procedure_root;
 
 // CONSTANTS
 // ================================================================================================
 
+account_component_package!(
+    ENCRYPTED_ASSETS_ISSUER_KEY_PACKAGE,
+    "miden-standards-attachments-encrypted-assets.masp"
+);
+
+/// MASL library namespace of the issuer key component, used for procedure-root lookups.
+const ENCRYPTED_ASSETS_ISSUER_KEY_LIBRARY_PATH: &str =
+    "miden::standards::components::attachments::encrypted_assets";
+
+procedure_root!(
+    ENCRYPTED_ASSETS_SET_ISSUER_KEY_ROOT,
+    ENCRYPTED_ASSETS_ISSUER_KEY_LIBRARY_PATH,
+    EncryptedAssetsIssuerKey::SET_ISSUER_KEY_PROC_NAME,
+    EncryptedAssetsIssuerKey::code()
+);
+
 static ISSUER_KEY_SLOT_NAMES: LazyLock<[StorageSlotName; 2]> = LazyLock::new(|| {
     [
-        StorageSlotName::new("miden::standards::attachments::encrypted_assets::issuer_key_0")
+        StorageSlotName::new("miden::standards::attachments::encrypted_assets::issuer_key_head")
             .expect("storage slot name should be valid"),
-        StorageSlotName::new("miden::standards::attachments::encrypted_assets::issuer_key_1")
+        StorageSlotName::new("miden::standards::attachments::encrypted_assets::issuer_key_tail")
             .expect("storage slot name should be valid"),
     ]
 });
@@ -42,7 +67,7 @@ static ISSUER_KEY_SLOT_NAMES: LazyLock<[StorageSlotName; 2]> = LazyLock::new(|| 
 /// private notes that carry it.
 ///
 /// A faucet's `on_before_note_sealed` callback builds the attachment of a private note with
-/// `miden::standards::attachments::encrypted_assets::build_attachment`, which encrypts the note's
+/// `miden::standards::attachments::encrypted_assets::new`, which encrypts the note's
 /// details to the [`EncryptedAssetsIssuerKey`] in the faucet's storage. The plaintext of a note
 /// with `n` assets holds `3 + 2n` words, with the assets in note order:
 ///
@@ -153,7 +178,7 @@ impl EncryptedAssetsAttachment {
     pub fn try_from_elements(elements: &[Felt]) -> Result<Self, EncryptedAssetsAttachmentError> {
         let invalid_length = EncryptedAssetsAttachmentError::InvalidPlaintextLength(elements.len());
 
-        let (words, []) = elements.as_chunks::<{ Word::NUM_ELEMENTS }>() else {
+        let Some(words) = elements.to_words() else {
             return Err(invalid_length);
         };
         let Some((&[serial_num, script_root, storage_commitment], asset_words)) =
@@ -167,16 +192,16 @@ impl EncryptedAssetsAttachment {
 
         let assets = asset_words
             .iter()
-            .map(|&[id, value]| Asset::from_id_and_value_words(Word::new(id), Word::new(value)))
+            .map(|&[id, value]| Asset::from_id_and_value_words(id, value))
             .collect::<Result<Vec<_>, _>>()
             .map_err(EncryptedAssetsAttachmentError::InvalidAsset)?;
         let assets =
             NoteAssets::new(assets).map_err(EncryptedAssetsAttachmentError::InvalidAssets)?;
 
         Ok(Self::new(
-            Word::new(serial_num),
-            NoteScriptRoot::from_raw(Word::new(script_root)),
-            Word::new(storage_commitment),
+            serial_num,
+            NoteScriptRoot::from_raw(script_root),
+            storage_commitment,
             assets,
         ))
     }
@@ -243,35 +268,62 @@ impl EncryptedAssetsAttachment {
 // ENCRYPTED ASSETS ISSUER KEY
 // ================================================================================================
 
-/// The public key to which `miden::standards::attachments::encrypted_assets::build_attachment`
-/// encrypts the [`EncryptedAssetsAttachment`] of a private note.
+/// The public key to which `miden::standards::attachments::encrypted_assets::new` encrypts the
+/// [`EncryptedAssetsAttachment`] of a private note.
 ///
-/// A faucet stores the key in two value slots:
+/// A faucet stores the key in two value slots, its head and its tail:
 ///
 /// ```text
-/// miden::standards::attachments::encrypted_assets::issuer_key_0:
+/// miden::standards::attachments::encrypted_assets::issuer_key_head:
 ///     [public_key_0, public_key_1, public_key_2, public_key_3]
-/// miden::standards::attachments::encrypted_assets::issuer_key_1:
+/// miden::standards::attachments::encrypted_assets::issuer_key_tail:
 ///     [public_key_4, 0, 0, 0]
 /// ```
 ///
-/// where `public_key_i` are the elements of [`PublicKey::to_elements`]. To rotate the key, the
-/// issuer replaces these values and keeps its previous secret keys to decrypt the attachments
-/// built before the rotation. `build_attachment` applies the default expiration delta of
-/// `miden::standards::expiration`, so a transaction can encrypt to the previous key only until
-/// that many blocks after the rotation.
+/// where `public_key_i` are the elements of [`PublicKey::to_elements`].
+///
+/// The key converts into an account component that installs the slots and exports the
+/// `get_issuer_key` accessor and the authority-gated `set_issuer_key`, which rotates the key. The
+/// issuer keeps its previous secret keys to decrypt the attachments built before the rotation.
+/// `encrypted_assets::new` applies the default expiration delta of `miden::standards::expiration`,
+/// so a transaction can encrypt to the previous key only until that many blocks after the
+/// rotation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EncryptedAssetsIssuerKey {
     public_key: PublicKey,
 }
 
 impl EncryptedAssetsIssuerKey {
+    /// The name of the account component that the issuer key converts into.
+    pub const NAME: &'static str = "miden::standards::attachments::encrypted_assets";
+
+    const SET_ISSUER_KEY_PROC_NAME: &'static str = "set_issuer_key";
+
     /// Returns a new issuer key from the provided public key.
     pub fn new(public_key: PublicKey) -> Self {
         Self { public_key }
     }
 
-    /// Returns the [`StorageSlotName`]s of the two issuer key slots.
+    /// Returns the [`AccountComponentCode`] of the account component that installs the issuer
+    /// key.
+    pub fn code() -> &'static AccountComponentCode {
+        &ENCRYPTED_ASSETS_ISSUER_KEY_PACKAGE.code
+    }
+
+    /// Returns the [`AccountComponentMetadata`] of the account component that installs the issuer
+    /// key.
+    pub fn component_metadata() -> AccountComponentMetadata {
+        ENCRYPTED_ASSETS_ISSUER_KEY_PACKAGE.metadata.clone()
+    }
+
+    /// Returns the procedure root of the authority-gated `set_issuer_key` procedure, which
+    /// replaces the issuer key.
+    pub fn set_issuer_key_root() -> AccountProcedureRoot {
+        *ENCRYPTED_ASSETS_SET_ISSUER_KEY_ROOT
+    }
+
+    /// Returns the [`StorageSlotName`]s of the head and the tail slot of the issuer key, in this
+    /// order.
     pub fn slot_names() -> &'static [StorageSlotName; 2] {
         &ISSUER_KEY_SLOT_NAMES
     }
@@ -281,18 +333,33 @@ impl EncryptedAssetsIssuerKey {
         self.public_key
     }
 
-    /// Consumes the issuer key and returns the two [`StorageSlot`]s that hold it.
+    /// Consumes the issuer key and returns its head and tail [`StorageSlot`]s, in this order.
     pub fn into_storage_slots(self) -> [StorageSlot; 2] {
         let [e0, e1, e2, e3, e4] = self.public_key.to_elements();
-        let [slot_name_0, slot_name_1] = Self::slot_names().clone();
+        let [head_slot_name, tail_slot_name] = Self::slot_names().clone();
 
         [
-            StorageSlot::with_value(slot_name_0, Word::new([e0, e1, e2, e3])),
+            StorageSlot::with_value(head_slot_name, Word::new([e0, e1, e2, e3])),
             StorageSlot::with_value(
-                slot_name_1,
+                tail_slot_name,
                 Word::new([e4, Felt::ZERO, Felt::ZERO, Felt::ZERO]),
             ),
         ]
+    }
+}
+
+impl From<EncryptedAssetsIssuerKey> for AccountComponent {
+    fn from(issuer_key: EncryptedAssetsIssuerKey) -> Self {
+        let metadata = EncryptedAssetsIssuerKey::component_metadata();
+
+        AccountComponent::new(
+            EncryptedAssetsIssuerKey::code().clone(),
+            issuer_key.into_storage_slots().to_vec(),
+            metadata,
+        )
+        .expect(
+            "encrypted assets issuer key component should satisfy the requirements of a valid account component",
+        )
     }
 }
 
@@ -327,18 +394,13 @@ mod tests {
     use alloc::vec::Vec;
 
     use assert_matches::assert_matches;
-    use miden_protocol::account::StorageSlot;
     use miden_protocol::asset::{FungibleAsset, NonFungibleAsset};
     use miden_protocol::crypto::ecdh::ecgfp5::SecretKey;
     use miden_protocol::errors::NoteError;
     use miden_protocol::note::{NoteAssets, NoteAttachment, NoteAttachmentScheme, NoteScriptRoot};
     use miden_protocol::{Felt, Word};
 
-    use super::{
-        EncryptedAssetsAttachment,
-        EncryptedAssetsAttachmentError,
-        EncryptedAssetsIssuerKey,
-    };
+    use super::{EncryptedAssetsAttachment, EncryptedAssetsAttachmentError};
 
     /// The plaintext holds the serial number, script root and storage commitment, followed by the
     /// assets in note order, and decodes back to the same plaintext.
@@ -417,30 +479,6 @@ mod tests {
         assert_matches!(
             EncryptedAssetsAttachment::decrypt(&malformed, &secret_key),
             Err(EncryptedAssetsAttachmentError::InvalidEnvelope(_))
-        );
-
-        Ok(())
-    }
-
-    /// The two issuer key slots hold the five public key elements.
-    #[test]
-    fn issuer_key_storage_slots_hold_public_key_elements() -> anyhow::Result<()> {
-        let public_key = SecretKey::from_bytes(&[1; 40])?.public_key();
-        let [e0, e1, e2, e3, e4] = public_key.to_elements();
-        let [slot_name_0, slot_name_1] = EncryptedAssetsIssuerKey::slot_names();
-
-        let [slot_0, slot_1] = EncryptedAssetsIssuerKey::new(public_key).into_storage_slots();
-
-        assert_eq!(
-            slot_0,
-            StorageSlot::with_value(slot_name_0.clone(), Word::new([e0, e1, e2, e3]))
-        );
-        assert_eq!(
-            slot_1,
-            StorageSlot::with_value(
-                slot_name_1.clone(),
-                Word::new([e4, Felt::ZERO, Felt::ZERO, Felt::ZERO])
-            )
         );
 
         Ok(())
