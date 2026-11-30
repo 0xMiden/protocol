@@ -160,6 +160,7 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           persist-credentials: false
+      # No runner cleanup or cargo cache: the format check compiles and downloads nothing.
       - name: Rustfmt
         run: |
           rustup update --no-self-update nightly
