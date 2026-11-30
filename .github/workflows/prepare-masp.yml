@@ -76,3 +76,6 @@ jobs:
         with:
           key: ${{ steps.key.outputs.key }}
           path: .ci-masp
+      # Test only: simulate a failed prepare job. Do not merge.
+      - name: Simulated failure
+        run: exit 1
