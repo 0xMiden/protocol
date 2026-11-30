@@ -40,7 +40,7 @@ use alloc::vec::Vec;
 use miden_processor::advice::AdviceMutation;
 use miden_processor::event::{EventError, EventHandlerRegistry, NoopEventHandler};
 use miden_processor::trace::RowIndex;
-use miden_processor::{Felt, LoadedMastForest, MastForestStore, ProcessorState};
+use miden_processor::{Felt, ProcessorState};
 use miden_protocol::account::{
     AccountCode,
     AccountCodeUpgrade,
@@ -404,9 +404,9 @@ impl<'store, STORE> TransactionBaseHost<'store, STORE> {
     /// advice that the core library's `seal` consumes.
     ///
     /// The digests come from the VM, so the host does constant work per request. Code that emits
-    /// the request event itself, with any digests, gets the secret of any request of the same
-    /// transaction and seed with the same recipient, digests and request index, also from another
-    /// execution, see [`IesSealSeed`].
+    /// the request event itself, with any digests, gets the secret of any request with the same
+    /// seed, request index, recipient and digests, also in another transaction, see
+    /// [`IesSealSeed`].
     ///
     /// # Errors
     ///
@@ -426,9 +426,6 @@ impl<'store, STORE> TransactionBaseHost<'store, STORE> {
             .map_err(TransactionKernelError::IesPublicKeyInvalid)?;
 
         let ephemeral_secret = seed.derive_ephemeral_secret(
-            self.initial_account_header.id(),
-            self.initial_account_header.to_commitment(),
-            self.input_notes.commitment(),
             self.num_ies_seal_requests,
             &recipient,
             request.context_digest,
@@ -708,18 +705,9 @@ impl<'store, STORE> TransactionBaseHost<'store, STORE> {
     pub fn store(&self) -> &'store STORE {
         self.mast_store
     }
-}
 
-impl<'store, STORE> TransactionBaseHost<'store, STORE>
-where
-    STORE: MastForestStore,
-{
-    /// Returns the [`MastForest`] that contains the procedure with the given `procedure_root`.
-    pub fn get_mast_forest(&self, procedure_root: &Word) -> Option<LoadedMastForest> {
-        // Search in the note MAST forest store, otherwise fall back to the user-provided store
-        match self.scripts_mast_store.get(procedure_root) {
-            Some(forest) => Some(forest),
-            None => self.mast_store.get(procedure_root),
-        }
+    /// Returns the store of the MAST forests of the transaction's scripts.
+    pub fn scripts_mast_store(&self) -> &ScriptMastForestStore {
+        &self.scripts_mast_store
     }
 }
