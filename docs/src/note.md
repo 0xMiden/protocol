@@ -195,7 +195,7 @@ A note commits to the accounts allowed to consume it in one of two ways:
 - as a `NetworkAccountTarget` [attachment](#attachments), which the [config notes](https://github.com/0xMiden/protocol/blob/next/crates/miden-standards/asm/standards/notes) and the agglayer note scripts use.
 - as an account ID in the note's [storage](#storage), which P2ID and P2IDE use. MINT and BURN commit their faucet the same way, as part of the asset held in their storage.
 
-Both are enforced through the shared [`miden::standards::note::note_target`](https://github.com/0xMiden/protocol/blob/next/crates/miden-standards/asm/standards/note/note_target.masm) procedures. A note that lets its creator take its assets back enforces that separately, through [`miden::standards::note::note_reclaim`](https://github.com/0xMiden/protocol/blob/next/crates/miden-standards/asm/standards/note/note_reclaim.masm), which checks the reclaimer alongside the block height from which reclaim is allowed.
+Both are enforced through the shared [`miden::standards::note::note_target`](https://github.com/0xMiden/protocol/blob/next/crates/miden-standards/asm/standards/note/note_target.masm) procedures. A note that lets its creator take its assets back enforces that separately, through [`miden::standards::note::note_reclaim`](https://github.com/0xMiden/protocol/blob/next/crates/miden-standards/asm/standards/note/note_reclaim.masm), which checks the reclaimer alongside the block height from which reclaim is allowed. An `ESCROW` note instead lets its sender take its asset back at any time, in a transaction that consumes no other note, by comparing the consuming account with the note's sender.
 
 A note that is open to any consumer states so explicitly, e.g. a SWAP note is filled by whoever provides the requested asset. Some notes' consumption rules are enforced by the account procedure they invoke, e.g. a MINT note is rejected by the faucet it is not addressed to.
 
@@ -327,11 +327,35 @@ The SWAP note script implements atomic asset swapping functionality.
 
 **Use case:** Decentralized asset trading where two parties want to exchange different assets atomically.
 
+### `ESCROW`
+
+The `ESCROW` note script holds an asset and pays it out only in a transaction that first consumes the note it commits to, its sibling note, and that delivers the assets it names to the recipient it names. Its creator either receives the delivery or keeps the asset.
+
+**Key characteristics:**
+
+- **Purpose:** Paying an asset on the condition that agreed assets are delivered to a recipient the creator chose in the same transaction
+- **Storage:** Requires exactly 16 storage items:
+  - Script root of the sibling note (4 felts)
+  - Storage commitment of the sibling note (4 felts)
+  - Recipient digest of the delivery note (4 felts)
+  - Assets commitment of the delivery note (4 felts)
+- **Assets:** Exactly one asset
+- **Validation:** The transaction must consume exactly two notes, the sibling note first and the `ESCROW` note second. When the `ESCROW` note is executed, the transaction must have exactly two output notes, which were created while the sibling note was executed. The first one, the delivery note, must have the delivery recipient, hold exactly the delivery assets, be private and be sealed. Any account other than the note's sender may consume the pair
+- **Mechanism:** Adds the asset to the consuming account's vault, then moves it from the vault into the second output note, the payment note, and seals that note. The note must still hold the whole asset it was created with, so it either fails or pays that asset in full
+- **Reclaim:** The note's sender can consume the note at any time, which returns the asset to it. The reclaiming transaction must consume no other note
+- **Sibling commitment:** The script identifies the sibling note by its script root and storage commitment only, so the creator needs neither the sibling's serial number nor its note ID. The sibling note creates the payment note and chooses its recipient, so the creator must only commit to a script and storage that send the payment where the creator agreed to
+- **Requirements:** Account must expose:
+  - `miden::standards::wallets::basic::receive_asset` procedure
+  - `miden::standards::wallets::basic::move_asset_to_note` procedure
+
+**Use case:** Buying an asset that another party's note delivers in the same transaction, without trusting the account that executes the transaction.
+
 ### Choosing the Right Note Type
 
 - **Use P2ID** for simple, direct payments to known accounts
-- **Use P2IDE** when you need time-locks, escrow functionality, or reclaim capabilities
+- **Use P2IDE** when you need time-locks or reclaim capabilities
 - **Use SWAP** for atomic asset exchanges between parties
+- **Use `ESCROW`** to pay an asset only in a transaction that delivers agreed assets to a recipient you chose
 - **Create custom scripts** for specialized use cases not covered by standard types
 
 These standard note types provide a foundation for common operations while maintaining the flexibility to create custom note scripts for specialized requirements.
