@@ -30,6 +30,7 @@ jobs:
 
     no-std:
         needs: prepare-masp
+        if: ${{ !cancelled() && needs.prepare-masp.result != 'skipped' }}
         name: build for no-std
         runs-on: ubuntu-latest
         steps:
@@ -42,6 +43,7 @@ jobs:
                   # cache hits and cache evictions (github has a 10GB cache limit).
                   save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/next' }}
             - uses: ./.github/actions/restore-masp
+              if: needs.prepare-masp.result == 'success'
               with:
                 cache-key: ${{ needs.prepare-masp.outputs.cache-key }}
             - name: build
@@ -53,6 +55,7 @@ jobs:
 
     check-features:
       needs: prepare-masp
+      if: ${{ !cancelled() && needs.prepare-masp.result != 'skipped' }}
       name: check all feature combinations
       runs-on: warp-ubuntu-latest-x64-8x
       steps:
@@ -71,6 +74,7 @@ jobs:
           with:
             tool: cargo-hack
         - uses: ./.github/actions/restore-masp
+          if: needs.prepare-masp.result == 'success'
           with:
             cache-key: ${{ needs.prepare-masp.outputs.cache-key }}
         - name: Check all feature combinations
@@ -78,6 +82,7 @@ jobs:
 
     build-benches:
       needs: prepare-masp
+      if: ${{ !cancelled() && needs.prepare-masp.result != 'skipped' }}
       name: Check benchmarks compilation
       runs-on: ubuntu-latest
       steps:
@@ -90,6 +95,7 @@ jobs:
             key: cargo-check
             save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/next' }}
         - uses: ./.github/actions/restore-masp
+          if: needs.prepare-masp.result == 'success'
           with:
             cache-key: ${{ needs.prepare-masp.outputs.cache-key }}
         - name: Check benchmark targets

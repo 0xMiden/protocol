@@ -30,6 +30,7 @@ jobs:
 
   test:
     needs: prepare-masp
+    if: ${{ !cancelled() && needs.prepare-masp.result != 'skipped' }}
     name: test
     runs-on: warp-ubuntu-latest-x64-8x
     env:
@@ -50,6 +51,7 @@ jobs:
       - name: Install rust
         run: rustup update --no-self-update
       - uses: ./.github/actions/restore-masp
+        if: needs.prepare-masp.result == 'success'
         with:
           cache-key: ${{ needs.prepare-masp.outputs.cache-key }}
       - name: Build tests
@@ -61,6 +63,7 @@ jobs:
 
   doc-tests:
     needs: prepare-masp
+    if: ${{ !cancelled() && needs.prepare-masp.result != 'skipped' }}
     name: doc-tests
     runs-on: warp-ubuntu-latest-x64-8x
     steps:
@@ -73,6 +76,7 @@ jobs:
       - name: Install rust
         run: rustup update --no-self-update
       - uses: ./.github/actions/restore-masp
+        if: needs.prepare-masp.result == 'success'
         with:
           cache-key: ${{ needs.prepare-masp.outputs.cache-key }}
       - name: Run doc-tests

@@ -73,7 +73,7 @@ pub fn assemble_project(
 /// passed to `encode_account_component_metadata` as a TOML document and the returned bytes are
 /// embedded in the package as its [`SectionId::ACCOUNT_COMPONENT_METADATA`] section. Members
 /// without the table are assembled as-is. When `skip_assembly` is true, loads the existing
-/// packages, including their embedded metadata.
+/// packages and refreshes their metadata from the manifest.
 pub fn assemble_workspace(
     manifest_path: impl AsRef<Path>,
     registry: &mut InMemoryPackageRegistry,
@@ -95,25 +95,32 @@ pub fn assemble_workspace(
             continue;
         }
 
-        let package = if skip_assembly {
+        let mut package = if skip_assembly {
             read_masp(target_dir, member.name().inner())?
         } else {
-            let mut package = assembler
+            assembler
                 .clone()
                 .for_project(member.clone(), registry)?
-                .assemble(ProjectTargetSelector::Library, BUILD_PROFILE)?;
-
-            if let Some(metadata) = component_metadata_toml(member)? {
-                let section = Section::new(
-                    SectionId::ACCOUNT_COMPONENT_METADATA,
-                    encode_account_component_metadata(&metadata)?,
-                );
-                Arc::make_mut(&mut package).sections.push(section);
-            }
-
-            package.write_masp_file(target_dir).into_diagnostic()?;
-            package
+                .assemble(ProjectTargetSelector::Library, BUILD_PROFILE)?
         };
+
+        let mut needs_write = !skip_assembly;
+        if let Some(metadata) = component_metadata_toml(member)? {
+            let section = Section::new(
+                SectionId::ACCOUNT_COMPONENT_METADATA,
+                encode_account_component_metadata(&metadata)?,
+            );
+            if !package.sections.contains(&section) {
+                let sections = &mut Arc::make_mut(&mut package).sections;
+                sections.retain(|s| s.id != section.id);
+                sections.push(section);
+                needs_write = true;
+            }
+        }
+
+        if needs_write {
+            package.write_masp_file(target_dir).into_diagnostic()?;
+        }
         packages.push(package);
     }
 
