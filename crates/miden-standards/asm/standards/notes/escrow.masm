@@ -118,7 +118,10 @@ const ERR_ESCROW_ASSET_ALTERED = "ESCROW note no longer holds the asset it was c
 #!
 #! The delivery note is derived from the note's sender and serial number. The account that
 #! consumes the note knows both, so it can compute the delivery note and its nullifier, and sees
-#! when the delivery note is consumed.
+#! when the delivery note is consumed. Any party that knows the note's sender, its serial number
+#! and the delivered assets can do the same once the delivery note is created: it computes the
+#! delivery note's details commitment, finds the published output note with that commitment and
+#! takes the note's metadata, which the ID and the nullifier also depend on, from it.
 #!
 #! The script does not check the delivery note's attachments. The faucet of a delivered asset may
 #! add an attachment when the note is sealed, which changes the delivery note's ID and nullifier.
