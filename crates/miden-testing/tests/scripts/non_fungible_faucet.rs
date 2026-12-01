@@ -739,7 +739,8 @@ async fn nft_mint_note_script_only_policy_checks_note_script(
 
 /// With the `note_script_only` mint policy, the faucet rejects a mint by a transaction script,
 /// whether or not the transaction consumed a note with the configured script root before: no note
-/// is active while the transaction script runs.
+/// is active while the transaction script runs. The kernel reports the missing active note as an
+/// out-of-bounds note index when the transaction has no input notes.
 #[rstest::rstest]
 #[case::without_input_note(false, ERR_INPUT_NOTE_INDEX_OUT_OF_BOUNDS)]
 #[case::after_note_with_configured_script(

@@ -77,7 +77,12 @@ impl MintPolicy {
     /// Returns a mint policy that accepts a mint only while the account consumes a note with
     /// `script_root`.
     ///
-    /// The script root is written to the [`MintNoteScriptOnly`] component's storage slot.
+    /// The policy restricts how the account mints, not who creates the notes it mints through: it
+    /// is only as restrictive as the note script, which has to enforce the conditions of a mint
+    /// itself.
+    ///
+    /// The script root is written to the [`MintNoteScriptOnly`] component's storage slot, so an
+    /// account can allow one script root only.
     pub fn note_script_only(script_root: NoteScriptRoot) -> Self {
         Self {
             root: MintNoteScriptOnly::root(),
