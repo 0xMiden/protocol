@@ -8,7 +8,14 @@ use miden_crypto::ies::SealingKey;
 use miden_crypto::ies::ecgfp5_eidos::Envelope;
 use miden_processor::advice::AdviceInputs;
 use miden_processor::operation::OperationError;
-use miden_processor::{DefaultHost, ExecutionError, ExecutionOutput, FastProcessor};
+use miden_processor::{
+    DefaultHost,
+    ExecutionError,
+    ExecutionOutput,
+    Processor,
+    ProcessorError,
+    WitnessOutput,
+};
 use miden_protocol::account::{AccountId, AccountIdVersion, AccountType, AssetCallbackFlag};
 use miden_protocol::address::{Address, AddressInterface, RoutingParameters};
 use miden_protocol::asset::{Asset, FungibleAsset, NonFungibleAsset};
@@ -126,10 +133,11 @@ fn execute_program(
     advice: Vec<Felt>,
 ) -> Result<ExecutionOutput, ExecutionError> {
     let inputs = StackInputs::new(&[Felt::from_u32(note_count)]).unwrap();
-    FastProcessor::new(inputs)
+    Processor::new(program())
+        .with_stack_inputs(inputs)
         .with_advice(AdviceInputs::default().with_stack(advice.into()))
-        .unwrap()
-        .execute_sync(program(), &mut sealing_host(key))
+        .execute()
+        .run_sync(&mut sealing_host(key))
 }
 
 fn assert_rejected(result: Result<ExecutionOutput, ExecutionError>, message: &str) {
@@ -138,12 +146,11 @@ fn assert_rejected(result: Result<ExecutionOutput, ExecutionError>, message: &st
     };
     assert!(
         matches!(
-            error,
-            ExecutionError::OperationError {
-                err: OperationError::FailedAssertion { err_code, .. }
-                    | OperationError::U32AssertionFailed { err_code, .. },
-                ..
-            } if err_code == error_code_from_msg(message)
+            error.kind(),
+            ProcessorError::Operation(
+                OperationError::FailedAssertion { err_code, .. }
+                    | OperationError::U32AssertionFailed { err_code, .. }
+            ) if *err_code == error_code_from_msg(message)
         ),
         "expected `{message}`, got {error:?}"
     );
@@ -348,12 +355,12 @@ fn prove_and_reject_wrong_program() {
         .try_into_program()
         .unwrap();
     let advice = expected.stack_outputs().get_word(0).unwrap().as_elements().to_vec();
-    let witness = FastProcessor::new(*expected.stack_inputs())
+    let WitnessOutput { claim, witness, .. } = Processor::new(&other)
+        .with_stack_inputs(*expected.stack_inputs())
         .with_advice(AdviceInputs::default().with_stack(advice.into()))
-        .unwrap()
-        .execute_for_proving_sync(&other, &mut DefaultHost::default())
+        .record_witness()
+        .run_sync(&mut DefaultHost::default())
         .unwrap();
-    let claim = witness.claim();
     assert_eq!(claim.stack_outputs(), expected.stack_outputs());
     assert_eq!(claim.kernel(), expected.kernel());
     let proof = Prover::new().with_hash_fn(PROTOCOL_PROOF_HASH).prove_full(witness).unwrap();
@@ -439,8 +446,10 @@ fn rust_and_program_enforce_their_batch_limits() {
         (PROGRAM_MAX_NOTES + 1, "too many notes in encryption batch"),
     ] {
         let inputs = StackInputs::new(&[Felt::from_u32(count as u32)]).unwrap();
-        let result =
-            FastProcessor::new(inputs).execute_sync(program(), &mut DefaultHost::default());
+        let result = Processor::new(program())
+            .with_stack_inputs(inputs)
+            .execute()
+            .run_sync(&mut DefaultHost::default());
         assert_rejected(result, error);
     }
 }

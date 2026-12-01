@@ -9,8 +9,7 @@ use alloc::vec::Vec;
 
 use miden_core_lib::CoreLibrary;
 use miden_core_lib::handlers::ecgfp5_eidos::Ecgfp5SealHandler;
-use miden_processor::advice::AdviceError;
-use miden_processor::{DefaultHost, ExecutionError, FastProcessor};
+use miden_processor::{DefaultHost, ExecutionError, HostError, Processor, WitnessOutput};
 use miden_protocol::address::{Address, AddressId};
 use miden_protocol::crypto::ecdh::ecgfp5::PublicKey;
 use miden_protocol::crypto::ies::SealingKey;
@@ -66,10 +65,12 @@ pub fn encrypt_and_prove_batch(
     for (event, handler) in seal_handler.handlers() {
         host.register_handler(event, handler)?;
     }
-    let (witness, output_advice) = FastProcessor::new(inputs)
-        .with_advice(AdviceInputs::default().with_stack(note_advice.into()))?
-        .execute_for_proving_with_advice_sync(encryption::program(), &mut host)?;
-    let claim = witness.claim();
+    let WitnessOutput { claim, witness, advice: output_advice } =
+        Processor::new(encryption::program())
+            .with_stack_inputs(inputs)
+            .with_advice(AdviceInputs::default().with_stack(note_advice.into()))
+            .record_witness()
+            .run_sync(&mut host)?;
 
     // The public batch commitment locates the ordered entries in the advice map. Each entry
     // contains the note ID, key commitment, then the commitment used to look up its envelope.
@@ -107,7 +108,7 @@ pub fn encrypt_and_prove_batch(
     if encryption::p2id_batch_claim(&records)? != claim {
         return Err(NoteEncryptionProverError::ClaimMismatch);
     }
-    let proof = Prover::new().with_hash_fn(PROTOCOL_PROOF_HASH).prove_full(witness)?;
+    let proof = Prover::new().with_hash_fn(PROTOCOL_PROOF_HASH).prove_full(witness)?.into();
     // The verifier checks the security level at the actual trace height.
     encryption::verify_note_encryption_batch(&records, &proof)?;
     Ok((encrypted_notes, proof))
@@ -146,8 +147,8 @@ pub enum NoteEncryptionProverError {
     UnsupportedNote,
     #[error("the address must identify the note target and carry an EcGFp5 sealing key")]
     InvalidAddress,
-    #[error("invalid sealing advice")]
-    Advice(#[from] AdviceError),
+    #[error("note encryption host setup failed")]
+    Host(#[from] HostError),
     #[error("note encryption execution failed")]
     Execution(#[from] ExecutionError),
     #[error("invalid envelope exported by the encryption program")]

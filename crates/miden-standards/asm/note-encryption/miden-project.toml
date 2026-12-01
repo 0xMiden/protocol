@@ -6,6 +6,6 @@ version = "1.0.0-rc.1"
 path = "main.masm"
 
 [dependencies]
-miden-core      = { linkage = "dynamic", version = "1.0.0-rc.1" }
+miden-core      = { linkage = "dynamic", version = "1.0.0-rc.2" }
 miden-protocol  = { linkage = "dynamic", version = "1.0.0-rc.1" }
 miden-standards = { linkage = "dynamic", version = "1.0.0-rc.1" }

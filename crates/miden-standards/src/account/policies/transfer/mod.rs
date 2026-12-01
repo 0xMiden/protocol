@@ -3,9 +3,10 @@
 //!
 //! Layout convention inside this module:
 //! - File at the root (e.g. `allow_all`, `basic_blocklist`, `basic_allowlist`) = a transfer policy
-//!   variant. Each exports a `check_send_policy` and a `check_receive_policy` procedure that the
+//!   variant. Each exports a `check_send_policy` and/or a `check_receive_policy` procedure that the
 //!   manager's `invoke_send_policy` / `invoke_receive_policy` wrapper dispatches to via `dyncall`
-//!   (after the pause check) once the active policy is set.
+//!   (after the pause check) once the active policy is set. `encrypted_assets` exports only a
+//!   `check_send_policy` procedure.
 //! - Folder at the root (e.g. `blocklist`, `allowlist`) = a primitive bundle: storage namespace +
 //!   helpers + auth-gated admin component(s) that maintain the storage. Primitives are not transfer
 //!   policies by themselves; they are consumed by policy variants.
@@ -15,22 +16,34 @@ use alloc::vec::Vec;
 use miden_protocol::account::{AccountComponent, AccountId, AccountProcedureRoot};
 use thiserror::Error;
 
+use crate::note::EncryptedAssetsIssuerKey;
+
 mod allow_all;
 mod allowlist;
 mod basic_allowlist;
 mod basic_blocklist;
 mod blocklist;
+mod encrypted_assets;
+mod supply_restriction;
+mod supply_restriction_policy;
 
 pub use allow_all::TransferAllowAll;
 pub use allowlist::{AllowlistManager, AllowlistStorage};
 pub use basic_allowlist::BasicAllowlist;
 pub use basic_blocklist::BasicBlocklist;
 pub use blocklist::{BlocklistManager, BlocklistStorage};
+pub use encrypted_assets::EncryptedAssetsSendPolicy;
+pub use supply_restriction::{
+    SupplyRestrictionError,
+    SupplyRestrictionManager,
+    SupplyRestrictionStorage,
+};
+pub use supply_restriction_policy::SupplyRestrictionPolicy;
 
 // TRANSFER POLICY ERROR
 // ================================================================================================
 
-/// Errors returned by [`SendPolicy::custom`] and [`ReceivePolicy::custom`].
+/// Errors returned by the constructors of [`SendPolicy`] and [`ReceivePolicy`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum TransferPolicyError {
     /// The procedure root supplied to [`SendPolicy::custom`] or [`ReceivePolicy::custom`] is not
@@ -53,13 +66,12 @@ pub enum TransferPolicyError {
 /// ## Interface
 ///
 /// The wrapper is the faucet's `on_before_note_sealed` callback, which the kernel invokes once
-/// when an output note holding the faucet's assets is sealed. The policy procedure receives the
-/// inputs of that callback. The wrapper drops the policy's outputs and returns no attachment for
-/// the note:
+/// when an output note holding the faucet's assets is sealed. The policy procedure has the
+/// interface of that callback, and the wrapper returns the policy's outputs to the kernel:
 ///
 /// ```text
 /// Inputs:  [note_idx, pad(15)]
-/// Outputs: [pad(16)]
+/// Outputs: [num_attachments, ATTACHMENT_LIST_COMMITMENT, pad(11)]
 /// ```
 ///
 /// It reads the note itself and the note creator via `native_account::get_id`.
@@ -67,19 +79,26 @@ pub enum TransferPolicyError {
 /// faucet's assets selects them by comparing `asset::id_to_faucet_id` with
 /// `active_account::get_id`.
 ///
+/// A policy that returns attachments for the note puts their attachment list into the advice map
+/// under `ATTACHMENT_LIST_COMMITMENT` and the elements of each attachment under its commitment, and
+/// the kernel appends them to the note. A `num_attachments` of `0` returns no attachment and
+/// requires `ATTACHMENT_LIST_COMMITMENT` to be the empty word. Of the bundled policies, only
+/// [`Self::with_encrypted_assets`] returns an attachment.
+///
 /// ## Minting
 ///
 /// Note that minting crosses the send callback: the note created by `mint_and_send` runs
 /// `on_before_note_sealed` when it is sealed, with the issuing faucet itself as the native account,
-/// indistinguishable at that point from an ordinary send. The bundled blocklist and allowlist
-/// policies therefore exempt the issuer by comparing the active account ID (the issuing faucet)
-/// against the native account ID.
+/// indistinguishable at that point from an ordinary send. The bundled blocklist, allowlist and
+/// supply restriction policies therefore exempt the issuer by comparing the active account ID (the
+/// issuing faucet) against the native account ID.
 ///
 /// ## Expiration
 ///
 /// Send policies run through FPI. Policies that read mutable, security-sensitive state must set
-/// an expiration delta in the execution path that reads that state. The built-in blocklist and
-/// allowlist policies apply the standards default; custom policies should call
+/// an expiration delta in the execution path that reads that state. The built-in blocklist,
+/// allowlist and supply restriction policies, and the encrypted assets policy for private notes,
+/// apply the standards default; custom policies should call
 /// `miden::standards::expiration::apply_default` or `tx::update_expiration_block_delta` directly
 /// with a custom expiration delta.
 ///
@@ -150,10 +169,61 @@ impl SendPolicy {
         }
     }
 
+    /// Returns a send policy that rejects output notes which would spend frozen or confiscated
+    /// amounts of their creator (the native account), starting without restricted accounts. To seed
+    /// initial entries use [`Self::with_supply_restriction`].
+    pub fn empty_supply_restriction() -> Self {
+        Self::with_supply_restriction(SupplyRestrictionStorage::new())
+    }
+
+    /// Returns a supply restriction send policy. The provided [`SupplyRestrictionStorage`] seeds
+    /// the initial restricted amounts at component-construction time.
+    pub fn with_supply_restriction(storage: SupplyRestrictionStorage) -> Self {
+        Self {
+            root: SupplyRestrictionPolicy::send_root(),
+            components: vec![SupplyRestrictionPolicy::new(storage).into()],
+        }
+    }
+
+    /// Returns a send policy that attaches the
+    /// [`EncryptedAssetsAttachment`](crate::note::EncryptedAssetsAttachment), encrypted to
+    /// `issuer_key`, to every private output note holding the faucet's assets that an account
+    /// other than the faucet creates, so the issuer can track them. Public notes and the notes the
+    /// faucet creates itself, e.g. the notes it mints, get no attachment. A private note with an
+    /// attachment may hold only one asset, since the attachment would show the assets of other
+    /// faucets to the issuer.
+    ///
+    /// Since the notes the faucet mints get no attachment, the policy should only be used on a
+    /// faucet whose mint policy lets only the issuer mint, e.g.
+    /// [`MintPolicy::owner_only`](crate::account::policies::MintPolicy::owner_only).
+    ///
+    /// Resolves to [`EncryptedAssetsSendPolicy::send_root`] and ships the companion
+    /// [`EncryptedAssetsSendPolicy`] component and `issuer_key` as the component that installs
+    /// the key and lets the faucet's authority rotate it (see [`EncryptedAssetsIssuerKey`]). The
+    /// manager installs the components of a policy root once, so registering this policy again
+    /// with another key keeps the first key.
+    ///
+    /// A private note of another account seals only if the transaction's advice map holds its
+    /// recipient preimage, so an account that knows only a note's recipient digest cannot create
+    /// it holding the faucet's assets, e.g. the private payback note of a SWAP note that requests
+    /// the faucet's asset. The transaction arguments must also carry an
+    /// [`IesSealSeed`](miden_protocol::transaction::IesSealSeed).
+    ///
+    /// A custom policy that composes other checks with this one `exec`s them and then
+    /// `encrypted_assets::check_send_policy`, so that its attachment list is the output.
+    pub fn with_encrypted_assets(issuer_key: EncryptedAssetsIssuerKey) -> Self {
+        Self {
+            root: EncryptedAssetsSendPolicy::send_root(),
+            components: vec![EncryptedAssetsSendPolicy.into(), issuer_key.into()],
+        }
+    }
+
     /// Returns a send policy resolving to `root` and shipping the provided companion
     /// `components` (anything that can be converted into an [`AccountComponent`]).
     ///
-    /// The procedure at `root` is invoked with the send policy inputs `[note_idx, pad(15)]`.
+    /// The procedure at `root` is invoked with the send policy inputs `[note_idx, pad(15)]` and
+    /// returns the send policy outputs `[num_attachments, ATTACHMENT_LIST_COMMITMENT, pad(11)]`
+    /// (see [`SendPolicy`]).
     ///
     /// # Errors
     ///

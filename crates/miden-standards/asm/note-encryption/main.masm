@@ -33,7 +33,7 @@ const P2ID_STORAGE_ITEMS = 2
 const ASSET_WORDS = ASSET_SIZE // WORD_NUM_ELEMENTS
 const ACCOUNT_ID_VERSION_MASK = 0x0f
 const ACCOUNT_ID_VERSION_1 = 1
-const BATCH_DOMAIN = 0x02800101
+const BATCH_DOMAIN = 0x02800301
 
 # Memory ranges in Felts for the largest note and a full batch. Ends are exclusive.
 # Each note reuses the plaintext, context, and envelope buffers and appends one batch entry.

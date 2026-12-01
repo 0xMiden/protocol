@@ -12,6 +12,7 @@ use self::config::{
     AuthorityConfigNote,
     BlocklistConfigNote,
     ConstantFeePolicyConfigNote,
+    EncryptedAssetsIssuerKeyConfigNote,
     FaucetMetadataConfigNote,
     FaucetPolicyConfigNote,
     MinBurnAmountConfigNote,
@@ -19,6 +20,7 @@ use self::config::{
     OwnerConfigNote,
     PauseConfigNote,
     RbacConfigNote,
+    SupplyRestrictionConfigNote,
 };
 
 pub mod config;
@@ -28,6 +30,9 @@ pub mod encryption;
 mod burn;
 pub use burn::BurnNote;
 
+mod escrow;
+pub use escrow::{EscrowNote, EscrowNoteStorage};
+
 mod fee_sponsorship;
 pub use fee_sponsorship::{FeeSponsorshipNote, FeeSponsorshipNoteStorage, ReclaimError};
 
@@ -36,6 +41,9 @@ pub use execution_hint::NoteExecutionHint;
 
 mod mint;
 pub use mint::{MintNote, MintNoteStorage};
+
+mod mint_on_payment;
+pub use mint_on_payment::{MintOnPaymentNote, MintOnPaymentNoteStorage};
 
 mod p2id;
 pub use p2id::{P2idNote, P2idNoteStorage};
@@ -64,6 +72,13 @@ pub use account_code_upgrade_attachment::{
     AccountCodeUpgradeAttachmentError,
 };
 
+mod encrypted_assets_attachment;
+pub use encrypted_assets_attachment::{
+    EncryptedAssetsAttachment,
+    EncryptedAssetsAttachmentError,
+    EncryptedAssetsIssuerKey,
+};
+
 mod network_note;
 pub use network_note::{AccountTargetNetworkNote, NetworkNoteExt};
 
@@ -81,17 +96,21 @@ pub enum StandardNote {
     P2IDE,
     SWAP,
     PSWAP,
+    ESCROW,
     MINT,
+    MINT_ON_PAYMENT,
     BURN,
     CONSTANT_FEE_POLICY_CONFIG,
     FAUCET_POLICY_CONFIG,
     FAUCET_METADATA_CONFIG,
     MIN_BURN_AMOUNT_CONFIG,
+    ENCRYPTED_ASSETS_ISSUER_KEY_CONFIG,
     ALLOWLIST_CONFIG,
     BLOCKLIST_CONFIG,
     PAUSE_CONFIG,
     OWNER_CONFIG,
     RBAC_CONFIG,
+    SUPPLY_RESTRICTION_CONFIG,
     AUTHORITY_CONFIG,
     NETWORK_ACCOUNT_CONFIG,
     UPGRADE,
@@ -124,8 +143,14 @@ impl StandardNote {
         if root == PswapNote::script_root() {
             return Some(Self::PSWAP);
         }
+        if root == EscrowNote::script_root() {
+            return Some(Self::ESCROW);
+        }
         if root == MintNote::script_root() {
             return Some(Self::MINT);
+        }
+        if root == MintOnPaymentNote::script_root() {
+            return Some(Self::MINT_ON_PAYMENT);
         }
         if root == BurnNote::script_root() {
             return Some(Self::BURN);
@@ -142,6 +167,9 @@ impl StandardNote {
         if root == MinBurnAmountConfigNote::script_root() {
             return Some(Self::MIN_BURN_AMOUNT_CONFIG);
         }
+        if root == EncryptedAssetsIssuerKeyConfigNote::script_root() {
+            return Some(Self::ENCRYPTED_ASSETS_ISSUER_KEY_CONFIG);
+        }
         if root == AllowlistConfigNote::script_root() {
             return Some(Self::ALLOWLIST_CONFIG);
         }
@@ -156,6 +184,9 @@ impl StandardNote {
         }
         if root == RbacConfigNote::script_root() {
             return Some(Self::RBAC_CONFIG);
+        }
+        if root == SupplyRestrictionConfigNote::script_root() {
+            return Some(Self::SUPPLY_RESTRICTION_CONFIG);
         }
         if root == AuthorityConfigNote::script_root() {
             return Some(Self::AUTHORITY_CONFIG);
@@ -186,17 +217,21 @@ impl StandardNote {
             Self::P2IDE => "P2IDE",
             Self::SWAP => "SWAP",
             Self::PSWAP => "PSWAP",
+            Self::ESCROW => "ESCROW",
             Self::MINT => "MINT",
+            Self::MINT_ON_PAYMENT => "MINT_ON_PAYMENT",
             Self::BURN => "BURN",
             Self::CONSTANT_FEE_POLICY_CONFIG => "CONSTANT_FEE_POLICY_CONFIG",
             Self::FAUCET_POLICY_CONFIG => "FAUCET_POLICY_CONFIG",
             Self::FAUCET_METADATA_CONFIG => "FAUCET_METADATA_CONFIG",
             Self::MIN_BURN_AMOUNT_CONFIG => "MIN_BURN_AMOUNT_CONFIG",
+            Self::ENCRYPTED_ASSETS_ISSUER_KEY_CONFIG => "ENCRYPTED_ASSETS_ISSUER_KEY_CONFIG",
             Self::ALLOWLIST_CONFIG => "ALLOWLIST_CONFIG",
             Self::BLOCKLIST_CONFIG => "BLOCKLIST_CONFIG",
             Self::PAUSE_CONFIG => "PAUSE_CONFIG",
             Self::OWNER_CONFIG => "OWNER_CONFIG",
             Self::RBAC_CONFIG => "RBAC_CONFIG",
+            Self::SUPPLY_RESTRICTION_CONFIG => "SUPPLY_RESTRICTION_CONFIG",
             Self::AUTHORITY_CONFIG => "AUTHORITY_CONFIG",
             Self::NETWORK_ACCOUNT_CONFIG => "NETWORK_ACCOUNT_CONFIG",
             Self::UPGRADE => "UPGRADE",
@@ -212,7 +247,9 @@ impl StandardNote {
             Self::P2IDE => NumStorageItems::Exact(P2ideNote::NUM_STORAGE_ITEMS),
             Self::SWAP => SwapNote::NUM_STORAGE_ITEMS,
             Self::PSWAP => NumStorageItems::Exact(PswapNote::NUM_STORAGE_ITEMS),
+            Self::ESCROW => NumStorageItems::Exact(EscrowNote::NUM_STORAGE_ITEMS),
             Self::MINT => MintNote::NUM_STORAGE_ITEMS,
+            Self::MINT_ON_PAYMENT => NumStorageItems::Exact(MintOnPaymentNote::NUM_STORAGE_ITEMS),
             Self::BURN => NumStorageItems::Exact(BurnNote::NUM_STORAGE_ITEMS),
             Self::CONSTANT_FEE_POLICY_CONFIG => {
                 NumStorageItems::Exact(ConstantFeePolicyConfigNote::NUM_STORAGE_ITEMS)
@@ -224,6 +261,9 @@ impl StandardNote {
             Self::MIN_BURN_AMOUNT_CONFIG => {
                 NumStorageItems::Exact(MinBurnAmountConfigNote::NUM_STORAGE_ITEMS)
             },
+            Self::ENCRYPTED_ASSETS_ISSUER_KEY_CONFIG => {
+                NumStorageItems::Exact(EncryptedAssetsIssuerKeyConfigNote::NUM_STORAGE_ITEMS)
+            },
             Self::ALLOWLIST_CONFIG => {
                 NumStorageItems::Exact(AllowlistConfigNote::NUM_STORAGE_ITEMS)
             },
@@ -233,6 +273,9 @@ impl StandardNote {
             Self::PAUSE_CONFIG => NumStorageItems::Exact(PauseConfigNote::NUM_STORAGE_ITEMS),
             Self::OWNER_CONFIG => OwnerConfigNote::NUM_STORAGE_ITEMS,
             Self::RBAC_CONFIG => RbacConfigNote::NUM_STORAGE_ITEMS,
+            Self::SUPPLY_RESTRICTION_CONFIG => {
+                NumStorageItems::Exact(SupplyRestrictionConfigNote::NUM_STORAGE_ITEMS)
+            },
             Self::AUTHORITY_CONFIG => AuthorityConfigNote::NUM_STORAGE_ITEMS,
             Self::NETWORK_ACCOUNT_CONFIG => {
                 NumStorageItems::Exact(NetworkAccountConfigNote::NUM_STORAGE_ITEMS)
@@ -250,17 +293,23 @@ impl StandardNote {
             Self::P2IDE => P2ideNote::script(),
             Self::SWAP => SwapNote::script(),
             Self::PSWAP => PswapNote::script(),
+            Self::ESCROW => EscrowNote::script(),
             Self::MINT => MintNote::script(),
+            Self::MINT_ON_PAYMENT => MintOnPaymentNote::script(),
             Self::BURN => BurnNote::script(),
             Self::CONSTANT_FEE_POLICY_CONFIG => ConstantFeePolicyConfigNote::script(),
             Self::FAUCET_POLICY_CONFIG => FaucetPolicyConfigNote::script(),
             Self::FAUCET_METADATA_CONFIG => FaucetMetadataConfigNote::script(),
             Self::MIN_BURN_AMOUNT_CONFIG => MinBurnAmountConfigNote::script(),
+            Self::ENCRYPTED_ASSETS_ISSUER_KEY_CONFIG => {
+                EncryptedAssetsIssuerKeyConfigNote::script()
+            },
             Self::ALLOWLIST_CONFIG => AllowlistConfigNote::script(),
             Self::BLOCKLIST_CONFIG => BlocklistConfigNote::script(),
             Self::PAUSE_CONFIG => PauseConfigNote::script(),
             Self::OWNER_CONFIG => OwnerConfigNote::script(),
             Self::RBAC_CONFIG => RbacConfigNote::script(),
+            Self::SUPPLY_RESTRICTION_CONFIG => SupplyRestrictionConfigNote::script(),
             Self::AUTHORITY_CONFIG => AuthorityConfigNote::script(),
             Self::NETWORK_ACCOUNT_CONFIG => NetworkAccountConfigNote::script(),
             Self::UPGRADE => UpgradeNote::script(),
@@ -276,17 +325,23 @@ impl StandardNote {
             Self::P2IDE => P2ideNote::script_root(),
             Self::SWAP => SwapNote::script_root(),
             Self::PSWAP => PswapNote::script_root(),
+            Self::ESCROW => EscrowNote::script_root(),
             Self::MINT => MintNote::script_root(),
+            Self::MINT_ON_PAYMENT => MintOnPaymentNote::script_root(),
             Self::BURN => BurnNote::script_root(),
             Self::CONSTANT_FEE_POLICY_CONFIG => ConstantFeePolicyConfigNote::script_root(),
             Self::FAUCET_POLICY_CONFIG => FaucetPolicyConfigNote::script_root(),
             Self::FAUCET_METADATA_CONFIG => FaucetMetadataConfigNote::script_root(),
             Self::MIN_BURN_AMOUNT_CONFIG => MinBurnAmountConfigNote::script_root(),
+            Self::ENCRYPTED_ASSETS_ISSUER_KEY_CONFIG => {
+                EncryptedAssetsIssuerKeyConfigNote::script_root()
+            },
             Self::ALLOWLIST_CONFIG => AllowlistConfigNote::script_root(),
             Self::BLOCKLIST_CONFIG => BlocklistConfigNote::script_root(),
             Self::PAUSE_CONFIG => PauseConfigNote::script_root(),
             Self::OWNER_CONFIG => OwnerConfigNote::script_root(),
             Self::RBAC_CONFIG => RbacConfigNote::script_root(),
+            Self::SUPPLY_RESTRICTION_CONFIG => SupplyRestrictionConfigNote::script_root(),
             Self::AUTHORITY_CONFIG => AuthorityConfigNote::script_root(),
             Self::NETWORK_ACCOUNT_CONFIG => NetworkAccountConfigNote::script_root(),
             Self::UPGRADE => UpgradeNote::script_root(),
@@ -496,7 +551,8 @@ pub(crate) fn decode_optional_block_height(
 /// and block height.
 ///
 /// The status does not account for any authorization that may be required to consume the
-/// note, nor does it indicate whether the account has sufficient fees to consume it.
+/// note. It reports an account that cannot pay the transaction's fees only when the execution
+/// reaches the fee payment.
 #[derive(Debug)]
 pub enum NoteConsumptionStatus {
     /// The note can be consumed by the account at the specified block height.
@@ -505,6 +561,9 @@ pub enum NoteConsumptionStatus {
     ConsumableAfter(BlockNumber),
     /// The note can be consumed by the account if proper authorization is provided.
     ConsumableWithAuthorization,
+    /// The note executes, but the account's vault holds less of the fee asset than the
+    /// transaction's fees, so the note may be consumable once the account holds more of it.
+    InsufficientFee,
     /// The note cannot be consumed by the account at the specified conditions (i.e., block
     /// height and account state).
     UnconsumableConditions,
@@ -522,6 +581,7 @@ impl Clone for NoteConsumptionStatus {
             NoteConsumptionStatus::ConsumableWithAuthorization => {
                 NoteConsumptionStatus::ConsumableWithAuthorization
             },
+            NoteConsumptionStatus::InsufficientFee => NoteConsumptionStatus::InsufficientFee,
             NoteConsumptionStatus::UnconsumableConditions => {
                 NoteConsumptionStatus::UnconsumableConditions
             },

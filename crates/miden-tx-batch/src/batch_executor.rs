@@ -1,12 +1,6 @@
 use alloc::vec::Vec;
 
-use miden_processor::{
-    DefaultHost,
-    ExecutionError,
-    ExecutionOptions,
-    FastProcessor,
-    PrecompileWitness,
-};
+use miden_processor::{DefaultHost, ExecutionOptions, PrecompileWitness, Processor};
 use miden_protocol::batch::{BatchKernel, BatchOutputs, ProposedBatch};
 use miden_protocol::errors::ProvenBatchError;
 
@@ -62,17 +56,15 @@ impl BatchExecutor {
 
         let (stack_inputs, advice_inputs) = BatchKernel::prepare_inputs(&proposed_batch);
 
-        let processor = FastProcessor::new_with_options(
-            stack_inputs,
-            advice_inputs,
-            self.execution_options.clone(),
-        )
-        .map_err(ExecutionError::advice_error_no_context)
-        .map_err(ProvenBatchError::BatchKernelExecutionFailed)?;
-
-        let witness = processor
-            .execute_for_proving_sync(&BatchKernel::main(), &mut DefaultHost::default())
-            .map_err(ProvenBatchError::BatchKernelExecutionFailed)?;
+        let program = BatchKernel::main();
+        let witness = Processor::new(&program)
+            .with_stack_inputs(stack_inputs)
+            .with_advice(advice_inputs)
+            .with_options(self.execution_options.clone())
+            .record_witness()
+            .run_sync(&mut DefaultHost::default())
+            .map_err(ProvenBatchError::BatchKernelExecutionFailed)?
+            .witness;
 
         let (witness, precompile_witness) = witness.into_parts();
 

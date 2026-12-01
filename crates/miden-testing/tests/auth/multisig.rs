@@ -1,7 +1,7 @@
 use core::num::{NonZeroU16, NonZeroU32};
 
 use miden_core::deferred::PrecompileError;
-use miden_processor::ExecutionError;
+use miden_processor::ProcessorError;
 use miden_processor::advice::AdviceInputs;
 use miden_protocol::account::auth::{
     AuthScheme,
@@ -482,10 +482,8 @@ async fn test_multisig_rejects_invalid_eip712_witness(
         | InvalidEip712Witness::WrongTransactionSummary => {
             assert_transaction_executor_error!(
                 result,
-                matches ExecutionError::DeferredError {
-                    err: PrecompileError::Precompile { name: "uint256", source },
-                    ..
-                } if matches!(source.as_ref(), PrecompileError::AssertionFailed)
+                matches ProcessorError::Deferred(PrecompileError::Precompile { name: "uint256", source })
+                    if matches!(source.as_ref(), PrecompileError::AssertionFailed)
             )
         },
     }

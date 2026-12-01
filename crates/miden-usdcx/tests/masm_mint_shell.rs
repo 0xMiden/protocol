@@ -36,7 +36,7 @@
 mod support;
 
 use anyhow::Result;
-use miden_processor::ExecutionError;
+use miden_processor::ProcessorError;
 use miden_processor::operation::OperationError;
 use miden_protocol::{Felt, Word};
 use miden_testing::assert_transaction_executor_error;
@@ -544,10 +544,8 @@ async fn rebuild_rejects_a_non_u32_carried_limb() -> Result<()> {
     let expected = shell_error_by_name("ERR_XRESERVE_MINT_INTENT_LIMB");
     assert_transaction_executor_error!(
         result,
-        matches ExecutionError::OperationError {
-            err: OperationError::U32AssertionFailed { ref err_code, ref err_msg, .. },
-            ..
-        } if *err_code == expected.code() && err_msg.as_deref() == Some(expected.message())
+        matches ProcessorError::Operation(OperationError::U32AssertionFailed { ref err_code, ref err_msg, .. })
+            if *err_code == expected.code() && err_msg.as_deref() == Some(expected.message())
     );
     Ok(())
 }

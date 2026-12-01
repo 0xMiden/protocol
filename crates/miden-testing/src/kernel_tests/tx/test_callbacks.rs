@@ -4,7 +4,7 @@ use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use miden_processor::ExecutionError;
+use miden_processor::ProcessorError;
 use miden_protocol::account::auth::AuthScheme;
 use miden_protocol::account::component::AccountComponentMetadata;
 use miden_protocol::account::{
@@ -35,10 +35,17 @@ use miden_protocol::asset::{
 use miden_protocol::block::account_tree::AccountIdKey;
 use miden_protocol::crypto::rand::EidosRandomCoin;
 use miden_protocol::errors::MasmError;
+use miden_protocol::errors::protocol::{
+    ERR_ATTACHMENT_LIST_RESERVED_SCHEME_WITH_COMMITMENT,
+    ERR_ATTACHMENT_LIST_TOO_MANY_ATTACHMENTS,
+};
 use miden_protocol::errors::tx_kernel::{
     ERR_KERNEL_STATE_MUTATION_IN_ASSET_CALLBACK,
+    ERR_OUTPUT_NOTE_ATTACHMENT_SCHEME_CANNOT_BE_ZERO,
     ERR_OUTPUT_NOTE_ATTACHMENT_SCHEME_MAX_EXCEEDED,
-    ERR_OUTPUT_NOTE_CALLBACK_ATTACHMENT_COMMITMENT_WITHOUT_SCHEME,
+    ERR_OUTPUT_NOTE_CALLBACK_ATTACHMENT_LIST_COMMITMENT_WITHOUT_ATTACHMENTS,
+    ERR_OUTPUT_NOTE_CALLBACK_ATTACHMENT_LIST_ENTRY_PADDING_NOT_ZERO,
+    ERR_OUTPUT_NOTE_CALLBACK_ATTACHMENT_LIST_LENGTH_MISMATCH,
     ERR_OUTPUT_NOTE_IS_SEALED,
     ERR_OUTPUT_NOTE_TOO_MANY_ATTACHMENTS,
     ERR_PROLOGUE_CALLBACK_SLOT_REQUIRES_ENABLED_ASSET_CALLBACK_FLAG,
@@ -53,7 +60,7 @@ use miden_protocol::note::{
 };
 use miden_protocol::transaction::{ExecutedTransaction, RawOutputNote};
 use miden_protocol::utils::sync::LazyLock;
-use miden_protocol::{Felt, Word};
+use miden_protocol::{Felt, Hasher, WORD_SIZE, Word};
 use miden_standards::account::access::{Authority, Pausable};
 use miden_standards::account::faucets::{FungibleFaucet, TokenName};
 use miden_standards::account::policies::{BurnPolicy, MintPolicy, TokenPolicyManager};
@@ -130,7 +137,7 @@ end
 #! Checks whether the native account (the note creator) is in the block list. If so, panics.
 #!
 #! Inputs:  [note_idx, pad(15)]
-#! Outputs: [attachment_reserved_scheme, EMPTY_WORD, pad(11)]
+#! Outputs: [0, EMPTY_WORD, pad(11)]
 #!
 #! Invocation: call
 @account_procedure
@@ -150,6 +157,10 @@ const ERR_ACCOUNT_BLOCKED: MasmError =
 /// The error raised by a note callback that observes an unexpected transaction expiration delta.
 const ERR_UNEXPECTED_EXPIRATION_DELTA: MasmError =
     MasmError::from_static_str("note callback observed an unexpected expiration delta");
+
+/// The error raised by the kernel if an attachment list does not hash to its commitment.
+const ERR_ATTACHMENT_LIST_COMMITMENT_MISMATCH: MasmError =
+    MasmError::from_static_str("pipe_double_words_preimage_to_memory: COMMITMENT does not match");
 
 // Initialize the block list component code only once.
 static BLOCK_LIST_COMPONENT_CODE: LazyLock<AccountComponentCode> = LazyLock::new(|| {
@@ -379,7 +390,7 @@ async fn test_faucet_with_invalid_callback_root_fails() -> anyhow::Result<()> {
 
     assert_transaction_executor_error!(
         result,
-        matches ExecutionError::EventError { error: ref event_err, .. }
+        matches ProcessorError::Event { source: ref event_err, .. }
             if matches!(
                 event_err.downcast_ref::<TransactionKernelError>(),
                 Some(TransactionKernelError::UnknownAccountProcedure(root)) if *root == arbitrary_root
@@ -678,7 +689,7 @@ async fn test_on_before_note_sealed_callback_receives_correct_inputs() -> anyhow
     const ERR_WRONG_NOTE_IDX = "callback received unexpected note_idx"
 
     #! Inputs:  [note_idx, pad(15)]
-    #! Outputs: [attachment_reserved_scheme, EMPTY_WORD, pad(11)]
+    #! Outputs: [0, EMPTY_WORD, pad(11)]
     @locals(8)
     @account_procedure
     pub proc on_before_note_sealed
@@ -806,7 +817,7 @@ async fn test_note_sealed_callback_runs_once_per_faucet_in_first_occurrence_orde
         format!(
             r#"
     #! Inputs:  [note_idx, pad(15)]
-    #! Outputs: [attachment_reserved_scheme, EMPTY_WORD, pad(11)]
+    #! Outputs: [0, EMPTY_WORD, pad(11)]
     @account_procedure
     pub proc on_before_note_sealed
         dup exec.::miden::protocol::output_note::is_sealed
@@ -1034,33 +1045,37 @@ async fn test_foreign_faucet_callback_cannot_remove_active_note_asset() -> anyho
 
 /// Tests that the attachments returned by the `on_before_note_sealed` callbacks are appended to the
 /// note after the attachment the note's creator added, in the order in which each faucet first
-/// occurs among the note's assets, and that a callback returning attachment scheme 0 appends no
-/// attachment.
+/// occurs among the note's assets and, within one callback, in list order, and that a callback
+/// returning 0 attachments appends no attachment.
 ///
 /// Each case lists the faucets in the order of their assets in the note, each as the byte its seed
-/// repeats and the attachment its callback returns. The transaction is also proven, so the prover
+/// repeats and the attachments its callback returns. The transaction is also proven, so the prover
 /// host must build the same output note.
 #[rstest::rstest]
-#[case::returned_attachment(vec![(42, Some((20, Word::from([5, 6, 7, 8u32]))))])]
-#[case::no_returned_attachment(vec![(42, None)])]
+#[case::no_attachment(vec![(42, vec![])])]
+#[case::one_attachment(vec![(42, vec![(20, Word::from([5, 6, 7, 8u32]))])])]
+#[case::two_attachments(vec![(
+    42,
+    vec![(20, Word::from([5, 6, 7, 8u32])), (21, Word::from([9, 10, 11, 12u32]))],
+)])]
 #[case::first_faucet_occurs_first(vec![
-    (42, Some((21, Word::from([1, 1, 1, 1u32])))),
-    (43, Some((22, Word::from([2, 2, 2, 2u32])))),
+    (42, vec![(21, Word::from([1, 1, 1, 1u32])), (22, Word::from([2, 2, 2, 2u32]))]),
+    (43, vec![(23, Word::from([3, 3, 3, 3u32]))]),
 ])]
 #[case::second_faucet_occurs_first(vec![
-    (43, Some((22, Word::from([2, 2, 2, 2u32])))),
-    (42, Some((21, Word::from([1, 1, 1, 1u32])))),
+    (43, vec![(23, Word::from([3, 3, 3, 3u32]))]),
+    (42, vec![(21, Word::from([1, 1, 1, 1u32])), (22, Word::from([2, 2, 2, 2u32]))]),
 ])]
 #[tokio::test]
 async fn test_note_sealed_callback_attachments_are_appended_to_note(
-    #[case] faucets: Vec<(u8, Option<(u16, Word)>)>,
+    #[case] faucets: Vec<(u8, Vec<(u16, Word)>)>,
 ) -> anyhow::Result<()> {
     let creator_attachment =
         NoteAttachment::with_word(NoteAttachmentScheme::new(10)?, Word::from([1, 2, 3, 4u32]));
 
     let note_callback_masms = faucets
         .iter()
-        .map(|(_, attachment)| note_sealed_callback_masm(*attachment))
+        .map(|(_, attachments)| note_sealed_callback_masm(attachments))
         .collect::<Vec<_>>();
     let faucet_callbacks = faucets
         .iter()
@@ -1072,9 +1087,8 @@ async fn test_note_sealed_callback_attachments_are_appended_to_note(
     let executed_tx = result?;
 
     let mut expected_attachments = vec![creator_attachment];
-    for (scheme, word) in faucets.iter().filter_map(|(_, attachment)| *attachment) {
-        expected_attachments
-            .push(NoteAttachment::with_word(NoteAttachmentScheme::new(scheme)?, word));
+    for (_, attachments) in &faucets {
+        expected_attachments.extend(word_attachments(attachments)?);
     }
     let expected_note = Note::with_attachments(
         note.assets().clone(),
@@ -1093,39 +1107,147 @@ async fn test_note_sealed_callback_attachments_are_appended_to_note(
     Ok(())
 }
 
-/// Tests that the attachment returned by an `on_before_note_sealed` callback is validated like any
-/// other attachment and counts toward the note's limit of attachments, and that a callback cannot
-/// return an attachment commitment with attachment scheme 0.
+/// Tests that the attachments returned by an `on_before_note_sealed` callback are validated like
+/// any other attachment and count toward the note's limit of attachments, and that
+/// `output_note::attachment_list_from_memory` does not build a list of more attachments than a
+/// note can hold.
 #[rstest::rstest]
-#[case::too_many_attachments(NoteAttachments::MAX_COUNT, 20, ERR_OUTPUT_NOTE_TOO_MANY_ATTACHMENTS)]
-#[case::invalid_scheme(1, u16::MAX, ERR_OUTPUT_NOTE_ATTACHMENT_SCHEME_MAX_EXCEEDED)]
-#[case::commitment_without_scheme(
-    1,
+#[case::too_many_attachments(3, &[20, 21], ERR_OUTPUT_NOTE_TOO_MANY_ATTACHMENTS)]
+#[case::too_many_listed_attachments(
     0,
-    ERR_OUTPUT_NOTE_CALLBACK_ATTACHMENT_COMMITMENT_WITHOUT_SCHEME
+    &[20, 21, 22, 23, 24],
+    ERR_ATTACHMENT_LIST_TOO_MANY_ATTACHMENTS
 )]
+#[case::invalid_scheme(0, &[20, u16::MAX], ERR_OUTPUT_NOTE_ATTACHMENT_SCHEME_MAX_EXCEEDED)]
+#[case::zero_scheme(0, &[20, 0], ERR_OUTPUT_NOTE_ATTACHMENT_SCHEME_CANNOT_BE_ZERO)]
 #[tokio::test]
-async fn test_note_sealed_callback_attachment_is_validated(
-    #[case] num_creator_attachments: usize,
-    #[case] callback_attachment_scheme: u16,
+async fn test_note_sealed_callback_attachments_are_validated(
+    #[case] num_creator_attachments: u16,
+    #[case] callback_attachment_schemes: &[u16],
     #[case] expected_error: MasmError,
 ) -> anyhow::Result<()> {
-    let creator_attachments = (1u16..)
-        .take(num_creator_attachments)
-        .map(|scheme| {
-            Ok(NoteAttachment::with_word(
-                NoteAttachmentScheme::new(scheme)?,
-                Word::from([u32::from(scheme); 4]),
-            ))
-        })
-        .collect::<anyhow::Result<Vec<_>>>()?;
-    let note_callback_masm =
-        note_sealed_callback_masm(Some((callback_attachment_scheme, Word::from([5, 6, 7, 8u32]))));
+    let scheme_word_attachment = |scheme: u16| (scheme, Word::from([u32::from(scheme); 4]));
+    let creator_attachments =
+        (1..=num_creator_attachments).map(scheme_word_attachment).collect::<Vec<_>>();
+    let callback_attachments = callback_attachment_schemes
+        .iter()
+        .copied()
+        .map(scheme_word_attachment)
+        .collect::<Vec<_>>();
+    let note_callback_masm = note_sealed_callback_masm(&callback_attachments);
 
-    let (_, result) =
-        execute_note_sealing_tx(&[([42; 32], &note_callback_masm)], creator_attachments).await?;
+    let (_, result) = execute_note_sealing_tx(
+        &[([42; 32], &note_callback_masm)],
+        word_attachments(&creator_attachments)?,
+    )
+    .await?;
 
     assert_transaction_executor_error!(result, expected_error);
+
+    Ok(())
+}
+
+/// Tests that sealing fails if the number of attachments or the attachment list commitment returned
+/// by an `on_before_note_sealed` callback does not match the attachment list in the advice map.
+///
+/// The callback writes the list of two attachments to memory and returns the number of attachments
+/// and the list commitment that the case's MASM code computes from the list's address.
+#[rstest::rstest]
+#[case::commitment_without_attachments(
+    "drop push.9.9.9.9 push.0",
+    ERR_OUTPUT_NOTE_CALLBACK_ATTACHMENT_LIST_COMMITMENT_WITHOUT_ATTACHMENTS
+)]
+#[case::list_not_matching_commitment(
+    // put the first list entry into the advice map under another commitment and return that one
+    "dup add.8 swap push.9.9.9.9 adv.insert_mem dropw drop drop push.9.9.9.9 push.1",
+    ERR_ATTACHMENT_LIST_COMMITMENT_MISMATCH
+)]
+#[case::too_many_attachments(
+    "push.2 exec.::miden::protocol::output_note::attachment_list_from_memory drop push.5",
+    ERR_OUTPUT_NOTE_TOO_MANY_ATTACHMENTS
+)]
+#[case::fewer_attachments_than_listed(
+    "push.2 exec.::miden::protocol::output_note::attachment_list_from_memory drop push.1",
+    ERR_OUTPUT_NOTE_CALLBACK_ATTACHMENT_LIST_LENGTH_MISMATCH
+)]
+#[case::more_attachments_than_listed(
+    "push.1 exec.::miden::protocol::output_note::attachment_list_from_memory drop push.2",
+    ERR_OUTPUT_NOTE_CALLBACK_ATTACHMENT_LIST_LENGTH_MISMATCH
+)]
+#[tokio::test]
+async fn test_note_sealed_callback_attachment_list_is_verified(
+    #[case] list_code: &str,
+    #[case] expected_error: MasmError,
+) -> anyhow::Result<()> {
+    let attachments = [(20, Word::from([5, 6, 7, 8u32])), (21, Word::from([9, 10, 11, 12u32]))];
+    let note_callback_masm = note_sealed_callback_masm_with_list_code(&attachments, list_code);
+
+    let (_, result) =
+        execute_note_sealing_tx(&[([42; 32], &note_callback_masm)], Vec::new()).await?;
+
+    assert_transaction_executor_error!(result, expected_error);
+
+    Ok(())
+}
+
+/// Tests that sealing fails if an entry of the attachment list returned by an
+/// `on_before_note_sealed` callback holds a non-zero element after its attachment scheme, at the
+/// provided position of the entry's first word.
+#[rstest::rstest]
+#[case::first_padding_element(1)]
+#[case::second_padding_element(2)]
+#[case::third_padding_element(3)]
+#[tokio::test]
+async fn test_note_sealed_callback_attachment_list_entry_padding_must_be_zero(
+    #[case] padding_idx: usize,
+) -> anyhow::Result<()> {
+    let list_code = format!(
+        "# set the padding element of the entry to 1
+        push.1 dup.1 add.{padding_idx} mem_store
+        # => [list_ptr, pad(16)]
+
+        push.1 exec.::miden::protocol::output_note::attachment_list_from_memory"
+    );
+    let note_callback_masm =
+        note_sealed_callback_masm_with_list_code(&[(20, Word::from([5, 6, 7, 8u32]))], &list_code);
+
+    let (_, result) =
+        execute_note_sealing_tx(&[([42; 32], &note_callback_masm)], Vec::new()).await?;
+
+    assert_transaction_executor_error!(
+        result,
+        ERR_OUTPUT_NOTE_CALLBACK_ATTACHMENT_LIST_ENTRY_PADDING_NOT_ZERO
+    );
+
+    Ok(())
+}
+
+/// Tests that `output_note::single_attachment_list` turns the reserved attachment scheme 0 with the
+/// empty word as commitment into no attachment, and rejects scheme 0 with another commitment.
+#[rstest::rstest]
+#[case::empty_commitment(Word::empty(), None)]
+#[case::non_empty_commitment(
+    Word::from([5, 6, 7, 8u32]),
+    Some(ERR_ATTACHMENT_LIST_RESERVED_SCHEME_WITH_COMMITMENT)
+)]
+#[tokio::test]
+async fn test_single_attachment_list_with_reserved_scheme(
+    #[case] attachment_commitment: Word,
+    #[case] expected_error: Option<MasmError>,
+) -> anyhow::Result<()> {
+    let list_code = format!(
+        "drop push.{attachment_commitment} push.0
+        exec.::miden::protocol::output_note::single_attachment_list"
+    );
+    let note_callback_masm = note_sealed_callback_masm_with_list_code(&[], &list_code);
+
+    let (_, result) =
+        execute_note_sealing_tx(&[([42; 32], &note_callback_masm)], Vec::new()).await?;
+
+    match expected_error {
+        None => assert!(result?.output_notes().get_note(0).attachments().is_empty()),
+        Some(expected_error) => assert_transaction_executor_error!(result, expected_error),
+    }
 
     Ok(())
 }
@@ -1234,7 +1356,7 @@ async fn mint_and_send_with_native_note_callback(
     let note_callback_masm = format!(
         r#"
     #! Inputs:  [note_idx, pad(15)]
-    #! Outputs: [attachment_reserved_scheme, EMPTY_WORD, pad(11)]
+    #! Outputs: [0, EMPTY_WORD, pad(11)]
     @account_procedure
     pub proc on_before_note_sealed
         {callback_body}
@@ -1370,52 +1492,102 @@ fn add_faucet_with_callbacks(
     )
 }
 
-/// Returns the MASM source of an `on_before_note_sealed` callback that returns a single-word
-/// attachment with the provided scheme and word, or no attachment if `attachment` is `None`.
+/// Returns the MASM source of an `on_before_note_sealed` callback that returns the provided
+/// single-word attachments, given as pairs of scheme and word.
 ///
-/// The callback puts the attachment word into the advice map under its commitment.
-fn note_sealed_callback_masm(attachment: Option<(u16, Word)>) -> String {
-    let Some((attachment_scheme, attachment_word)) = attachment else {
-        return String::from(
-            "
-    #! Inputs:  [note_idx, pad(15)]
-    #! Outputs: [attachment_reserved_scheme, EMPTY_WORD, pad(11)]
-    @account_procedure
-    pub proc on_before_note_sealed
-        drop
-        # => [attachment_reserved_scheme, EMPTY_WORD, pad(11)]
-    end
-    ",
-        );
+/// The callback builds the attachment list with `output_note::single_attachment_list` if there is
+/// one attachment, and with `output_note::attachment_list_from_memory` otherwise.
+fn note_sealed_callback_masm(attachments: &[(u16, Word)]) -> String {
+    let list_code = match attachments {
+        [(attachment_scheme, attachment_word)] => format!(
+            "drop push.{attachment_commitment} push.{attachment_scheme}
+            exec.::miden::protocol::output_note::single_attachment_list",
+            attachment_commitment = Hasher::hash_elements(attachment_word.as_elements()),
+        ),
+        _ => format!(
+            "push.{num_attachments}
+            exec.::miden::protocol::output_note::attachment_list_from_memory",
+            num_attachments = attachments.len(),
+        ),
     };
+
+    note_sealed_callback_masm_with_list_code(attachments, &list_code)
+}
+
+/// Returns the MASM source of an `on_before_note_sealed` callback that puts the elements of the
+/// provided single-word attachments, given as pairs of scheme and word, into the advice map, writes
+/// the entries of their attachment list to memory and returns what `list_code` computes.
+///
+/// `list_code` runs on `[list_ptr, pad(16)]` and must leave
+/// `[num_attachments, ATTACHMENT_LIST_COMMITMENT, pad(16)]`.
+fn note_sealed_callback_masm_with_list_code(
+    attachments: &[(u16, Word)],
+    list_code: &str,
+) -> String {
+    const LIST_ENTRY_SIZE: usize = 2 * WORD_SIZE;
+
+    // the list starts at local 0 and is followed by the attachment word
+    let attachment_loc = attachments.len() * LIST_ENTRY_SIZE;
+    let write_attachments_code = attachments
+        .iter()
+        .enumerate()
+        .map(|(attachment_idx, (attachment_scheme, attachment_word))| {
+            let entry_loc = attachment_idx * LIST_ENTRY_SIZE;
+            format!(
+                "push.{attachment_word} loc_storew_le.{attachment_loc} dropw
+                locaddr.{attachment_loc} dup add.{WORD_SIZE} swap push.{attachment_commitment}
+                # => [ATTACHMENT_COMMITMENT, attachment_ptr, attachment_end_ptr, pad(16)]
+
+                adv.insert_mem dropw drop drop
+                # => [pad(16)]
+
+                push.0.0.0.{attachment_scheme} loc_storew_le.{entry_loc} dropw
+                push.{attachment_commitment} loc_storew_le.{commitment_loc} dropw
+                # => [pad(16)]",
+                attachment_commitment = Hasher::hash_elements(attachment_word.as_elements()),
+                commitment_loc = entry_loc + WORD_SIZE,
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
 
     format!(
         "
     #! Inputs:  [note_idx, pad(15)]
-    #! Outputs: [attachment_scheme, ATTACHMENT_COMMITMENT, pad(11)]
-    @locals(4)
+    #! Outputs: [num_attachments, ATTACHMENT_LIST_COMMITMENT, pad(11)]
+    @locals({num_locals})
     @account_procedure
     pub proc on_before_note_sealed
         drop
         # => [pad(16)]
 
-        push.{attachment_word} loc_storew_le.0
-        exec.::miden::core::crypto::hashes::eidos::hash
-        # => [ATTACHMENT_COMMITMENT, pad(16)]
+        {write_attachments_code}
 
-        locaddr.0 dup add.4 movdn.5 movdn.4
-        # => [ATTACHMENT_COMMITMENT, start_ptr, end_ptr, pad(16)]
+        locaddr.0
+        # => [list_ptr, pad(16)]
 
-        adv.insert_mem
-        movup.4 drop movup.4 drop
-        # => [ATTACHMENT_COMMITMENT, pad(16)]
+        {list_code}
+        # => [num_attachments, ATTACHMENT_LIST_COMMITMENT, pad(16)]
 
-        push.{attachment_scheme}
         exec.::miden::core::sys::truncate_stack
-        # => [attachment_scheme, ATTACHMENT_COMMITMENT, pad(11)]
+        # => [num_attachments, ATTACHMENT_LIST_COMMITMENT, pad(11)]
     end
-    "
+    ",
+        num_locals = attachment_loc + WORD_SIZE,
     )
+}
+
+/// Returns the single-word note attachments with the provided schemes and words.
+fn word_attachments(attachments: &[(u16, Word)]) -> anyhow::Result<Vec<NoteAttachment>> {
+    attachments
+        .iter()
+        .map(|&(attachment_scheme, attachment_word)| {
+            Ok(NoteAttachment::with_word(
+                NoteAttachmentScheme::new(attachment_scheme)?,
+                attachment_word,
+            ))
+        })
+        .collect()
 }
 
 /// Executes a transaction in which the native account creates a private output note, adds the

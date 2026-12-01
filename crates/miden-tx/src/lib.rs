@@ -17,7 +17,6 @@ pub use executor::{
     NoteConsumptionChecker,
     NoteConsumptionInfo,
     NoteFailure,
-    ProgramExecutor,
     SponsorshipRejectionError,
     SuccessfulNote,
     TransactionExecutor,

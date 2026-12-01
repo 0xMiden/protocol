@@ -53,14 +53,18 @@ pub(super) fn attaching_callback_faucet(seed: [u8; 32]) -> anyhow::Result<Accoun
     let code = CodeBuilder::default().compile_component_code(
         COMPONENT_NAME,
         "
+        use miden::core::crypto::hashes::eidos
+        use miden::protocol::output_note
+
         @locals(4)
         @account_procedure
         pub proc on_before_note_sealed
             drop
             # => [pad(16)]
 
+            # put the attachment into the advice map under its commitment
             push.1.2.3.4 loc_storew_le.0
-            exec.::miden::core::crypto::hashes::eidos::hash
+            exec.eidos::hash
             # => [ATTACHMENT_COMMITMENT, pad(16)]
 
             locaddr.0 dup add.4 movdn.5 movdn.4 adv.insert_mem
@@ -69,8 +73,11 @@ pub(super) fn attaching_callback_faucet(seed: [u8; 32]) -> anyhow::Result<Accoun
             movup.4 drop movup.4 drop push.7
             # => [attachment_scheme, ATTACHMENT_COMMITMENT, pad(16)]
 
+            exec.output_note::single_attachment_list
+            # => [num_attachments, ATTACHMENT_LIST_COMMITMENT, pad(16)]
+
             exec.::miden::core::sys::truncate_stack
-            # => [attachment_scheme, ATTACHMENT_COMMITMENT, pad(11)]
+            # => [num_attachments, ATTACHMENT_LIST_COMMITMENT, pad(11)]
         end",
     )?;
     let root = code

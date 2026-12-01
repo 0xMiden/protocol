@@ -50,7 +50,7 @@ use miden_standards::errors::standards::{
     ERR_BURN_AMOUNT_BELOW_MIN_BURN_AMOUNT,
     ERR_BURN_ASSET_MISMATCH,
     ERR_BURN_POLICY_ROOT_NOT_ALLOWED,
-    ERR_FAUCET_BURN_AMOUNT_EXCEEDS_TOKEN_SUPPLY,
+    ERR_FAUCET_SUPPLY_DECREASE_EXCEEDS_TOKEN_SUPPLY,
     ERR_FUNGIBLE_ASSET_DISTRIBUTE_AMOUNT_EXCEEDS_MAX_SUPPLY,
     ERR_FUNGIBLE_ASSET_ID_COMPOSITION_MUST_BE_FUNGIBLE,
     ERR_FUNGIBLE_ASSET_MAX_SUPPLY_EXCEEDS_FUNGIBLE_ASSET_MAX_AMOUNT,
@@ -87,9 +87,16 @@ pub struct FaucetTestParams {
 /// Creates minting script code for fungible asset distribution
 pub fn create_mint_script_code(params: &FaucetTestParams, faucet_id: AccountId) -> String {
     format!(
+        "@transaction_script\npub proc main\n{}\nend",
+        create_mint_body_code(params, faucet_id)
+    )
+}
+
+/// Creates code that mints and seals one note for fungible asset distribution, leaving the stack
+/// at depth 16, so that a transaction script can run it more than once.
+pub fn create_mint_body_code(params: &FaucetTestParams, faucet_id: AccountId) -> String {
+    format!(
         "
-            @transaction_script
-            pub proc main
                 push.{recipient}
                 push.{note_type}
                 push.{tag}
@@ -109,7 +116,6 @@ pub fn create_mint_script_code(params: &FaucetTestParams, faucet_id: AccountId) 
 
                 # truncate the stack
                 dropw dropw dropw drop drop drop
-            end
             ",
         note_type = params.note_type as u8,
         recipient = params.recipient,
@@ -713,7 +719,7 @@ async fn faucet_burn_fungible_asset_fails_amount_exceeds_token_supply() -> anyho
         .execute()
         .await;
 
-    assert_transaction_executor_error!(tx, ERR_FAUCET_BURN_AMOUNT_EXCEEDS_TOKEN_SUPPLY);
+    assert_transaction_executor_error!(tx, ERR_FAUCET_SUPPLY_DECREASE_EXCEEDS_TOKEN_SUPPLY);
     Ok(())
 }
 

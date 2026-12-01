@@ -17,7 +17,11 @@ pub mod tx_script;
 pub mod utils;
 
 pub use domain_registry::{
+    MINT_ON_PAYMENT_ASSET_VALUE_DOMAIN,
+    MINT_ON_PAYMENT_SENDER_COMMITMENT_DOMAIN,
     MULTISIG_SMART_CANCEL_PROPOSAL_DOMAIN,
+    MintOnPaymentAssetValueDomain,
+    MintOnPaymentSenderCommitmentDomain,
     MultisigSmartCancelProposalDomain,
     P2ID_ENCRYPTION_BATCH,
     P2idEncryptionBatchDomain,
