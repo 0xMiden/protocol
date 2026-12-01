@@ -61,6 +61,11 @@ static ESCROW_SCRIPT: LazyLock<NoteScript> = LazyLock::new(|| {
 /// consumed together with another note therefore either fails or pays the whole asset it was
 /// created with into the second output note, which is then final.
 ///
+/// The script does not check the delivery note's attachments. The faucet of a delivered asset may
+/// add an attachment when the note is sealed, in which case the delivery note's ID cannot be
+/// computed from its recipient and assets alone. The `ESCROW` note's creator then finds the
+/// delivery note among the output notes of the transaction that consumed its `ESCROW` note.
+///
 /// # What the sibling commitment covers
 ///
 /// The script identifies the sibling note by its script root and storage commitment only, so the
@@ -75,6 +80,13 @@ static ESCROW_SCRIPT: LazyLock<NoteScript> = LazyLock::new(|| {
 /// The note's sender can consume the note at any time, which returns the asset to it. The
 /// reclaiming transaction must consume no other note, so a reclaim never shares a transaction with
 /// a sibling note.
+///
+/// # Privacy of the sender
+///
+/// The note's sender is not linked to the transaction that consumes the note only if the note is
+/// [private](NoteType::Private) and is consumed as an authenticated input note, i.e. once the note
+/// is in a committed block. A transaction that consumes it as an unauthenticated input note
+/// publishes the note's ID and metadata, which includes the sender.
 ///
 /// Construct one with the [builder](EscrowNote::builder); convert it into a protocol [`Note`]
 /// infallibly via `Note::from`.

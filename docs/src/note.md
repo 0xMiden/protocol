@@ -344,6 +344,7 @@ The `ESCROW` note script holds an asset and pays it out only in a transaction th
 - **Mechanism:** Adds the asset to the consuming account's vault, then moves it from the vault into the second output note, the payment note, and seals that note. The note must still hold the whole asset it was created with, so it either fails or pays that asset in full
 - **Reclaim:** The note's sender can consume the note at any time, which returns the asset to it. The reclaiming transaction must consume no other note
 - **Sibling commitment:** The script identifies the sibling note by its script root and storage commitment only, so the creator needs neither the sibling's serial number nor its note ID. The sibling note creates the payment note and chooses its recipient, so the creator must only commit to a script and storage that send the payment where the creator agreed to
+- **Privacy of the sender:** The note's sender is not linked to the transaction that consumes the note only if the note is private and is consumed as an authenticated input note, i.e. once the note is in a committed block. A transaction that consumes it as an unauthenticated input note publishes the note's ID and metadata, which includes the sender
 - **Requirements:** Account must expose:
   - `miden::standards::wallets::basic::receive_asset` procedure
   - `miden::standards::wallets::basic::move_asset_to_note` procedure
