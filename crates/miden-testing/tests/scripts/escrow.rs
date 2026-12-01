@@ -58,6 +58,9 @@ use super::fungible_faucet_account;
 const ESCROW_AMOUNT: u64 = 100;
 const DELIVERY_AMOUNT: u64 = 7;
 
+/// The serial number of the creator's `ESCROW` note, from which the delivery note is derived.
+const ESCROW_SERIAL_NUMBER: [u32; 4] = [3, 3, 3, 3];
+
 const BASIC_AUTH: Auth = Auth::BasicAuth { auth_scheme: AuthScheme::Falcon512Eidos };
 
 /// The script of the sibling note. It adds the note's asset to the consuming account's vault and
@@ -204,9 +207,10 @@ impl Parties {
         })
     }
 
-    /// Returns the recipient of the delivery note, a `P2ID` note for the creator.
+    /// Returns the recipient of the delivery note the creator's `ESCROW` note expects: a `P2ID`
+    /// note for the creator whose serial number is derived from the `ESCROW` note's.
     fn delivery_recipient(&self) -> NoteRecipient {
-        P2idNoteStorage::new(self.creator.id()).into_recipient(Word::from([1, 1, 1, 1u32]))
+        EscrowNote::compute_delivery_recipient(self.creator.id(), Word::from(ESCROW_SERIAL_NUMBER))
     }
 
     /// Returns the recipient of the payment note, a `P2ID` note for the counterparty.
@@ -215,8 +219,8 @@ impl Parties {
     }
 
     /// Returns the sibling the creator and the counterparty agreed on: it delivers the delivery
-    /// asset to the creator in a sealed private note and creates the payment note for the
-    /// counterparty.
+    /// asset in the sealed private `P2ID` note the creator's `ESCROW` note expects and creates the
+    /// payment note for the counterparty.
     fn agreed_sibling(&self) -> Sibling {
         Sibling {
             delivery_recipient: self.delivery_recipient().digest(),
@@ -235,17 +239,17 @@ impl Parties {
     }
 
     /// Returns the creator's `ESCROW` note that holds `asset`, commits to `sibling_note` and
-    /// expects the delivery asset in a note for the creator.
+    /// expects the delivery asset in a `P2ID` note for the creator.
     fn escrow(&self, sibling_note: &Note, asset: impl Into<Asset>) -> anyhow::Result<Note> {
         let escrow = EscrowNote::builder()
             .sender(self.creator.id())
             .asset(asset)
             .sibling_script_root(sibling_note.script().root())
             .sibling_storage_commitment(sibling_note.storage().commitment())
-            .delivery_recipient(self.delivery_recipient().digest())
             .delivery_assets(delivery_assets()?)
-            .generate_serial_number(&mut EidosRandomCoin::new(Word::from([3, 3, 3, 3u32])))
+            .serial_number(Word::from(ESCROW_SERIAL_NUMBER))
             .build()?;
+        assert_eq!(escrow.delivery_recipient(), self.delivery_recipient());
 
         Ok(escrow.into())
     }
@@ -256,8 +260,9 @@ impl Parties {
         self.escrow(&self.sibling_note(&self.agreed_sibling())?, escrow_asset()?)
     }
 
-    /// Returns a note of the creator with the `ESCROW` script and the given storage items and
-    /// assets, which the [`EscrowNote`] builder cannot produce.
+    /// Returns a note of the creator with the `ESCROW` script, the serial number of its `ESCROW`
+    /// note and the given storage items and assets, which the [`EscrowNote`] builder cannot
+    /// produce.
     fn malformed_escrow(
         &self,
         storage_items: Vec<Felt>,
@@ -265,6 +270,7 @@ impl Parties {
     ) -> anyhow::Result<Note> {
         Ok(note_builder(self.creator.id())
             .script(EscrowNote::script())
+            .serial_number(Word::from(ESCROW_SERIAL_NUMBER))
             .note_storage(storage_items)?
             .add_assets(assets)
             .build()?)
@@ -533,7 +539,6 @@ fn two_escrows_for_one_sibling(parties: &Parties) -> anyhow::Result<(AccountId, 
         .asset(FungibleAsset::new(ACCOUNT_ID_PUBLIC_FUNGIBLE_FAUCET_2.try_into()?, 5)?)
         .sibling_script_root(sibling_note.script().root())
         .sibling_storage_commitment(sibling_note.storage().commitment())
-        .delivery_recipient(parties.delivery_recipient().digest())
         .delivery_assets(delivery_assets()?)
         .serial_number(Word::from([5, 5, 5, 5u32]))
         .build()?;
@@ -569,10 +574,28 @@ fn sibling_with_other_storage(parties: &Parties) -> anyhow::Result<(AccountId, V
     ))
 }
 
-/// The sibling the `ESCROW` note commits to delivers to the counterparty instead of the creator.
-fn delivery_to_other_recipient(parties: &Parties) -> anyhow::Result<(AccountId, Vec<Note>)> {
+/// The sibling the `ESCROW` note commits to delivers in a `P2ID` note for the counterparty, with
+/// the serial number the `ESCROW` note expects.
+fn delivery_to_other_account(parties: &Parties) -> anyhow::Result<(AccountId, Vec<Note>)> {
     let sibling = Sibling {
-        delivery_recipient: parties.payment_recipient().digest(),
+        delivery_recipient: EscrowNote::compute_delivery_recipient(
+            parties.counterparty.id(),
+            Word::from(ESCROW_SERIAL_NUMBER),
+        )
+        .digest(),
+        ..parties.agreed_sibling()
+    };
+
+    pair_with_sibling(parties, sibling)
+}
+
+/// The sibling the `ESCROW` note commits to delivers in a `P2ID` note for the creator that has the
+/// serial number of the `ESCROW` note itself.
+fn delivery_with_other_serial_number(parties: &Parties) -> anyhow::Result<(AccountId, Vec<Note>)> {
+    let sibling = Sibling {
+        delivery_recipient: P2idNoteStorage::new(parties.creator.id())
+            .into_recipient(Word::from(ESCROW_SERIAL_NUMBER))
+            .digest(),
         ..parties.agreed_sibling()
     };
 
@@ -589,9 +612,8 @@ fn delivery_of_other_assets(parties: &Parties) -> anyhow::Result<(AccountId, Vec
         .asset(escrow_asset()?)
         .sibling_script_root(sibling_note.script().root())
         .sibling_storage_commitment(sibling_note.storage().commitment())
-        .delivery_recipient(parties.delivery_recipient().digest())
         .delivery_assets(NoteAssets::new(vec![expected_asset.into()])?)
-        .serial_number(Word::from([3, 3, 3, 3u32]))
+        .serial_number(Word::from(ESCROW_SERIAL_NUMBER))
         .build()?;
 
     Ok((parties.consumer.id(), vec![sibling_note, escrow.into()]))
@@ -633,7 +655,7 @@ fn sealed_payment_note(parties: &Parties) -> anyhow::Result<(AccountId, Vec<Note
     pair_with_sibling(parties, sibling)
 }
 
-/// An `ESCROW` note whose storage has `num_storage_items` items instead of 16.
+/// An `ESCROW` note whose storage has `num_storage_items` items instead of 12.
 fn escrow_with_num_storage_items(
     parties: &Parties,
     num_storage_items: usize,
@@ -694,8 +716,12 @@ fn two_assets(parties: &Parties) -> anyhow::Result<(AccountId, Vec<Note>)> {
     ERR_ESCROW_SIBLING_SCRIPT_ROOT_MISMATCH
 )]
 #[case::sibling_with_other_storage(sibling_with_other_storage, ERR_ESCROW_SIBLING_STORAGE_MISMATCH)]
-#[case::delivery_to_other_recipient(
-    delivery_to_other_recipient,
+#[case::delivery_to_other_account(
+    delivery_to_other_account,
+    ERR_ESCROW_DELIVERY_RECIPIENT_MISMATCH
+)]
+#[case::delivery_with_other_serial_number(
+    delivery_with_other_serial_number,
     ERR_ESCROW_DELIVERY_RECIPIENT_MISMATCH
 )]
 #[case::delivery_of_other_assets(delivery_of_other_assets, ERR_ESCROW_DELIVERY_ASSETS_MISMATCH)]

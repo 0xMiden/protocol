@@ -16,10 +16,11 @@ use miden_protocol::note::{
     PartialNoteMetadata,
 };
 use miden_protocol::utils::sync::LazyLock;
-use miden_protocol::{Felt, Word};
+use miden_protocol::{Felt, ONE, Word};
 use rand::{Rng, RngExt};
 
 use crate::StandardsLib;
+use crate::note::P2idNoteStorage;
 
 // NOTE SCRIPT
 // ================================================================================================
@@ -39,8 +40,8 @@ static ESCROW_SCRIPT: LazyLock<NoteScript> = LazyLock::new(|| {
 // ================================================================================================
 
 /// An `ESCROW` note: holds one asset and pays it out only in a transaction that first consumes the
-/// note it commits to, its sibling note, and that delivers the assets it names to the recipient it
-/// names.
+/// note it commits to, its sibling note, and that delivers the assets it names to the note's
+/// sender.
 ///
 /// # Consumption
 ///
@@ -50,8 +51,10 @@ static ESCROW_SCRIPT: LazyLock<NoteScript> = LazyLock::new(|| {
 /// notes that must exist when the `ESCROW` note is executed are created while the sibling note is
 /// executed:
 ///
-/// - the delivery note, the first output note. It must have the delivery recipient, hold exactly
-///   the delivery assets, be [private](NoteType::Private) and be sealed.
+/// - the delivery note, the first output note. It must have the recipient
+///   [`EscrowNote::delivery_recipient`], i.e. be a `P2ID` note for the note's sender whose serial
+///   number is derived from the note's serial number, hold exactly the delivery assets, be
+///   [private](NoteType::Private) and be sealed.
 /// - the payment note, the second output note, which the sibling note leaves unsealed. The script
 ///   checks nothing else about it: its recipient is whatever the sibling note chose.
 ///
@@ -60,6 +63,10 @@ static ESCROW_SCRIPT: LazyLock<NoteScript> = LazyLock::new(|| {
 /// [`EscrowNote::payment_assets`] returns the assets it adds to that note. An `ESCROW` note that is
 /// consumed together with another note therefore either fails or pays the whole asset it was
 /// created with into the second output note, which is then final.
+///
+/// The delivery note is derived from the note's sender and serial number. The account that
+/// consumes the note knows both, so it can compute the delivery note and its nullifier, and sees
+/// when the delivery note is consumed.
 ///
 /// The script does not check the delivery note's attachments. The faucet of a delivered asset may
 /// add an attachment when the note is sealed, in which case the delivery note's ID cannot be
@@ -103,9 +110,12 @@ pub struct EscrowNote {
 #[bon::bon]
 impl EscrowNote {
     /// Builds a new [`EscrowNote`] that pays `asset` once a note with `sibling_script_root` and
-    /// `sibling_storage_commitment` has delivered `delivery_assets` to `delivery_recipient`.
+    /// `sibling_storage_commitment` has delivered `delivery_assets` to `sender`.
     ///
-    /// Prefer the builder's `generate_serial_number` over supplying a serial number by hand.
+    /// Prefer the builder's `generate_serial_number` over supplying a serial number by hand. The
+    /// serial number must be unique among the `ESCROW` notes of `sender`: the delivery note is
+    /// derived from it, so two `ESCROW` notes of one sender with the same serial number expect the
+    /// same delivery note.
     ///
     /// # Errors
     ///
@@ -119,11 +129,6 @@ impl EscrowNote {
         sibling_script_root: NoteScriptRoot,
         /// The commitment to the sibling note's storage (see [`NoteStorage::commitment`]).
         sibling_storage_commitment: Word,
-        /// The recipient digest of the delivery note (see [`NoteRecipient::digest`]).
-        ///
-        /// Must be built from a fresh serial number for every `ESCROW` note: delivery notes with
-        /// the same recipient, assets, tag and sender are the same note.
-        delivery_recipient: Word,
         /// The assets of the delivery note, in the order in which they are added to it.
         delivery_assets: NoteAssets,
         serial_number: Word,
@@ -141,7 +146,6 @@ impl EscrowNote {
         let storage = EscrowNoteStorage::new(
             sibling_script_root,
             sibling_storage_commitment,
-            delivery_recipient,
             delivery_assets.commitment(),
         )?;
 
@@ -217,6 +221,28 @@ impl EscrowNote {
         self.assets()
     }
 
+    /// Returns the recipient the delivery note must have for this note to pay out (see
+    /// [`EscrowNote::compute_delivery_recipient`]).
+    pub fn delivery_recipient(&self) -> NoteRecipient {
+        Self::compute_delivery_recipient(self.sender, self.serial_number)
+    }
+
+    /// Returns the recipient of the delivery note of an `ESCROW` note with the given sender and
+    /// serial number: a `P2ID` note for `sender` whose serial number is `serial_number` with its
+    /// first element incremented by one.
+    ///
+    /// Mirrors `compute_delivery_recipient` in the note script.
+    pub fn compute_delivery_recipient(sender: AccountId, serial_number: Word) -> NoteRecipient {
+        let delivery_serial_number = Word::from([
+            serial_number[0] + ONE,
+            serial_number[1],
+            serial_number[2],
+            serial_number[3],
+        ]);
+
+        P2idNoteStorage::new(sender).into_recipient(delivery_serial_number)
+    }
+
     /// Returns the assets held by the note.
     fn assets(&self) -> NoteAssets {
         NoteAssets::new(vec![self.asset])
@@ -258,12 +284,11 @@ impl From<EscrowNote> for Note {
 /// Canonical storage representation for an `ESCROW` note.
 ///
 /// Commits to the script root and the storage commitment of the sibling note, and holds the
-/// recipient digest and the assets commitment of the delivery note.
+/// assets commitment of the delivery note.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EscrowNoteStorage {
     sibling_script_root: NoteScriptRoot,
     sibling_storage_commitment: Word,
-    delivery_recipient: Word,
     delivery_assets_commitment: Word,
 }
 
@@ -272,14 +297,13 @@ impl EscrowNoteStorage {
     // --------------------------------------------------------------------------------------------
 
     /// Number of storage items in this layout.
-    pub const NUM_ITEMS: usize = 16;
+    pub const NUM_ITEMS: usize = 12;
 
     // Indices of the storage items. Must match the `*_PTR` offsets from `STORAGE_PTR` in
     // `asm/standards/notes/escrow.masm`. Each word occupies four items.
     const SIBLING_SCRIPT_ROOT_IDX: usize = 0;
     const SIBLING_STORAGE_COMMITMENT_IDX: usize = 4;
-    const DELIVERY_RECIPIENT_IDX: usize = 8;
-    const DELIVERY_ASSETS_COMMITMENT_IDX: usize = 12;
+    const DELIVERY_ASSETS_COMMITMENT_IDX: usize = 8;
 
     // CONSTRUCTORS
     // --------------------------------------------------------------------------------------------
@@ -293,7 +317,6 @@ impl EscrowNoteStorage {
     pub fn new(
         sibling_script_root: NoteScriptRoot,
         sibling_storage_commitment: Word,
-        delivery_recipient: Word,
         delivery_assets_commitment: Word,
     ) -> Result<Self, NoteError> {
         if delivery_assets_commitment == NoteAssets::default().commitment() {
@@ -303,7 +326,6 @@ impl EscrowNoteStorage {
         Ok(Self {
             sibling_script_root,
             sibling_storage_commitment,
-            delivery_recipient,
             delivery_assets_commitment,
         })
     }
@@ -327,11 +349,6 @@ impl EscrowNoteStorage {
         self.sibling_storage_commitment
     }
 
-    /// Returns the recipient digest of the delivery note.
-    pub fn delivery_recipient(&self) -> Word {
-        self.delivery_recipient
-    }
-
     /// Returns the commitment to the assets of the delivery note (see
     /// [`NoteAssets::commitment`]).
     pub fn delivery_assets_commitment(&self) -> Word {
@@ -345,7 +362,6 @@ impl From<EscrowNoteStorage> for NoteStorage {
         let mut items = Vec::with_capacity(EscrowNoteStorage::NUM_ITEMS);
         items.extend_from_slice(storage.sibling_script_root.as_word().as_elements());
         items.extend_from_slice(storage.sibling_storage_commitment.as_elements());
-        items.extend_from_slice(storage.delivery_recipient.as_elements());
         items.extend_from_slice(storage.delivery_assets_commitment.as_elements());
 
         NoteStorage::new(items)
@@ -383,7 +399,6 @@ impl TryFrom<&[Felt]> for EscrowNoteStorage {
         Self::new(
             NoteScriptRoot::from_raw(word_at(Self::SIBLING_SCRIPT_ROOT_IDX)),
             word_at(Self::SIBLING_STORAGE_COMMITMENT_IDX),
-            word_at(Self::DELIVERY_RECIPIENT_IDX),
             word_at(Self::DELIVERY_ASSETS_COMMITMENT_IDX),
         )
     }
@@ -400,7 +415,7 @@ mod tests {
     use miden_protocol::crypto::rand::EidosRandomCoin;
 
     use super::*;
-    use crate::note::{P2idNote, P2idNoteStorage, StandardNote};
+    use crate::note::{P2idNote, StandardNote};
 
     fn account_id(account_type: AccountType, seed: u8) -> AccountId {
         AccountId::builder().account_type(account_type).build_with_seed([seed; 32])
@@ -418,12 +433,6 @@ mod tests {
         Word::from([5, 6, 7, 8u32])
     }
 
-    fn delivery_recipient() -> Word {
-        P2idNoteStorage::new(sender())
-            .into_recipient(Word::from([1, 2, 3, 4u32]))
-            .digest()
-    }
-
     fn delivery_assets() -> NoteAssets {
         let delivered = FungibleAsset::new(account_id(AccountType::Public, 4), 7).unwrap();
         NoteAssets::new(vec![delivered.into()]).unwrap()
@@ -433,15 +442,14 @@ mod tests {
         EscrowNoteStorage::new(
             P2idNote::script_root(),
             sibling_storage_commitment(),
-            delivery_recipient(),
             delivery_assets().commitment(),
         )
         .unwrap()
     }
 
-    /// The builder produces a private note with the default tag, the single asset and the 16
-    /// storage items: the sibling's script root and storage commitment, the delivery recipient and
-    /// the delivery assets commitment.
+    /// The builder produces a private note with the default tag, the single asset and the 12
+    /// storage items: the sibling's script root and storage commitment and the delivery assets
+    /// commitment.
     #[test]
     fn builder_builds_private_escrow_note() {
         let mut rng = EidosRandomCoin::new(Word::empty());
@@ -451,7 +459,6 @@ mod tests {
             .asset(asset(100))
             .sibling_script_root(P2idNote::script_root())
             .sibling_storage_commitment(sibling_storage_commitment())
-            .delivery_recipient(delivery_recipient())
             .delivery_assets(delivery_assets())
             .generate_serial_number(&mut rng)
             .build()
@@ -472,8 +479,34 @@ mod tests {
         assert_eq!(items.len(), EscrowNote::NUM_STORAGE_ITEMS);
         assert_eq!(&items[..4], P2idNote::script_root().as_word().as_elements());
         assert_eq!(&items[4..8], sibling_storage_commitment().as_elements());
-        assert_eq!(&items[8..12], delivery_recipient().as_elements());
-        assert_eq!(&items[12..], delivery_assets().commitment().as_elements());
+        assert_eq!(&items[8..], delivery_assets().commitment().as_elements());
+    }
+
+    /// The delivery recipient is the `P2ID` recipient for the note's sender whose serial number is
+    /// the note's serial number with its first element incremented by one.
+    #[test]
+    fn delivery_recipient_is_p2id_recipient_for_sender_with_derived_serial_number() {
+        let escrow = EscrowNote::builder()
+            .sender(sender())
+            .asset(asset(100))
+            .sibling_script_root(P2idNote::script_root())
+            .sibling_storage_commitment(sibling_storage_commitment())
+            .delivery_assets(delivery_assets())
+            .serial_number(Word::from([1, 2, 3, 4u32]))
+            .build()
+            .unwrap();
+
+        let recipient = escrow.delivery_recipient();
+        assert_eq!(recipient.script().root(), P2idNote::script_root());
+        assert_eq!(recipient.serial_num(), Word::from([2, 2, 3, 4u32]));
+        assert_eq!(
+            P2idNoteStorage::try_from(recipient.storage().items()).unwrap().target(),
+            sender()
+        );
+        assert_eq!(
+            recipient,
+            P2idNoteStorage::new(sender()).into_recipient(Word::from([2, 2, 3, 4u32]))
+        );
     }
 
     /// The builder's note type and tag override the defaults.
@@ -486,7 +519,6 @@ mod tests {
             .asset(asset(100))
             .sibling_script_root(P2idNote::script_root())
             .sibling_storage_commitment(sibling_storage_commitment())
-            .delivery_recipient(delivery_recipient())
             .delivery_assets(delivery_assets())
             .serial_number(Word::empty())
             .note_type(NoteType::Public)
@@ -512,7 +544,6 @@ mod tests {
             .asset(asset)
             .sibling_script_root(P2idNote::script_root())
             .sibling_storage_commitment(sibling_storage_commitment())
-            .delivery_recipient(delivery_recipient())
             .delivery_assets(delivery_assets)
             .serial_number(Word::empty())
             .build()
@@ -561,7 +592,7 @@ mod tests {
     #[test]
     fn try_from_empty_delivery_assets_commitment_fails() {
         let mut items = NoteStorage::from(storage()).items().to_vec();
-        items[12..].copy_from_slice(NoteAssets::default().commitment().as_elements());
+        items[8..].copy_from_slice(NoteAssets::default().commitment().as_elements());
 
         let err = EscrowNoteStorage::try_from(items.as_slice())
             .expect_err("the commitment to no assets must fail");

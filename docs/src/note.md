@@ -329,18 +329,18 @@ The SWAP note script implements atomic asset swapping functionality.
 
 ### `ESCROW`
 
-The `ESCROW` note script holds an asset and pays it out only in a transaction that first consumes the note it commits to, its sibling note, and that delivers the assets it names to the recipient it names. Its creator either receives the delivery or keeps the asset.
+The `ESCROW` note script holds an asset and pays it out only in a transaction that first consumes the note it commits to, its sibling note, and that delivers the assets it names to the note's sender in a private `P2ID` note. Its creator either receives the delivery or keeps the asset.
 
 **Key characteristics:**
 
-- **Purpose:** Paying an asset on the condition that agreed assets are delivered to a recipient the creator chose in the same transaction
-- **Storage:** Requires exactly 16 storage items:
+- **Purpose:** Paying an asset on the condition that agreed assets are delivered to the note's sender in the same transaction
+- **Storage:** Requires exactly 12 storage items:
   - Script root of the sibling note (4 felts)
   - Storage commitment of the sibling note (4 felts)
-  - Recipient digest of the delivery note (4 felts)
   - Assets commitment of the delivery note (4 felts)
 - **Assets:** Exactly one asset
-- **Validation:** The transaction must consume exactly two notes, the sibling note first and the `ESCROW` note second. When the `ESCROW` note is executed, the transaction must have exactly two output notes, which were created while the sibling note was executed. The first one, the delivery note, must have the delivery recipient, hold exactly the delivery assets, be private and be sealed. Any account other than the note's sender may consume the pair
+- **Validation:** The transaction must consume exactly two notes, the sibling note first and the `ESCROW` note second. When the `ESCROW` note is executed, the transaction must have exactly two output notes, which were created while the sibling note was executed. The first one, the delivery note, must be a `P2ID` note for the note's sender whose serial number is the note's serial number with its first element incremented by one, hold exactly the delivery assets, be private and be sealed. Any account other than the note's sender may consume the pair
+- **Delivery note:** The delivery note is derived from the note's sender and serial number. The account that consumes the note knows both, so it can compute the delivery note and its nullifier, and sees when the delivery note is consumed
 - **Mechanism:** Adds the asset to the consuming account's vault, then moves it from the vault into the second output note, the payment note, and seals that note. The note must still hold the whole asset it was created with, so it either fails or pays that asset in full
 - **Reclaim:** The note's sender can consume the note at any time, which returns the asset to it. The reclaiming transaction must consume no other note
 - **Sibling commitment:** The script identifies the sibling note by its script root and storage commitment only, so the creator needs neither the sibling's serial number nor its note ID. The sibling note creates the payment note and chooses its recipient, so the creator must only commit to a script and storage that send the payment where the creator agreed to
@@ -356,7 +356,7 @@ The `ESCROW` note script holds an asset and pays it out only in a transaction th
 - **Use P2ID** for simple, direct payments to known accounts
 - **Use P2IDE** when you need time-locks or reclaim capabilities
 - **Use SWAP** for atomic asset exchanges between parties
-- **Use `ESCROW`** to pay an asset only in a transaction that delivers agreed assets to a recipient you chose
+- **Use `ESCROW`** to pay an asset only in a transaction that delivers agreed assets to you
 - **Create custom scripts** for specialized use cases not covered by standard types
 
 These standard note types provide a foundation for common operations while maintaining the flexibility to create custom note scripts for specialized requirements.
