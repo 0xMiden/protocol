@@ -3,26 +3,39 @@
 //! A borrower agrees on the terms of a loan with a credit originator off-chain, before a creditor
 //! (a fund) is found. The bond is an NFT of the originator's own faucet: the originator signs its
 //! transactions, and it mints only through `MINT_ON_PAYMENT` notes. That note's script derives the
-//! NFT's asset value from a commitment to the terms, the principal and the borrower's note, so the
-//! faucet mints the bond for these terms only through the borrower's note and only in a transaction
-//! that pays the borrower the principal.
+//! NFT's asset value from a commitment to the terms, the principal and a commitment to the note's
+//! serial number and sender. The faucet therefore mints this bond, whose value commits to the
+//! borrower's note, only through that note and only in a transaction that pays the borrower the
+//! principal. Another note with the same terms mints a different asset.
 //! - issuance: the borrower creates a private `MINT_ON_PAYMENT` note, which mints the bond once the
-//!   principal is paid to the borrower. The originator offers the loan to funds by showing them the
-//!   terms, which name the borrower only through a blinded commitment, and the storage of that
-//!   note. A creditor that accepts recomputes the bond from both and locks the principal in a
-//!   private `ESCROW` note that commits to that storage and to the bond. The faucet consumes both
-//!   notes in one transaction, the `MINT_ON_PAYMENT` note first: it mints the bond into a private
-//!   `P2ID` note for the creditor, and the principal passes through its vault into a private `P2ID`
-//!   loan note for the borrower.
+//!   principal is paid to the borrower. The originator offers the loan to creditors by showing them
+//!   the terms and the storage of that note. A creditor that accepts checks the mint policy of the
+//!   public faucet account, which must mint only through `MINT_ON_PAYMENT` notes, recomputes the
+//!   bond from the terms and the storage, and locks the principal in a private `ESCROW` note that
+//!   commits to that storage and to the bond. The faucet consumes both notes in one transaction,
+//!   the `MINT_ON_PAYMENT` note first: it mints the bond into a private `P2ID` note for the
+//!   creditor, and the principal passes through its vault into a private `P2ID` loan note for the
+//!   borrower.
 //! - repayment: a private `SWAP` created by the borrower offers the principal plus interest to the
 //!   NFT holder in exchange for the NFT, which goes back to the faucet in a public `BURN` payback
 //!   note.
 //!
-//! The counterparties never read private note details from the chain: each one derives the notes
-//! it expects from what it agreed to and from its own notes, or receives them from their creator
-//! off-chain, and watches the chain for their IDs. Their accounts are private too, so the chain
-//! holds only commitments to their states. The NFT faucet is public, so the chain shows whether a
-//! bond is issued or burned.
+//! The terms cover the interest and name neither the borrower nor a creditor. The bond names its
+//! borrower through the sender commitment in its value, which the `MINT_ON_PAYMENT` script checks
+//! against the sender of the note, the account it pays. The account a bond names is therefore the
+//! account that was paid, and a creditor relies on the originator only for who stands behind that
+//! account off-chain.
+//!
+//! The counterparties never read private note details from the chain: each one derives the details
+//! of the notes it expects from what it agreed to and from its own notes, or receives the notes
+//! from their creator off-chain. The ID of a note also commits to its metadata and attachments. The
+//! NFT faucet creates the bond note itself, which therefore has no attachment, so the creditor
+//! computes its ID and watches the chain for it. The stablecoin faucet attaches the encrypted
+//! details to every private note holding the stablecoin, so the borrower finds the loan note among
+//! the output notes of the transaction that consumed its `MINT_ON_PAYMENT` note, by the commitment
+//! to the details it knows. The accounts of the counterparties are private too, so the chain holds
+//! only commitments to their states. The NFT faucet is public, so the chain shows how it mints and
+//! whether a bond is issued or burned.
 //!
 //! A second test shows that the creditor takes the principal back from the `ESCROW` note if the
 //! faucet does not consume it.
@@ -46,7 +59,14 @@
 
 use anyhow::Context;
 use miden_protocol::account::auth::{AuthScheme, AuthSecretKey};
-use miden_protocol::account::{Account, AccountBuilder, AccountId, AccountType, StorageMapKey};
+use miden_protocol::account::{
+    Account,
+    AccountBuilder,
+    AccountId,
+    AccountType,
+    StorageMapKey,
+    StorageSlotContent,
+};
 use miden_protocol::asset::{
     Asset,
     AssetAmount,
@@ -57,7 +77,7 @@ use miden_protocol::asset::{
 };
 use miden_protocol::block::account_tree::AccountIdKey;
 use miden_protocol::crypto::ecdh::ecgfp5::SecretKey;
-use miden_protocol::note::{Note, NoteAssets, NoteTag, NoteType, PartialNote};
+use miden_protocol::note::{Note, NoteAssets, NoteDetails, NoteTag, NoteType, PartialNote};
 use miden_protocol::testing::account_id::{
     ACCOUNT_ID_FEE_FAUCET,
     ACCOUNT_ID_PUBLIC_FUNGIBLE_FAUCET,
@@ -70,7 +90,7 @@ use miden_protocol::transaction::{
     PrivateOutputNote,
     RawOutputNote,
 };
-use miden_protocol::{Felt, Hasher, Word, ZERO};
+use miden_protocol::{Felt, Hasher, Word};
 use miden_standards::account::access::AccessControl;
 use miden_standards::account::auth::{Approver, AuthSingleSig};
 use miden_standards::account::faucets::{
@@ -84,6 +104,7 @@ use miden_standards::account::policies::{
     BasicBlocklist,
     BlocklistManager,
     BurnPolicy,
+    MintNoteScriptOnly,
     MintPolicy,
     ReceivePolicy,
     SendPolicy,
@@ -152,14 +173,14 @@ const INITIAL_FEE_BALANCE: u64 = 1_000_000;
 
 /// The terms of the loan as the originator offers them to creditors.
 ///
-/// The terms name the borrower only through a blinded commitment, and they name no creditor: the
-/// borrower asks for the bond before a creditor is found, and the bond goes to whoever pays the
-/// principal. The principal is not part of the terms: it is the payment the borrower's
-/// `MINT_ON_PAYMENT` note enforces, and the asset value of the bond commits to it next to the
-/// terms.
+/// The terms stand for all conditions of the loan: here they are the interest and a salt. They
+/// name neither the borrower nor a creditor: the borrower asks for the bond before a creditor is
+/// found, and the bond goes to whoever pays the principal. The bond names its borrower through the
+/// sender commitment in its asset value, which the `MINT_ON_PAYMENT` script checks against the
+/// sender of the borrower's note. The principal is not part of the terms: it is the payment the
+/// borrower's `MINT_ON_PAYMENT` note enforces, and the asset value of the bond commits to it next
+/// to the terms.
 struct CreditTerms {
-    /// The hash of the borrower's account ID and a blinding value (see [`Loan::terms`]).
-    blinded_borrower: Word,
     interest_percent: u8,
     salt: Word,
 }
@@ -167,8 +188,7 @@ struct CreditTerms {
 impl CreditTerms {
     /// Returns the commitment to the terms, which the asset value of the bond commits to.
     fn commitment(&self) -> Word {
-        let mut elements = self.blinded_borrower.to_vec();
-        elements.push(Felt::from(self.interest_percent));
+        let mut elements = vec![Felt::from(self.interest_percent)];
         elements.extend(self.salt);
 
         Hasher::hash_elements(&elements)
@@ -185,8 +205,6 @@ struct Loan {
     nft_faucet_id: AccountId,
     stablecoin_faucet_id: AccountId,
     borrower_id: AccountId,
-    /// The value that blinds the borrower's account ID in the [`CreditTerms`].
-    borrower_blinding: Word,
     principal: AssetAmount,
     interest_percent: u8,
     salt: Word,
@@ -206,19 +224,8 @@ enum CreditNote {
 
 impl Loan {
     /// Returns the terms as the originator offers them to creditors.
-    ///
-    /// The borrower is blinded by hashing its account ID together with the blinding value, which
-    /// only the borrower and the originator know.
     fn terms(&self) -> CreditTerms {
-        let borrower = Word::from([
-            self.borrower_id.suffix(),
-            self.borrower_id.prefix().as_felt(),
-            ZERO,
-            ZERO,
-        ]);
-
         CreditTerms {
-            blinded_borrower: Hasher::hash_double_word(&[borrower, self.borrower_blinding]),
             interest_percent: self.interest_percent,
             salt: self.salt,
         }
@@ -267,17 +274,22 @@ impl Loan {
         Ok(mint_note.into())
     }
 
-    /// Returns the private `P2ID` note paying the principal to the borrower, which the borrower
-    /// computes from its own account ID and the serial number of its `MINT_ON_PAYMENT` note.
+    /// Returns the details, i.e. the recipient and the assets, of the private `P2ID` note paying
+    /// the principal to the borrower, which the borrower computes from its own account ID and the
+    /// serial number of its `MINT_ON_PAYMENT` note.
     ///
     /// The faucet creates the note while it consumes the `MINT_ON_PAYMENT` note, and the creditor's
-    /// `ESCROW` note funds it. The note has the default tag.
-    fn loan_note(&self, mint_note: &Note) -> anyhow::Result<Note> {
-        Ok(MintOnPaymentNoteStorage::try_from(mint_note.storage().items())?.payment_note(
-            self.borrower_id,
-            mint_note.recipient().serial_num(),
-            self.principal()?,
-        )?)
+    /// `ESCROW` note funds it. The borrower finds the note on-chain by these details (see
+    /// [`borrower_finds_loan_note`]).
+    fn loan_note_details(&self, mint_note: &Note) -> anyhow::Result<NoteDetails> {
+        let loan_note = MintOnPaymentNoteStorage::try_from(mint_note.storage().items())?
+            .payment_note(
+                self.borrower_id,
+                mint_note.recipient().serial_num(),
+                self.principal()?,
+            )?;
+
+        Ok(loan_note.details().clone())
     }
 
     /// Returns the public `BURN` note that `holder` of `bond` creates when filling the repayment
@@ -334,21 +346,48 @@ impl Loan {
 /// borrower's note in the storage, and commits to the note by its script root and storage
 /// commitment.
 ///
-/// The faucet mints only through `MINT_ON_PAYMENT` notes (see [`create_nft_faucet`]), so it mints
-/// this bond only through the note with this storage, in a transaction that pays the principal to
-/// that note's sender. The creditor relies on the originator for the blinded borrower being that
-/// sender.
+/// The creditor reads the public account of the faucet, `nft_faucet`, from the chain and checks
+/// that its active mint policy is `note_script_only` with the script root of `MINT_ON_PAYMENT`,
+/// and that it allows no other mint policy. A creditor also has to check in the code of the
+/// account that no other procedure mints, upgrades the code or changes the mint policy, which this
+/// test leaves out. Such a faucet mints this bond only through the note with this storage, in a
+/// transaction that pays the principal to that note's sender. The sender commitment in the bond's
+/// value names that sender, so the account the bond names is the account that is paid. The
+/// creditor relies on the originator only for who stands behind that account off-chain.
 ///
 /// The creditor computes the bond note from its own account ID and the serial number of its
 /// `ESCROW` note. The `ESCROW` note pays the principal only in a transaction that created exactly
 /// this note.
 fn creditor_escrow_note(
     creditor_id: AccountId,
-    nft_faucet_id: AccountId,
+    nft_faucet: &Account,
     terms: &CreditTerms,
     principal: Asset,
     mint_note_storage: MintOnPaymentNoteStorage,
 ) -> anyhow::Result<(EscrowNote, Note)> {
+    let nft_faucet_id = nft_faucet.id();
+    anyhow::ensure!(
+        nft_faucet.storage().get_item(TokenPolicyManager::active_mint_policy_slot())?
+            == Word::from(MintNoteScriptOnly::root()),
+        "the active mint policy of the faucet must be `note_script_only`"
+    );
+    anyhow::ensure!(
+        nft_faucet.storage().get_item(MintNoteScriptOnly::slot_name())?
+            == Word::from(MintOnPaymentNote::script_root()),
+        "the faucet must mint only through `MINT_ON_PAYMENT` notes"
+    );
+    let allowed_mint_policies = nft_faucet
+        .storage()
+        .get(TokenPolicyManager::allowed_mint_policies_slot())
+        .map(|slot| slot.content());
+    let Some(StorageSlotContent::Map(allowed_mint_policies)) = allowed_mint_policies else {
+        anyhow::bail!("the faucet must have a map of allowed mint policies");
+    };
+    anyhow::ensure!(
+        allowed_mint_policies.entries().map(|(root, _)| *root).collect::<Vec<_>>()
+            == [StorageMapKey::new(MintNoteScriptOnly::root().into())],
+        "the faucet must allow no other mint policy than `note_script_only`"
+    );
     anyhow::ensure!(
         mint_note_storage.faucet_id() == nft_faucet_id,
         "the bond must be an asset of the originator's faucet"
@@ -482,7 +521,6 @@ impl TestSetup {
             nft_faucet_id: nft_faucet.id(),
             stablecoin_faucet_id,
             borrower_id: borrower.id(),
-            borrower_blinding: rand::rng().random(),
             principal,
             interest_percent: INTEREST_PERCENT,
             salt: Word::mock(1),
@@ -537,8 +575,14 @@ impl TestSetup {
 /// of the principal plus interest against burning the bond.
 #[tokio::test]
 async fn credit_issuance_and_repayment() -> anyhow::Result<()> {
-    let (mut mock_chain, mut setup) = TestSetup::new(None, None).await?;
+    // the stablecoin faucet attaches the details of every private note holding the stablecoin,
+    // encrypted to the stablecoin issuer's key
+    let issuer_secret_key = SecretKey::with_rng(&mut rand::rng());
+    let (mut mock_chain, mut setup) =
+        TestSetup::new(Some(EncryptedAssetsIssuerKey::new(issuer_secret_key.public_key())), None)
+            .await?;
     let nft_faucet_id = setup.nft_faucet.id();
+    let stablecoin_faucet_id = setup.loan.stablecoin_faucet_id;
     let repayment_amount = setup.loan.repayment_amount()?;
 
     // STEP 1: the borrower agrees on the terms with the originator and asks for the bond
@@ -557,20 +601,23 @@ async fn credit_issuance_and_repayment() -> anyhow::Result<()> {
     // but neither the note's serial number nor its sender
     let mint_note_storage = MintOnPaymentNoteStorage::try_from(mint_note.storage().items())?;
 
-    // the creditor checks the storage against the terms and the principal, recomputes the bond,
-    // and commits to the storage and the bond in its `ESCROW` note
+    // the creditor checks the mint policy of the public faucet account and the storage against the
+    // terms and the principal, recomputes the bond, and commits to the storage and the bond in its
+    // `ESCROW` note
     let (escrow_note, bond_note) = creditor_escrow_note(
         setup.creditor.id(),
-        nft_faucet_id,
+        mock_chain.committed_account(nft_faucet_id)?,
         &setup.loan.terms(),
         setup.loan.principal()?,
         mint_note_storage,
     )?;
     let bond = mint_note_storage.asset();
 
-    // the creditor shares the private `ESCROW` note with the originator off-chain
+    // the creditor shares the private `ESCROW` note as the transaction created it, i.e. with the
+    // attachment, with the originator off-chain
     let escrow_note =
-        send_note(&mut mock_chain, &mut setup.creditor, escrow_note.into(), []).await?;
+        send_note(&mut mock_chain, &mut setup.creditor, escrow_note.into(), [stablecoin_faucet_id])
+            .await?;
     assert_eq!(
         setup.creditor.vault().get_balance(setup.stablecoin_asset_id)?,
         AssetAmount::ZERO
@@ -602,12 +649,11 @@ async fn credit_issuance_and_repayment() -> anyhow::Result<()> {
         AssetAmount::ZERO
     );
 
-    // the borrower computes the loan note from its own account ID and its `MINT_ON_PAYMENT` note,
-    // as the creditor computed the bond note from its own account ID and its `ESCROW` note
-    let loan_note = setup.loan.loan_note(&mint_note)?;
-
+    // Moving the principal into the loan note invokes the stablecoin faucet's send policy, so the
+    // stablecoin faucet is a foreign account of this transaction.
     let issue_tx = setup
-        .issue_transaction(&mock_chain, mint_note, escrow_note)
+        .issue_transaction(&mock_chain, mint_note.clone(), escrow_note)
+        .foreign_accounts([mock_chain.get_foreign_account_inputs(stablecoin_faucet_id)?])
         .build()?
         .execute()
         .await?;
@@ -615,10 +661,11 @@ async fn credit_issuance_and_repayment() -> anyhow::Result<()> {
         anyhow::bail!("the faucet must create exactly the bond note and the loan note");
     };
 
+    // the bond note has no attachment, so it is the note the creditor computed from its own
+    // account ID and its `ESCROW` note
     assert_eq!(bond_note_header.metadata().note_type(), NoteType::Private);
     assert_eq!(bond_note_header.id(), bond_note.id());
     assert_eq!(loan_note_header.metadata().note_type(), NoteType::Private);
-    assert_eq!(loan_note_header.id(), loan_note.id());
     commit(&mut mock_chain, &issue_tx)?;
 
     // the bond is issued, and the principal only passed through the faucet's vault
@@ -646,21 +693,36 @@ async fn credit_issuance_and_repayment() -> anyhow::Result<()> {
         AssetAmount::ZERO
     );
 
-    // STEP 5: the borrower sees the loan note on-chain and consumes it
+    // STEP 5: the borrower finds the loan note on-chain and consumes it
     // --------------------------------------------------------------------------------------------
 
+    // The borrower computes the details of the loan note from its own account ID and its
+    // `MINT_ON_PAYMENT` note. The note's ID also commits to the attachment of the stablecoin
+    // faucet, so the borrower finds the note among the output notes of the transaction that
+    // consumed its `MINT_ON_PAYMENT` note.
+    let loan_note = borrower_finds_loan_note(
+        &mock_chain,
+        &mint_note,
+        setup.loan.loan_note_details(&mint_note)?,
+    )?;
+    assert!(loan_note.has_attachments());
+    assert_eq!(loan_note.id(), loan_note_header.id());
     assert!(mock_chain.is_note_committed(&loan_note.id()));
 
-    consume_note(&mut mock_chain, &mut setup.borrower, loan_note, []).await?;
+    consume_note(&mut mock_chain, &mut setup.borrower, loan_note, [stablecoin_faucet_id]).await?;
 
     assert_eq!(setup.borrower.vault().get_balance(setup.stablecoin_asset_id)?, repayment_amount);
 
     // STEP 6: the borrower repays the loan with a private repayment `SWAP` note
     // --------------------------------------------------------------------------------------------
 
-    let repayment_note =
-        send_note(&mut mock_chain, &mut setup.borrower, setup.loan.repayment_note(bond)?, [])
-            .await?;
+    let repayment_note = send_note(
+        &mut mock_chain,
+        &mut setup.borrower,
+        setup.loan.repayment_note(bond)?,
+        [stablecoin_faucet_id],
+    )
+    .await?;
 
     assert_eq!(
         setup.borrower.vault().get_balance(setup.stablecoin_asset_id)?,
@@ -673,7 +735,8 @@ async fn credit_issuance_and_repayment() -> anyhow::Result<()> {
     assert!(mock_chain.is_note_committed(&repayment_note.id()));
 
     let consume_repayment_note_tx =
-        consume_note(&mut mock_chain, &mut setup.creditor, repayment_note, []).await?;
+        consume_note(&mut mock_chain, &mut setup.creditor, repayment_note, [stablecoin_faucet_id])
+            .await?;
 
     assert_eq!(setup.creditor.vault().get(bond.id()), None);
     assert_eq!(setup.creditor.vault().get_balance(setup.stablecoin_asset_id)?, repayment_amount);
@@ -719,7 +782,7 @@ async fn creditor_reclaims_escrowed_principal() -> anyhow::Result<()> {
     let mint_note_storage = MintOnPaymentNoteStorage::try_from(mint_note.storage().items())?;
     let (escrow_note, _bond_note) = creditor_escrow_note(
         setup.creditor.id(),
-        setup.nft_faucet.id(),
+        mock_chain.committed_account(setup.nft_faucet.id())?,
         &setup.loan.terms(),
         setup.loan.principal()?,
         mint_note_storage,
@@ -952,7 +1015,7 @@ async fn issuer_tracks_private_stablecoin_transfers() -> anyhow::Result<()> {
     let bond = mint_note_storage.asset();
     let (escrow_note, bond_note) = creditor_escrow_note(
         setup.creditor.id(),
-        setup.nft_faucet.id(),
+        mock_chain.committed_account(setup.nft_faucet.id())?,
         &setup.loan.terms(),
         principal,
         mint_note_storage,
@@ -999,17 +1062,11 @@ async fn issuer_tracks_private_stablecoin_transfers() -> anyhow::Result<()> {
     // the stablecoin faucet's callbacks. Its send policy encrypts the details of the loan note,
     // which the `MINT_ON_PAYMENT` script provides when it builds the note's recipient.
     let issue_tx = setup
-        .issue_transaction(&mock_chain, mint_note, escrow_note)
+        .issue_transaction(&mock_chain, mint_note.clone(), escrow_note)
         .foreign_accounts([mock_chain.get_foreign_account_inputs(stablecoin_faucet_id)?])
         .build()?
         .execute()
         .await?;
-    // the originator shares the loan note as the transaction created it with the borrower
-    // off-chain
-    let [_bond_note, RawOutputNote::Full(loan_note)] = non_fee_output_notes(&issue_tx)[..] else {
-        anyhow::bail!("the faucet must create the bond note and the full loan note");
-    };
-    let loan_note = loan_note.clone();
     commit(&mut mock_chain, &issue_tx)?;
 
     // The `ESCROW` note is the second input note. The consumption reveals the nullifier the issuer
@@ -1027,6 +1084,14 @@ async fn issuer_tracks_private_stablecoin_transfers() -> anyhow::Result<()> {
 
     // STEP 4: the borrower consumes the loan note, revealing its nullifier
     // --------------------------------------------------------------------------------------------
+
+    // the borrower finds the loan note, which carries the attachment, on-chain
+    let loan_note = borrower_finds_loan_note(
+        &mock_chain,
+        &mint_note,
+        setup.loan.loan_note_details(&mint_note)?,
+    )?;
+    assert_eq!(loan_note.id(), loan_on_chain.id());
 
     let consume_loan_note_tx =
         consume_note(&mut mock_chain, &mut setup.borrower, loan_note, [stablecoin_faucet_id])
@@ -1105,10 +1170,9 @@ async fn issuer_tracks_private_bond_transfers() -> anyhow::Result<()> {
         send_note(&mut mock_chain, &mut setup.borrower, setup.loan.mint_note()?, []).await?;
     let mint_note_storage = MintOnPaymentNoteStorage::try_from(mint_note.storage().items())?;
     let bond = mint_note_storage.asset();
-    let loan_note = setup.loan.loan_note(&mint_note)?;
     let (escrow_note, bond_note) = creditor_escrow_note(
         setup.creditor.id(),
-        nft_faucet_id,
+        mock_chain.committed_account(nft_faucet_id)?,
         &setup.loan.terms(),
         setup.loan.principal()?,
         mint_note_storage,
@@ -1124,7 +1188,7 @@ async fn issuer_tracks_private_bond_transfers() -> anyhow::Result<()> {
     let bond_nullifier = originator_bond_note.nullifier();
 
     let issue_tx = setup
-        .issue_transaction(&mock_chain, mint_note, escrow_note)
+        .issue_transaction(&mock_chain, mint_note.clone(), escrow_note)
         .build()?
         .execute()
         .await?;
@@ -1149,6 +1213,11 @@ async fn issuer_tracks_private_bond_transfers() -> anyhow::Result<()> {
     assert!(mock_chain.is_note_consumed(&bond_nullifier));
     assert_eq!(setup.creditor.vault().get(bond.id()), Some(bond.into()));
 
+    let loan_note = borrower_finds_loan_note(
+        &mock_chain,
+        &mint_note,
+        setup.loan.loan_note_details(&mint_note)?,
+    )?;
     consume_note(&mut mock_chain, &mut setup.borrower, loan_note, []).await?;
 
     // STEP 3: the creditor transfers the bond to the other fund in a private `P2ID` note
@@ -1511,6 +1580,70 @@ async fn consume_note(
     commit_private(mock_chain, account, &consume_tx)?;
 
     Ok(consume_tx)
+}
+
+/// Returns the loan note as the borrower finds it on-chain once the faucet consumed `mint_note`,
+/// the borrower's `MINT_ON_PAYMENT` note.
+///
+/// The borrower knows the details of the loan note, but not its ID: the ID also commits to the
+/// note's metadata and to the attachments that the faucet of the principal adds when the note is
+/// sealed. The borrower watches the chain for the nullifier of its `MINT_ON_PAYMENT` note, takes
+/// the output note headers of the transaction that consumed the note, and picks the header that
+/// commits to the details. The block holds the attachments of the note next to its header, which
+/// complete the details to the note the borrower consumes.
+fn borrower_finds_loan_note(
+    mock_chain: &MockChain,
+    mint_note: &Note,
+    loan_note_details: NoteDetails,
+) -> anyhow::Result<Note> {
+    let mint_note_nullifier = mint_note.nullifier();
+    let block_num = mock_chain
+        .nullifier_tree()
+        .get_block_num(&mint_note_nullifier)
+        .context("the `MINT_ON_PAYMENT` note must be consumed")?;
+    let block = mock_chain
+        .proven_blocks()
+        .get(block_num.as_usize())
+        .context("the chain must hold the block that consumed the `MINT_ON_PAYMENT` note")?;
+
+    let issue_tx = block
+        .body()
+        .transactions()
+        .iter()
+        .flat_map(|batch| batch.as_slice())
+        .find(|tx| tx.input_notes().iter().any(|note| note.nullifier() == mint_note_nullifier))
+        .context("a transaction of the block must consume the `MINT_ON_PAYMENT` note")?;
+    let loan_note_header = issue_tx
+        .output_notes()
+        .iter()
+        .find(|header| header.details_commitment() == loan_note_details.commitment())
+        .context("the transaction must create a note with the details of the loan note")?;
+
+    // the block lists the output notes of all of its transactions together
+    let attachments = block
+        .body()
+        .output_notes()
+        .find_map(|(_, note)| match note {
+            OutputNote::Private(note) if note.header() == loan_note_header => {
+                Some(note.attachments().clone())
+            },
+            _ => None,
+        })
+        .context("the block must hold the private loan note")?;
+
+    let (assets, recipient) = loan_note_details.into_parts();
+    let loan_note = Note::with_attachments(
+        assets,
+        *loan_note_header.metadata().partial_metadata(),
+        recipient,
+        attachments,
+    );
+    anyhow::ensure!(
+        loan_note.id() == loan_note_header.id(),
+        "the attachments must be the ones the header of the loan note commits to"
+    );
+
+    Ok(loan_note)
 }
 
 /// Returns the single private note of the latest block whose encrypted asset attachment decrypts
