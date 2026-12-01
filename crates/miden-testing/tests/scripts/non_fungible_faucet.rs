@@ -15,7 +15,11 @@ use miden_protocol::assembly::DefaultSourceManager;
 use miden_protocol::asset::{Asset, NonFungibleAsset, TokenSymbol};
 use miden_protocol::crypto::rand::EidosRandomCoin;
 use miden_protocol::errors::MasmError;
-use miden_protocol::note::{Note, NoteTag, NoteType};
+use miden_protocol::errors::tx_kernel::{
+    ERR_INPUT_NOTE_INDEX_OUT_OF_BOUNDS,
+    ERR_NOTE_ATTEMPT_TO_ACCESS_NOTE_SCRIPT_ROOT_WHILE_NO_NOTE_BEING_PROCESSED,
+};
+use miden_protocol::note::{Note, NoteScriptRoot, NoteTag, NoteType};
 use miden_protocol::transaction::{TransactionLog, TransactionLogs};
 use miden_protocol::{Felt, Hasher, Word};
 use miden_standards::account::access::{Authority, Ownable2Step, Pausable};
@@ -32,6 +36,7 @@ use miden_standards::code_builder::CodeBuilder;
 use miden_standards::errors::standards::{
     ERR_ACCOUNT_IS_BLOCKED,
     ERR_MINT_NOTE_ASSET_NOT_FROM_THIS_FAUCET,
+    ERR_MINT_NOTE_SCRIPT_NOT_ALLOWED,
     ERR_MINT_POLICY_MODIFIED_NOTE_METADATA,
     ERR_MINT_POLICY_MODIFIED_RECIPIENT,
     ERR_NFT_ALREADY_ISSUED,
@@ -668,6 +673,112 @@ async fn nft_mint_owner_only_policy_rejects_non_owner() -> anyhow::Result<()> {
         .await;
 
     assert_transaction_executor_error!(tx, ERR_SENDER_NOT_OWNER);
+
+    Ok(())
+}
+
+/// Returns a MINT note that makes `faucet_id` mint an NFT into a private note.
+fn private_output_mint_note(faucet_id: AccountId) -> anyhow::Result<Note> {
+    let commitment = NonFungibleFaucet::compute_asset_commitment(
+        b"minted under a note script policy",
+        Word::from([8, 8, 8, 8u32]),
+    );
+    let sender = AccountId::builder()
+        .account_type(AccountType::Private)
+        .build_with_seed([16; 32]);
+    let storage = MintNoteStorage::new_private_output(
+        Word::from([7, 7, 7, 7u32]),
+        NonFungibleAsset::from_parts(faucet_id, commitment),
+        NoteTag::default(),
+    );
+
+    Ok(MintNote::builder()
+        .sender(sender)
+        .mint_storage(storage)
+        .generate_serial_number(&mut EidosRandomCoin::new([Felt::from(66u32); 4].into()))
+        .build()?
+        .into())
+}
+
+/// With the `note_script_only` mint policy, the faucet mints while it consumes a note with the
+/// configured script root, and rejects a mint by a note with another script.
+#[rstest::rstest]
+#[case::configured_script(MintNote::script_root(), None)]
+#[case::other_script(BurnNote::script_root(), Some(ERR_MINT_NOTE_SCRIPT_NOT_ALLOWED))]
+#[tokio::test]
+async fn nft_mint_note_script_only_policy_checks_note_script(
+    #[case] allowed_script_root: NoteScriptRoot,
+    #[case] expected_error: Option<MasmError>,
+) -> anyhow::Result<()> {
+    let mut builder = MockChain::builder();
+    let owner = AccountId::builder()
+        .account_type(AccountType::Private)
+        .build_with_seed([17; 32]);
+    let faucet = build_nft_faucet(
+        &mut builder,
+        "EC",
+        owner,
+        MintPolicy::note_script_only(allowed_script_root),
+    )?;
+    let mock_chain = builder.build()?;
+
+    let result = mock_chain
+        .build_transaction(faucet.id())
+        .unauthenticated_input_note(private_output_mint_note(faucet.id())?)
+        .build()?
+        .execute()
+        .await;
+
+    match expected_error {
+        Some(expected_error) => assert_transaction_executor_error!(result, expected_error),
+        None => assert_eq!(result?.output_notes().num_notes(), 1),
+    }
+
+    Ok(())
+}
+
+/// With the `note_script_only` mint policy, the faucet rejects a mint by a transaction script,
+/// whether or not the transaction consumed a note with the configured script root before: no note
+/// is active while the transaction script runs.
+#[rstest::rstest]
+#[case::without_input_note(false, ERR_INPUT_NOTE_INDEX_OUT_OF_BOUNDS)]
+#[case::after_note_with_configured_script(
+    true,
+    ERR_NOTE_ATTEMPT_TO_ACCESS_NOTE_SCRIPT_ROOT_WHILE_NO_NOTE_BEING_PROCESSED
+)]
+#[tokio::test]
+async fn nft_mint_note_script_only_policy_rejects_tx_script_mint(
+    #[case] consumes_mint_note: bool,
+    #[case] expected_error: MasmError,
+) -> anyhow::Result<()> {
+    let mut builder = MockChain::builder();
+    let owner = AccountId::builder()
+        .account_type(AccountType::Private)
+        .build_with_seed([18; 32]);
+    let faucet = build_nft_faucet(
+        &mut builder,
+        "EC",
+        owner,
+        MintPolicy::note_script_only(MintNote::script_root()),
+    )?;
+    let mock_chain = builder.build()?;
+
+    let commitment =
+        NonFungibleFaucet::compute_asset_commitment(b"script mint", Word::from([9, 9, 9, 9u32]));
+    let source_manager = Arc::new(DefaultSourceManager::default());
+    let tx_script = CodeBuilder::with_source_manager(source_manager.clone())
+        .compile_tx_script(nft_mint_script(faucet.id(), commitment, Word::from([7, 7, 7, 7u32])))?;
+
+    let mut tx_builder = mock_chain
+        .build_transaction(faucet.id())
+        .tx_script(tx_script)
+        .with_source_manager(source_manager);
+    if consumes_mint_note {
+        tx_builder = tx_builder.unauthenticated_input_note(private_output_mint_note(faucet.id())?);
+    }
+    let result = tx_builder.build()?.execute().await;
+
+    assert_transaction_executor_error!(result, expected_error);
 
     Ok(())
 }
