@@ -193,7 +193,7 @@ A note script either restricts consumption to accounts the note commits to, or i
 A note commits to the accounts allowed to consume it in one of two ways:
 
 - as a `NetworkAccountTarget` [attachment](#attachments), which the [config notes](https://github.com/0xMiden/protocol/blob/next/crates/miden-standards/asm/standards/notes) and the agglayer note scripts use.
-- as an account ID in the note's [storage](#storage), which P2ID and P2IDE use. `MINT`, `MINT_ON_PAYMENT` and `BURN` commit their faucet the same way, as part of the asset held in their storage.
+- as an account ID in the note's [storage](#storage), which P2ID and P2IDE use. `MINT`, `MINT_ON_PAYMENT` and `BURN` commit their faucet the same way, as part of the asset or asset ID held in their storage.
 
 Both are enforced through the shared [`miden::standards::note::note_target`](https://github.com/0xMiden/protocol/blob/next/crates/miden-standards/asm/standards/note/note_target.masm) procedures. A note that lets its creator take its assets back enforces that separately, through [`miden::standards::note::note_reclaim`](https://github.com/0xMiden/protocol/blob/next/crates/miden-standards/asm/standards/note/note_reclaim.masm), which checks the reclaimer alongside the block height from which reclaim is allowed. An `ESCROW` note instead lets its sender take its asset back at any time, in a transaction that consumes no other note, by comparing the consuming account with the note's sender.
 
@@ -350,29 +350,28 @@ The `ESCROW` note script holds an asset and pays it out only in a transaction th
 
 ### `MINT_ON_PAYMENT`
 
-The `MINT_ON_PAYMENT` note script makes a non-fungible faucet mint an asset only in a transaction that pays an agreed asset to an agreed recipient. The note fixes the asset and the payment, and is created before it is known who pays and who receives the asset. The payment is made by an [`ESCROW`](#escrow) note that the faucet consumes in the same transaction.
+The `MINT_ON_PAYMENT` note script makes a non-fungible faucet mint an asset only in a transaction that pays an agreed asset to the note's sender. The note fixes the payment and a commitment to the terms the asset stands for, and is created before it is known who pays. The payment is made by an [`ESCROW`](#escrow) note that the faucet consumes in the same transaction, and the asset is minted for the sender of that note.
 
 **Key characteristics:**
 
-- **Purpose:** Minting a non-fungible asset on the condition that a payment is made in the same transaction
-- **Storage:** Requires exactly 20 storage items:
-  - Asset to mint (ID and value, 8 felts)
-  - Recipient digest of the payment note (4 felts)
+- **Purpose:** Minting a non-fungible asset on the condition that a payment is made to the note's sender in the same transaction
+- **Storage:** Requires exactly 16 storage items:
+  - ID of the asset to mint (4 felts)
+  - Commitment to the terms the asset stands for (4 felts)
   - Commitment to the assets of the payment note (4 felts)
   - Commitment to the note's serial number and sender (4 felts)
-- **Note arguments:** Recipient digest of the note the asset is minted into, which the faucet chooses
 - **Assets:** None
-- **Validation:** The transaction must consume exactly two notes, the `MINT_ON_PAYMENT` note first and an `ESCROW` note second. The `ESCROW` note must have been created with exactly the payment assets. Only the faucet of the asset can mint it, and its mint policy must accept the mint
-- **Mechanism:** Mints the asset into a sealed private note with the default tag for the recipient in the note arguments, the transaction's first output note. It then creates the payment note, an empty private note with the default tag for the payment recipient, as the second output note and leaves it unsealed. An `ESCROW` note that is consumed together with another note either fails or pays the whole asset it was created with into the second output note and seals it, so the asset is minted only in a transaction that makes the payment. The script does not check the storage of the `ESCROW` note: that note decides for itself whether it commits to this note and whether the minted note is the one its sender expects
-- **Sender commitment:** The storage commits to the note's serial number and sender, so a note with the same storage and another serial number or sender mints nothing: the asset is minted only through the sender's own note, and not once the sender has cancelled it. The storage can therefore be shown to a prospective sender of the `ESCROW` note, which identifies the note by its script root and storage commitment
+- **Validation:** The transaction must consume exactly two notes, the `MINT_ON_PAYMENT` note first and an `ESCROW` note second. The `ESCROW` note must have been created with exactly the payment assets. Only the faucet named by the asset ID can mint the asset, and its mint policy must accept the mint. Anyone can create a `MINT_ON_PAYMENT` note for the faucet, so the faucet must only consume a note whose terms commitment and payment it agreed to
+- **Mechanism:** Creates the transaction's first two output notes, both private `P2ID` notes with the default tag. The first one, the minted note, is for the sender of the `ESCROW` note, holds the asset and is sealed. Its serial number is the serial number of the `ESCROW` note with its first element incremented by one, which makes it the delivery note the `ESCROW` note expects. The second one, the payment note, is for the note's own sender. Its serial number is the note's own serial number with its first element incremented by one, and it is left empty and unsealed. An `ESCROW` note that is consumed together with another note either fails or pays the whole asset it was created with into the second output note and seals it, so the asset is minted only in a transaction that makes the payment. The script does not check the storage of the `ESCROW` note: that note decides for itself whether it commits to this note and to the minted asset
+- **Asset value:** The value of the minted asset is the hash of the terms commitment, the payment assets commitment and the sender commitment. The sender commitment is the hash of the note's serial number and sender, and the script rejects a note whose storage commits to another serial number or sender. A faucet that mints only through this note script therefore mints an asset with a given value only through a note that its sender sent with that serial number, in a transaction that pays that sender exactly the payment assets. It cannot mint that asset through a note of its own, and not once the sender has cancelled the note. The script does not interpret the terms commitment: a party that is shown the storage recomputes the asset from it and checks the terms commitment against the terms it agreed to
+- **Output notes:** Both output notes are derived from the senders and the serial numbers of the two input notes, so the faucet can compute them and their nullifiers
 - **Privacy of the sender:** The note is always private, and its serial number must be random and must not be shared with a party that is shown the note storage: together they identify the note, and thereby its sender, on chain. The sender also stays hidden from that party only if the faucet consumes the note as an authenticated input note, i.e. once the note is in a committed block. A transaction that consumes it as an unauthenticated input note publishes the note's ID and metadata, which includes the sender, next to the nullifier of the `ESCROW` note
 - **Cancellation:** The note's sender can consume the note at any time in a transaction that consumes no other note, which mints nothing
-- **Limits:** The script does not tie the asset value to the payment, so the faucet can mint the same asset through another note, whose payment can come from a party that was shown that note's storage
 - **Requirements:** Account must expose, next to the procedures the `ESCROW` note requires:
   - `miden::standards::faucets::non_fungible::mint_and_send` procedure
   - `miden::standards::note::note_creator::create_note` procedure
 
-**Use case:** Issuing an asset against a payment when neither the payer nor the receiver of the asset is known at the time the terms are fixed, e.g. a bond against the principal of a loan.
+**Use case:** Issuing an asset against a payment when the party that pays is not known at the time the terms are fixed, e.g. a bond against the principal of a loan.
 
 ### Choosing the Right Note Type
 

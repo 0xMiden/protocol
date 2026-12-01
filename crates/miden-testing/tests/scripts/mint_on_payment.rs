@@ -1,8 +1,6 @@
 //! Tests for the `MINT_ON_PAYMENT` note ([`MintOnPaymentNote`]), which a faucet consumes together
 //! with an `ESCROW` note ([`EscrowNote`]).
 
-use std::collections::BTreeMap;
-
 use anyhow::Context;
 use miden_processor::ExecutionError;
 use miden_protocol::account::auth::AuthScheme;
@@ -11,7 +9,7 @@ use miden_protocol::asset::{Asset, FungibleAsset, NonFungibleAsset, TokenSymbol}
 use miden_protocol::crypto::rand::EidosRandomCoin;
 use miden_protocol::errors::MasmError;
 use miden_protocol::errors::protocol::ERR_NOTE_TOO_MANY_STORAGE_ITEMS;
-use miden_protocol::note::{Note, NoteId, NoteRecipient, NoteType, PartialNoteMetadata};
+use miden_protocol::note::{Note, NoteType};
 use miden_protocol::testing::account_id::ACCOUNT_ID_PUBLIC_FUNGIBLE_FAUCET_1;
 use miden_protocol::transaction::RawOutputNote;
 use miden_protocol::{Felt, Word};
@@ -20,7 +18,6 @@ use miden_standards::account::faucets::{AssetStatus, NonFungibleFaucet, TokenNam
 use miden_standards::account::policies::{BurnPolicy, MintPolicy, TokenPolicyManager};
 use miden_standards::account::wallets::BasicWallet;
 use miden_standards::errors::standards::{
-    ERR_ESCROW_DELIVERY_RECIPIENT_MISMATCH,
     ERR_ESCROW_RECLAIMED_WITH_OTHER_NOTES,
     ERR_ESCROW_SIBLING_SCRIPT_ROOT_MISMATCH,
     ERR_ESCROW_SIBLING_STORAGE_MISMATCH,
@@ -34,12 +31,7 @@ use miden_standards::errors::standards::{
     ERR_MINT_ON_PAYMENT_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS,
     ERR_MINT_ON_PAYMENT_WRONG_NUMBER_OF_INPUT_NOTES,
 };
-use miden_standards::note::{
-    EscrowNote,
-    MintOnPaymentNote,
-    MintOnPaymentNoteStorage,
-    P2idNoteStorage,
-};
+use miden_standards::note::{EscrowNote, MintOnPaymentNote, MintOnPaymentNoteStorage};
 use miden_standards::testing::note::NoteBuilder;
 use miden_testing::{
     AccountState,
@@ -58,6 +50,13 @@ const PAYMENT_AMOUNT: u64 = 100;
 
 /// The serial number of the requester's `MINT_ON_PAYMENT` note, which the payer never learns.
 const MINT_NOTE_SERIAL_NUMBER: [u32; 4] = [1, 1, 1, 1];
+
+/// The serial number of the payer's `ESCROW` note, which the requester never learns.
+const ESCROW_SERIAL_NUMBER: [u32; 4] = [2, 2, 2, 2];
+
+/// The commitment to the terms the minted asset stands for, which the note script does not
+/// interpret.
+const TERMS_COMMITMENT: [u32; 4] = [3, 3, 3, 3];
 
 // FIXTURE
 // ================================================================================================
@@ -89,43 +88,34 @@ impl Parties {
         })
     }
 
-    /// Returns the asset the requester asks the faucet to mint.
-    fn mint_asset(&self) -> NonFungibleAsset {
-        let commitment =
-            NonFungibleFaucet::compute_asset_commitment(b"terms", Word::from([3, 3, 3, 3u32]));
-
-        NonFungibleAsset::from_parts(self.faucet.id(), commitment)
-    }
-
-    /// Returns the recipient of the payment note, which the requester chooses: a P2ID note for
-    /// itself.
-    fn payment_recipient(&self) -> NoteRecipient {
-        P2idNoteStorage::new(self.requester.id()).into_recipient(Word::from([4, 4, 4, 4u32]))
-    }
-
-    /// Returns the recipient of the minted note, which the payer chooses: a P2ID note for itself.
-    fn minted_recipient(&self) -> NoteRecipient {
-        P2idNoteStorage::new(self.payer.id()).into_recipient(Word::from([6, 6, 6, 6u32]))
-    }
-
-    /// Returns the requester's `MINT_ON_PAYMENT` note, which mints the asset once the payment
-    /// asset is paid to the payment recipient.
-    fn mint_note(&self) -> anyhow::Result<Note> {
+    /// Returns the `MINT_ON_PAYMENT` note that `sender` sends with `serial_number`, which mints
+    /// the asset for the agreed terms once the payment asset is paid to `sender`.
+    fn mint_note_of(&self, sender: AccountId, serial_number: Word) -> anyhow::Result<Note> {
         let mint_note = MintOnPaymentNote::builder()
-            .sender(self.requester.id())
-            .asset(self.mint_asset())
-            .payment_recipient(self.payment_recipient().digest())
+            .sender(sender)
+            .faucet_id(self.faucet.id())
+            .terms_commitment(Word::from(TERMS_COMMITMENT))
             .payment_asset(payment_asset()?)
-            .serial_number(Word::from(MINT_NOTE_SERIAL_NUMBER))
+            .serial_number(serial_number)
             .build()?;
 
         Ok(mint_note.into())
+    }
+
+    /// Returns the requester's `MINT_ON_PAYMENT` note.
+    fn mint_note(&self) -> anyhow::Result<Note> {
+        self.mint_note_of(self.requester.id(), Word::from(MINT_NOTE_SERIAL_NUMBER))
     }
 
     /// Returns the storage of the requester's `MINT_ON_PAYMENT` note as the payer decodes it. The
     /// payer is shown the storage, but neither the serial number nor the sender of the note.
     fn shown_storage(&self) -> anyhow::Result<MintOnPaymentNoteStorage> {
         Ok(MintOnPaymentNoteStorage::try_from(self.mint_note()?.storage().items())?)
+    }
+
+    /// Returns the asset the requester's `MINT_ON_PAYMENT` note mints.
+    fn mint_asset(&self) -> anyhow::Result<NonFungibleAsset> {
+        Ok(self.shown_storage()?.asset())
     }
 
     /// Returns a note of `sender` with the `MINT_ON_PAYMENT` script and the given serial number,
@@ -146,8 +136,7 @@ impl Parties {
     }
 
     /// Returns an `ESCROW` note of `sender` that holds `asset`, commits to a `MINT_ON_PAYMENT` note
-    /// with the storage `shown_storage`, and expects the asset in that storage at the payer's
-    /// recipient.
+    /// with the storage `shown_storage` and expects the asset that note mints.
     fn escrow(
         &self,
         sender: AccountId,
@@ -159,9 +148,8 @@ impl Parties {
             .asset(asset)
             .sibling_script_root(MintOnPaymentNote::script_root())
             .sibling_storage_commitment(shown_storage.commitment())
-            .delivery_recipient(self.minted_recipient().digest())
             .delivery_assets(shown_storage.minted_assets())
-            .serial_number(Word::from([2, 2, 2, 2u32]))
+            .serial_number(Word::from(ESCROW_SERIAL_NUMBER))
             .build()?;
 
         Ok(escrow.into())
@@ -173,14 +161,9 @@ impl Parties {
         self.escrow(self.payer.id(), self.shown_storage()?, payment_asset()?)
     }
 
-    /// Returns a transaction in which `consumer` consumes `input_notes` and names the payer's
-    /// recipient as the recipient of the minted note.
+    /// Returns a transaction in which `consumer` consumes `input_notes`.
     fn consumption(&self, consumer: &Account, input_notes: Vec<Note>) -> Consumption {
-        Consumption {
-            consumer: consumer.id(),
-            input_notes,
-            minted_recipient: self.minted_recipient().digest(),
-        }
+        Consumption { consumer: consumer.id(), input_notes }
     }
 }
 
@@ -188,9 +171,6 @@ impl Parties {
 struct Consumption {
     consumer: AccountId,
     input_notes: Vec<Note>,
-    /// The recipient digest the consumer passes as the note arguments of the `MINT_ON_PAYMENT`
-    /// note.
-    minted_recipient: Word,
 }
 
 impl Consumption {
@@ -201,15 +181,6 @@ impl Consumption {
         }
 
         builder.build()
-    }
-
-    /// Returns the note arguments of the transaction. Every input note is given the arguments of
-    /// the `MINT_ON_PAYMENT` note, which the other note scripts ignore.
-    fn note_args(&self) -> BTreeMap<NoteId, Word> {
-        self.input_notes
-            .iter()
-            .map(|note| (note.id(), MintOnPaymentNote::note_args(self.minted_recipient)))
-            .collect()
     }
 }
 
@@ -259,12 +230,13 @@ fn payment_asset() -> anyhow::Result<FungibleAsset> {
 // ================================================================================================
 
 /// The faucet consumes the requester's `MINT_ON_PAYMENT` note followed by the payer's `ESCROW`
-/// note. The asset is minted into the note the payer chose, and the payment passes through the
-/// faucet's vault into the note the requester chose.
+/// note. The asset is minted into a `P2ID` note for the payer, and the payment passes through the
+/// faucet's vault into a `P2ID` note for the requester.
 ///
 /// The payer is shown the storage of the `MINT_ON_PAYMENT` note, but not its serial number: it
-/// checks the storage and builds its `ESCROW` note from it. The faucet passes the payer's
-/// recipient as the note arguments. Each party derives the note it receives from what it knows.
+/// checks the storage, recomputes the asset from it and builds its `ESCROW` note from it. Each
+/// party derives the note it receives from its own account ID and the serial number of its own
+/// note.
 #[tokio::test]
 async fn mint_on_payment_mints_and_pays() -> anyhow::Result<()> {
     let mut builder = MockChain::builder();
@@ -274,20 +246,20 @@ async fn mint_on_payment_mints_and_pays() -> anyhow::Result<()> {
     // the requester creates the note that asks for the mint
     let mint_note = parties.mint_note()?;
 
-    // the payer checks the storage it was shown before it commits to it
+    // The payer checks the storage it was shown before it commits to it. Decoding the storage
+    // checked that its asset ID is the ID of the asset derived from it, which the payer pays for.
     let shown_storage = parties.shown_storage()?;
-    assert_eq!(shown_storage.asset(), parties.mint_asset());
+    assert_eq!(shown_storage.faucet_id(), parties.faucet.id());
+    assert_eq!(shown_storage.terms_commitment(), Word::from(TERMS_COMMITMENT));
+    let mint_asset = shown_storage.asset();
     let escrow = parties.agreed_escrow()?;
     assert_eq!(escrow.assets().commitment(), shown_storage.payment_assets_commitment());
 
     // each party derives the note it receives
-    let minted_note = Note::new(
-        shown_storage.minted_assets(),
-        PartialNoteMetadata::new(shown_storage.faucet_id(), NoteType::Private),
-        parties.minted_recipient(),
-    );
+    let minted_note =
+        shown_storage.minted_note(parties.payer.id(), Word::from(ESCROW_SERIAL_NUMBER));
     let payment_note = MintOnPaymentNoteStorage::try_from(mint_note.storage().items())?
-        .payment_note(parties.payment_recipient(), payment)?;
+        .payment_note(parties.requester.id(), Word::from(MINT_NOTE_SERIAL_NUMBER), payment)?;
 
     let consumption = parties.consumption(&parties.faucet, vec![mint_note, escrow]);
     let mut mock_chain = consumption.build_chain(builder)?;
@@ -295,7 +267,6 @@ async fn mint_on_payment_mints_and_pays() -> anyhow::Result<()> {
     let executed = mock_chain
         .build_transaction(consumption.consumer)
         .authenticated_input_notes(consumption.input_notes.clone())
-        .extend_note_args(consumption.note_args())
         .build()?
         .execute()
         .await?;
@@ -312,10 +283,7 @@ async fn mint_on_payment_mints_and_pays() -> anyhow::Result<()> {
         .context("failed to apply patch to the faucet")?;
     assert!(parties.faucet.vault().is_empty());
     assert_eq!(
-        NonFungibleFaucet::get_asset_status(
-            parties.faucet.storage(),
-            parties.mint_asset().to_value_word()
-        )?,
+        NonFungibleFaucet::get_asset_status(parties.faucet.storage(), mint_asset.to_value_word())?,
         AssetStatus::Issued,
     );
 
@@ -333,10 +301,7 @@ async fn mint_on_payment_mints_and_pays() -> anyhow::Result<()> {
         .payer
         .apply_patch(executed.account_patch())
         .context("failed to apply patch to the payer")?;
-    assert_eq!(
-        parties.payer.vault().assets().collect::<Vec<_>>(),
-        [Asset::from(parties.mint_asset())]
-    );
+    assert_eq!(parties.payer.vault().assets().collect::<Vec<_>>(), [Asset::from(mint_asset)]);
 
     // the requester consumes the payment note
     let executed = mock_chain
@@ -350,6 +315,58 @@ async fn mint_on_payment_mints_and_pays() -> anyhow::Result<()> {
         .apply_patch(executed.account_patch())
         .context("failed to apply patch to the requester")?;
     assert_eq!(parties.requester.vault().assets().collect::<Vec<_>>(), [payment]);
+
+    Ok(())
+}
+
+/// A `MINT_ON_PAYMENT` note with the same faucet, terms and payment as the requester's note, but
+/// with another sender or another serial number, mints another asset: the asset of the requester's
+/// note stays unissued.
+#[rstest]
+#[case::other_sender(|parties: &Parties| parties.other_faucet.id(), MINT_NOTE_SERIAL_NUMBER)]
+#[case::other_serial_number(|parties: &Parties| parties.requester.id(), [8, 8, 8, 8])]
+#[tokio::test]
+async fn other_mint_on_payment_note_mints_other_asset(
+    #[case] sender: fn(&Parties) -> AccountId,
+    #[case] serial_number: [u32; 4],
+) -> anyhow::Result<()> {
+    let mut builder = MockChain::builder();
+    let mut parties = Parties::add_to(&mut builder, MintPolicy::allow_all())?;
+
+    let other_mint_note = parties.mint_note_of(sender(&parties), Word::from(serial_number))?;
+    let other_storage = MintOnPaymentNoteStorage::try_from(other_mint_note.storage().items())?;
+    assert_eq!(other_storage.terms_commitment(), parties.shown_storage()?.terms_commitment());
+    assert_ne!(other_storage.asset(), parties.mint_asset()?);
+
+    let escrow = parties.escrow(parties.payer.id(), other_storage, payment_asset()?)?;
+    let minted_note =
+        other_storage.minted_note(parties.payer.id(), Word::from(ESCROW_SERIAL_NUMBER));
+
+    let consumption = parties.consumption(&parties.faucet, vec![other_mint_note, escrow]);
+    let mock_chain = consumption.build_chain(builder)?;
+
+    let executed = mock_chain
+        .build_transaction(consumption.consumer)
+        .authenticated_input_notes(consumption.input_notes.clone())
+        .build()?
+        .execute()
+        .await?;
+
+    assert_eq!(executed.output_notes().get_note(0).id(), minted_note.id());
+
+    parties
+        .faucet
+        .apply_patch(executed.account_patch())
+        .context("failed to apply patch to the faucet")?;
+    for (asset, expected_status) in [
+        (other_storage.asset(), AssetStatus::Issued),
+        (parties.mint_asset()?, AssetStatus::NotIssued),
+    ] {
+        assert_eq!(
+            NonFungibleFaucet::get_asset_status(parties.faucet.storage(), asset.to_value_word())?,
+            expected_status,
+        );
+    }
 
     Ok(())
 }
@@ -408,7 +425,6 @@ fn two_escrows(parties: &Parties) -> anyhow::Result<Consumption> {
             .asset(payment_asset()?)
             .sibling_script_root(MintOnPaymentNote::script_root())
             .sibling_storage_commitment(parties.shown_storage()?.commitment())
-            .delivery_recipient(parties.minted_recipient().digest())
             .delivery_assets(parties.shown_storage()?.minted_assets())
             .serial_number(Word::from([7, 7, 7, 7u32]))
             .build()?,
@@ -437,47 +453,48 @@ fn escrow_holds_other_asset(parties: &Parties) -> anyhow::Result<Consumption> {
     Ok(parties.consumption(&parties.faucet, vec![parties.mint_note()?, escrow]))
 }
 
-/// Returns the storage of a `MINT_ON_PAYMENT` note of `sender` that asks for the same asset and
-/// the same payment as the requester's note, but pays `sender`.
-fn other_terms(parties: &Parties, sender: AccountId) -> anyhow::Result<MintOnPaymentNote> {
-    let other_recipient = P2idNoteStorage::new(sender).into_recipient(Word::from([8, 8, 8, 8u32]));
-
-    Ok(MintOnPaymentNote::builder()
-        .sender(sender)
-        .asset(parties.mint_asset())
-        .payment_recipient(other_recipient.digest())
+/// The payer's `ESCROW` note commits to a `MINT_ON_PAYMENT` note of the requester with other
+/// terms than those of the requester's note.
+fn escrow_commits_to_other_terms(parties: &Parties) -> anyhow::Result<Consumption> {
+    let other_mint_note = MintOnPaymentNote::builder()
+        .sender(parties.requester.id())
+        .faucet_id(parties.faucet.id())
+        .terms_commitment(Word::from([8, 8, 8, 8u32]))
         .payment_asset(payment_asset()?)
         .serial_number(Word::from(MINT_NOTE_SERIAL_NUMBER))
-        .build()?)
-}
-
-/// The payer's `ESCROW` note commits to other terms than those of the requester's note.
-fn escrow_commits_to_other_terms(parties: &Parties) -> anyhow::Result<Consumption> {
-    let other_storage = *other_terms(parties, parties.requester.id())?.storage();
-    let escrow = parties.escrow(parties.payer.id(), other_storage, payment_asset()?)?;
+        .build()?;
+    let escrow =
+        parties.escrow(parties.payer.id(), *other_mint_note.storage(), payment_asset()?)?;
 
     Ok(parties.consumption(&parties.faucet, vec![parties.mint_note()?, escrow]))
 }
 
 /// The faucet consumes the payer's `ESCROW` note after a `MINT_ON_PAYMENT` note of another
-/// account, which asks for the same asset and pays that account.
-fn mint_note_with_other_terms(parties: &Parties) -> anyhow::Result<Consumption> {
-    let other_mint_note = other_terms(parties, parties.other_faucet.id())?;
+/// account, which has the same terms and serial number as the requester's note and pays that
+/// account.
+fn mint_note_of_other_sender(parties: &Parties) -> anyhow::Result<Consumption> {
+    let other_mint_note =
+        parties.mint_note_of(parties.other_faucet.id(), Word::from(MINT_NOTE_SERIAL_NUMBER))?;
 
-    Ok(
-        parties
-            .consumption(&parties.faucet, vec![other_mint_note.into(), parties.agreed_escrow()?]),
-    )
+    Ok(parties.consumption(&parties.faucet, vec![other_mint_note, parties.agreed_escrow()?]))
 }
 
-/// The faucet names the requester's recipient instead of the payer's as the recipient of the
-/// minted note.
-fn minted_to_other_recipient(parties: &Parties) -> anyhow::Result<Consumption> {
-    let mut consumption =
-        parties.consumption(&parties.faucet, vec![parties.mint_note()?, parties.agreed_escrow()?]);
-    consumption.minted_recipient = parties.payment_recipient().digest();
+/// The requester's note with the ID of another asset of the faucet than the one derived from its
+/// storage.
+fn mint_note_with_other_asset_id(parties: &Parties) -> anyhow::Result<Consumption> {
+    let mint_note = parties.mint_note()?;
+    let other_asset =
+        NonFungibleAsset::from_parts(parties.faucet.id(), Word::from([8, 8, 8, 8u32]));
+    let mut storage_items = mint_note.storage().items().to_vec();
+    storage_items[..4].copy_from_slice(other_asset.to_id_word().as_elements());
+    let mint_note = parties.malformed_mint_note(
+        parties.requester.id(),
+        mint_note.recipient().serial_num(),
+        storage_items,
+        [],
+    )?;
 
-    Ok(consumption)
+    Ok(parties.consumption(&parties.faucet, vec![mint_note, parties.agreed_escrow()?]))
 }
 
 /// A note with the storage and the serial number of the requester's note, sent by the payer.
@@ -520,7 +537,7 @@ fn mint_note_sent_by_consumer(parties: &Parties) -> anyhow::Result<Consumption> 
 }
 
 /// The faucet consumes the requester's note followed by an `ESCROW` note it sent itself. It would
-/// mint the asset to the payer's recipient and take its own payment back.
+/// mint the asset to itself and take its own payment back.
 fn escrow_sent_by_consumer(parties: &Parties) -> anyhow::Result<Consumption> {
     let escrow = parties.escrow(parties.faucet.id(), parties.shown_storage()?, payment_asset()?)?;
 
@@ -547,7 +564,7 @@ fn mint_note_holds_asset(parties: &Parties) -> anyhow::Result<Consumption> {
     Ok(parties.consumption(&parties.faucet, vec![mint_note, parties.agreed_escrow()?]))
 }
 
-/// The requester's note with `num_storage_items` storage items instead of 20.
+/// The requester's note with `num_storage_items` storage items instead of 16.
 fn mint_note_with_num_storage_items(
     parties: &Parties,
     num_storage_items: usize,
@@ -589,9 +606,8 @@ fn pair_consumed_by_other_faucet(parties: &Parties) -> anyhow::Result<Consumptio
 
 /// The asset is minted and the payment made only together: the faucet of the asset consumes the
 /// requester's well-formed `MINT_ON_PAYMENT` note followed by an `ESCROW` note of another account
-/// that holds exactly the payment asset, commits to the requester's note and expects the minted
-/// note the faucet names, and no other note. The requester cannot cancel its note together with
-/// another note.
+/// that holds exactly the payment asset and commits to the requester's note, and no other note.
+/// The requester cannot cancel its note together with another note.
 #[rstest]
 #[case::alone(alone, ERR_MINT_ON_PAYMENT_WRONG_NUMBER_OF_INPUT_NOTES)]
 #[case::escrow_before_mint_note(escrow_before_mint_note, ERR_ESCROW_SIBLING_SCRIPT_ROOT_MISMATCH)]
@@ -609,10 +625,10 @@ fn pair_consumed_by_other_faucet(parties: &Parties) -> anyhow::Result<Consumptio
     escrow_commits_to_other_terms,
     ERR_ESCROW_SIBLING_STORAGE_MISMATCH
 )]
-#[case::mint_note_with_other_terms(mint_note_with_other_terms, ERR_ESCROW_SIBLING_STORAGE_MISMATCH)]
-#[case::minted_to_other_recipient(
-    minted_to_other_recipient,
-    ERR_ESCROW_DELIVERY_RECIPIENT_MISMATCH
+#[case::mint_note_of_other_sender(mint_note_of_other_sender, ERR_ESCROW_SIBLING_STORAGE_MISMATCH)]
+#[case::mint_note_with_other_asset_id(
+    mint_note_with_other_asset_id,
+    ERR_MINT_NOTE_ASSET_NOT_FROM_THIS_FAUCET
 )]
 #[case::copy_sent_by_other_account(
     copy_sent_by_other_account,
@@ -659,7 +675,6 @@ async fn mint_on_payment_consumption_fails(
     let result = mock_chain
         .build_transaction(consumption.consumer)
         .authenticated_input_notes(consumption.input_notes.clone())
-        .extend_note_args(consumption.note_args())
         .build()?
         .execute()
         .await;
@@ -683,7 +698,6 @@ async fn mint_on_payment_is_not_consumed_by_payer() -> anyhow::Result<()> {
     let result = mock_chain
         .build_transaction(consumption.consumer)
         .authenticated_input_notes(consumption.input_notes.clone())
-        .extend_note_args(consumption.note_args())
         .build()?
         .execute()
         .await;
@@ -737,7 +751,6 @@ async fn mint_on_payment_fails_if_payment_note_is_not_second_output() -> anyhow:
     let result = mock_chain
         .build_transaction(consumption.consumer)
         .authenticated_input_notes(consumption.input_notes.clone())
-        .extend_note_args(consumption.note_args())
         .build()?
         .execute()
         .await;

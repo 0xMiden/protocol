@@ -16,10 +16,15 @@ use miden_protocol::note::{
     PartialNoteMetadata,
 };
 use miden_protocol::utils::sync::LazyLock;
-use miden_protocol::{Felt, Hasher, Word};
+use miden_protocol::{Felt, Hasher, ONE, Word};
 use rand::{Rng, RngExt};
 
-use crate::{MINT_ON_PAYMENT_SENDER_COMMITMENT_DOMAIN, StandardsLib};
+use crate::note::{EscrowNote, P2idNoteStorage};
+use crate::{
+    MINT_ON_PAYMENT_ASSET_VALUE_DOMAIN,
+    MINT_ON_PAYMENT_SENDER_COMMITMENT_DOMAIN,
+    StandardsLib,
+};
 
 // NOTE SCRIPT
 // ================================================================================================
@@ -38,50 +43,62 @@ static MINT_ON_PAYMENT_SCRIPT: LazyLock<NoteScript> = LazyLock::new(|| {
 // MINT ON PAYMENT NOTE
 // ================================================================================================
 
-/// A `MINT_ON_PAYMENT` note: makes a non-fungible faucet mint an asset in a transaction that pays
-/// the agreed asset to the agreed recipient.
+/// A `MINT_ON_PAYMENT` note: makes a non-fungible faucet mint an asset for whoever pays the agreed
+/// asset to the note's sender in the same transaction.
 ///
-/// The note names the payment it requires, but neither who makes it nor who receives the minted
-/// asset: it is created before either is known. It holds no assets.
+/// The note names the faucet, the payment it requires and a commitment to the terms the asset
+/// stands for, but not who makes the payment: it is created before that party is known. It holds
+/// no assets.
 ///
 /// # Consumption
 ///
-/// The faucet of the asset consumes the note in a transaction that consumes exactly two notes,
-/// the `MINT_ON_PAYMENT` note first and an [`EscrowNote`](crate::note::EscrowNote) second. The
-/// `ESCROW` note must have been created with exactly the payment asset. The script creates the
-/// transaction's first two output notes:
+/// The faucet consumes the note in a transaction that consumes exactly two notes, the
+/// `MINT_ON_PAYMENT` note first and an [`EscrowNote`] second. The `ESCROW` note must have been
+/// created with exactly the payment asset. The script creates the transaction's first two output
+/// notes, both [private](NoteType::Private) `P2ID` notes with the default tag:
 ///
-/// - the minted note, a [private](NoteType::Private) note with the default tag for the recipient
-///   the faucet passes as the note arguments (see [`MintOnPaymentNote::note_args`]). It holds
-///   [`MintOnPaymentNoteStorage::minted_assets`] and is sealed.
-/// - the payment note, a private note with the default tag for the payment recipient, which the
-///   script leaves empty and unsealed: see [`MintOnPaymentNoteStorage::payment_note`].
+/// - the minted note, for the sender of the `ESCROW` note. It holds the asset and is sealed: see
+///   [`MintOnPaymentNoteStorage::minted_note`]. It is the delivery note the `ESCROW` note expects
+///   (see [`EscrowNote::compute_delivery_recipient`]).
+/// - the payment note, for the note's own sender, which the script leaves empty and unsealed: see
+///   [`MintOnPaymentNoteStorage::payment_note`].
 ///
 /// An `ESCROW` note that is consumed together with another note either fails or pays the whole
 /// asset it was created with into the second output note and seals it. The asset is therefore
-/// minted only in a transaction that pays the payment asset to the payment recipient.
+/// minted only in a transaction that pays the payment asset to the note's sender.
 ///
-/// The script neither chooses the recipient of the minted note nor checks the storage of the
-/// `ESCROW` note. The `ESCROW` note decides for itself whether it commits to this note and whether
-/// the minted note is the one its sender expects. Its sender identifies this note by
-/// [`MintOnPaymentNote::script_root`] and [`MintOnPaymentNoteStorage::commitment`], and expects
-/// [`MintOnPaymentNoteStorage::minted_assets`] at a recipient of its own.
+/// The script does not check the storage of the `ESCROW` note. The `ESCROW` note decides for
+/// itself whether it commits to this note and to the minted asset. Its sender identifies this note
+/// by [`MintOnPaymentNote::script_root`] and [`MintOnPaymentNoteStorage::commitment`], and expects
+/// [`MintOnPaymentNoteStorage::minted_assets`].
 ///
-/// Only the faucet named by the asset can mint it: the faucet's `mint_and_send` procedure rejects
-/// an asset of another faucet. The note is for non-fungible faucets only. The faucet's mint policy
-/// runs while the `MINT_ON_PAYMENT` note is the active note and must accept the mint.
+/// Only the faucet named in the note storage can mint the asset: the faucet's `mint_and_send`
+/// procedure rejects an asset of another faucet. The note is for non-fungible faucets only. The
+/// faucet's mint policy runs while the `MINT_ON_PAYMENT` note is the active note and must accept
+/// the mint.
 ///
-/// Anyone can create a `MINT_ON_PAYMENT` note for an asset of the faucet. The faucet must
-/// therefore only consume a `MINT_ON_PAYMENT` note whose asset and payment it agreed to.
+/// Anyone can create a `MINT_ON_PAYMENT` note for the faucet. The faucet must therefore only
+/// consume a `MINT_ON_PAYMENT` note whose terms commitment and payment it agreed to.
 ///
-/// # Sender commitment
+/// Both output notes are derived from the senders and the serial numbers of the two input notes,
+/// so the faucet can compute them and their nullifiers.
 ///
-/// The note storage commits to the note's serial number and sender (see
-/// [`MintOnPaymentNoteStorage::compute_sender_commitment`]). A note with the same storage that has
-/// another serial number or another sender mints nothing: the asset is minted only through the
-/// sender's own note, and not once the sender has cancelled it. The note storage can therefore be
-/// shown to a prospective sender of the `ESCROW` note, which then identifies the note by its
-/// script root and storage commitment.
+/// # Asset value
+///
+/// The value of the minted asset is derived from the note storage (see
+/// [`MintOnPaymentNoteStorage::compute_asset_value`]): it is the hash of the terms commitment, the
+/// payment assets commitment and the sender commitment. The sender commitment is the hash of the
+/// note's serial number and sender (see [`MintOnPaymentNoteStorage::compute_sender_commitment`]),
+/// and the script rejects a note whose storage commits to another serial number or sender.
+///
+/// A faucet that mints only through this note script therefore mints an asset with a given value
+/// only through a note that its sender sent with that serial number, and only in a transaction
+/// that pays that sender exactly the payment asset. It cannot mint that asset through a note of
+/// its own, and not once the sender has cancelled the note.
+///
+/// The script does not interpret the terms commitment. A party that is shown the note storage
+/// decodes it with `try_from`, recomputes the asset from it and checks the terms commitment against
+/// the terms it agreed to.
 ///
 /// # Privacy of the sender
 ///
@@ -98,13 +115,7 @@ static MINT_ON_PAYMENT_SCRIPT: LazyLock<NoteScript> = LazyLock::new(|| {
 ///
 /// The note's sender can consume the note at any time, which mints nothing. The cancelling
 /// transaction must consume no other note, so a cancellation never shares a transaction with an
-/// `ESCROW` note. The faucet of the asset can therefore not be the note's sender.
-///
-/// # Limits
-///
-/// The script does not tie the asset value to the payment. The faucet can mint the same asset
-/// through another note, whose payment can come from a party that was shown that note's storage.
-/// This note can then no longer be consumed by the faucet.
+/// `ESCROW` note. The faucet can therefore not be the note's sender.
 ///
 /// Construct one with the [builder](MintOnPaymentNote::builder); convert it into a protocol
 /// [`Note`] infallibly via `Note::from`.
@@ -118,25 +129,25 @@ pub struct MintOnPaymentNote {
 
 #[bon::bon]
 impl MintOnPaymentNote {
-    /// Builds a new [`MintOnPaymentNote`] that mints `asset` once `payment_asset` is paid to
-    /// `payment_recipient`.
+    /// Builds a new [`MintOnPaymentNote`] that makes the faucet `faucet_id` mint the asset derived
+    /// from `terms_commitment` once `payment_asset` is paid to `sender`.
     ///
-    /// Prefer the builder's `generate_serial_number` over supplying a serial number by hand.
+    /// Prefer the builder's `generate_serial_number` over supplying a serial number by hand: the
+    /// payment note is derived from the serial number, and payment notes with the same recipient,
+    /// asset, tag and sender are the same note.
     ///
     /// # Errors
     ///
     /// Returns an error if:
-    /// - `sender` is the faucet of `asset`, which could only cancel the note.
+    /// - `sender` is `faucet_id`, which could only cancel the note.
     /// - `payment_asset` is a zero-amount fungible asset.
     #[builder]
     pub fn new(
         sender: AccountId,
-        asset: NonFungibleAsset,
-        /// The recipient digest of the payment note (see [`NoteRecipient::digest`]).
-        ///
-        /// Must be built from a fresh serial number for every `MINT_ON_PAYMENT` note: payment
-        /// notes with the same recipient, asset, tag and sender are the same note.
-        payment_recipient: Word,
+        /// The non-fungible faucet that mints the asset.
+        faucet_id: AccountId,
+        /// The commitment to the terms the asset stands for, which the asset value commits to.
+        terms_commitment: Word,
         /// The asset of the payment note, which is the asset the `ESCROW` note must hold.
         #[builder(into)]
         payment_asset: Asset,
@@ -145,7 +156,7 @@ impl MintOnPaymentNote {
         #[builder(default)]
         tag: NoteTag,
     ) -> Result<Self, NoteError> {
-        if sender == asset.faucet_id() {
+        if sender == faucet_id {
             return Err(NoteError::other(
                 "MINT_ON_PAYMENT note sender must not be the faucet of the asset",
             ));
@@ -161,8 +172,8 @@ impl MintOnPaymentNote {
         let payment_assets = NoteAssets::new(vec![payment_asset])
             .expect("a single asset never exceeds the note asset limit");
         let storage = MintOnPaymentNoteStorage::new(
-            asset,
-            payment_recipient,
+            faucet_id,
+            terms_commitment,
             payment_assets.commitment(),
             MintOnPaymentNoteStorage::compute_sender_commitment(serial_number, sender),
         )?;
@@ -189,15 +200,6 @@ impl MintOnPaymentNote {
     /// Returns the `MINT_ON_PAYMENT` note script root.
     pub fn script_root() -> NoteScriptRoot {
         MINT_ON_PAYMENT_SCRIPT.root()
-    }
-
-    /// Returns the note arguments with which the faucet consumes a `MINT_ON_PAYMENT` note to mint
-    /// the asset into a note with the recipient digest `minted_note_recipient` (see
-    /// [`NoteRecipient::digest`]).
-    ///
-    /// Must match the layout in which the note script reads its `NOTE_ARGS`.
-    pub fn note_args(minted_note_recipient: Word) -> Word {
-        minted_note_recipient
     }
 
     /// Returns the account ID of the note's sender, which can cancel the note.
@@ -242,7 +244,7 @@ where
 
 impl From<MintOnPaymentNote> for Note {
     fn from(note: MintOnPaymentNote) -> Self {
-        // the asset to mint lives in the note's storage; the note itself holds no assets
+        // the asset to mint is derived from the note's storage; the note itself holds no assets
         let metadata = PartialNoteMetadata::new(note.sender, NoteType::Private).with_tag(note.tag);
 
         Note::new(NoteAssets::default(), metadata, note.storage.into_recipient(note.serial_number))
@@ -254,16 +256,19 @@ impl From<MintOnPaymentNote> for Note {
 
 /// Canonical storage representation for a `MINT_ON_PAYMENT` note.
 ///
-/// Holds the non-fungible asset to mint, the recipient digest and the assets commitment of the
-/// payment note, and the commitment to the note's serial number and sender.
+/// Holds the ID of the non-fungible asset to mint, the commitment to the terms the asset stands
+/// for, the assets commitment of the payment note, and the commitment to the note's serial number
+/// and sender. The value of the asset is derived from the last three (see
+/// [`Self::compute_asset_value`]).
 ///
 /// A party that is asked to make the payment decodes the storage it is shown with `try_from` and
-/// checks it. It identifies the note by [`MintOnPaymentNote::script_root`] and
-/// [`Self::commitment`], and receives [`Self::minted_assets`] in exchange.
+/// checks its faucet, its terms commitment and its payment assets commitment. It identifies the
+/// note by [`MintOnPaymentNote::script_root`] and [`Self::commitment`], and receives
+/// [`Self::minted_assets`] in exchange.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MintOnPaymentNoteStorage {
-    asset: NonFungibleAsset,
-    payment_recipient: Word,
+    faucet_id: AccountId,
+    terms_commitment: Word,
     payment_assets_commitment: Word,
     sender_commitment: Word,
 }
@@ -273,15 +278,14 @@ impl MintOnPaymentNoteStorage {
     // --------------------------------------------------------------------------------------------
 
     /// Number of storage items in this layout.
-    pub const NUM_ITEMS: usize = 20;
+    pub const NUM_ITEMS: usize = 16;
 
     // Indices of the storage items. Must match the `*_PTR` offsets from `STORAGE_PTR` in
     // `asm/standards/notes/mint_on_payment.masm`. Each word occupies four items.
     const ASSET_ID_IDX: usize = 0;
-    const ASSET_VALUE_IDX: usize = 4;
-    const PAYMENT_RECIPIENT_IDX: usize = 8;
-    const PAYMENT_ASSETS_COMMITMENT_IDX: usize = 12;
-    const SENDER_COMMITMENT_IDX: usize = 16;
+    const TERMS_COMMITMENT_IDX: usize = 4;
+    const PAYMENT_ASSETS_COMMITMENT_IDX: usize = 8;
+    const SENDER_COMMITMENT_IDX: usize = 12;
 
     // CONSTRUCTORS
     // --------------------------------------------------------------------------------------------
@@ -293,8 +297,8 @@ impl MintOnPaymentNoteStorage {
     /// Returns an error if:
     /// - `payment_assets_commitment` is the commitment to an empty list of assets.
     pub fn new(
-        asset: NonFungibleAsset,
-        payment_recipient: Word,
+        faucet_id: AccountId,
+        terms_commitment: Word,
         payment_assets_commitment: Word,
         sender_commitment: Word,
     ) -> Result<Self, NoteError> {
@@ -303,8 +307,8 @@ impl MintOnPaymentNoteStorage {
         }
 
         Ok(Self {
-            asset,
-            payment_recipient,
+            faucet_id,
+            terms_commitment,
             payment_assets_commitment,
             sender_commitment,
         })
@@ -319,20 +323,27 @@ impl MintOnPaymentNoteStorage {
     // PUBLIC ACCESSORS
     // --------------------------------------------------------------------------------------------
 
-    /// Returns the asset to mint.
+    /// Returns the asset to mint: the asset of the faucet whose value is
+    /// [`Self::compute_asset_value`] of the commitments in this storage.
     pub fn asset(&self) -> NonFungibleAsset {
-        self.asset
+        let value = Self::compute_asset_value(
+            self.terms_commitment,
+            self.payment_assets_commitment,
+            self.sender_commitment,
+        );
+
+        NonFungibleAsset::from_parts(self.faucet_id, value)
     }
 
     /// Returns the account ID of the faucet that mints the asset, the only account other than
     /// the note's sender that can consume the note.
     pub fn faucet_id(&self) -> AccountId {
-        self.asset.faucet_id()
+        self.faucet_id
     }
 
-    /// Returns the recipient digest of the payment note.
-    pub fn payment_recipient(&self) -> Word {
-        self.payment_recipient
+    /// Returns the commitment to the terms the asset stands for.
+    pub fn terms_commitment(&self) -> Word {
+        self.terms_commitment
     }
 
     /// Returns the commitment to the assets of the payment note (see
@@ -355,33 +366,51 @@ impl MintOnPaymentNoteStorage {
     // OUTPUT NOTES
     // --------------------------------------------------------------------------------------------
 
-    /// Returns the assets of the note the `MINT_ON_PAYMENT` script mints the asset into: a
-    /// [private](NoteType::Private) note sent by the faucet, with the default [`NoteTag`], for the
-    /// recipient the faucet passes as the note arguments.
-    ///
-    /// The minted note may carry an attachment that the faucet adds when the note is sealed, so
-    /// its ID is not determined by its recipient and assets alone.
+    /// Returns the assets of the minted note: [`Self::asset`].
     pub fn minted_assets(&self) -> NoteAssets {
-        NoteAssets::new(vec![self.asset.into()])
+        NoteAssets::new(vec![self.asset().into()])
             .expect("a single asset never exceeds the note asset limit")
     }
 
-    /// Returns the payment note of a transaction that mints through this note: the note with
-    /// `recipient` that holds `asset`.
+    /// Returns the minted note of a transaction in which the faucet consumes this note together
+    /// with an `ESCROW` note that has the given sender and serial number.
     ///
-    /// It is a [private](NoteType::Private) note sent by the faucet, with the default
-    /// [`NoteTag`]. The returned note has no attachments, which is the note the faucet creates
-    /// unless the faucet of `asset` adds attachments to the notes its asset is moved into.
+    /// It is a [private](NoteType::Private) `P2ID` note for `escrow_sender`, sent by the faucet,
+    /// with the default [`NoteTag`], which holds [`Self::minted_assets`]. Its recipient is the
+    /// delivery recipient of the `ESCROW` note (see [`EscrowNote::compute_delivery_recipient`]).
+    ///
+    /// The returned note has no attachments. An attachment that the faucet adds when the note is
+    /// sealed changes the note's ID and nullifier.
+    pub fn minted_note(&self, escrow_sender: AccountId, escrow_serial_number: Word) -> Note {
+        let recipient = EscrowNote::compute_delivery_recipient(escrow_sender, escrow_serial_number);
+        let metadata = PartialNoteMetadata::new(self.faucet_id, NoteType::Private);
+
+        Note::new(self.minted_assets(), metadata, recipient)
+    }
+
+    /// Returns the payment note of a transaction that mints through the note that `sender` sent
+    /// with `serial_number` and this storage: the note that pays `asset` to `sender`.
+    ///
+    /// It is a [private](NoteType::Private) `P2ID` note for `sender`, sent by the faucet, with the
+    /// default [`NoteTag`], whose serial number is `serial_number` with its first element
+    /// incremented by one. The returned note has no attachments, which is the note the faucet
+    /// creates unless the faucet of `asset` adds attachments to the notes its asset is moved
+    /// into.
     ///
     /// # Errors
     ///
     /// Returns an error if:
-    /// - `recipient` is not the payment recipient in this storage.
+    /// - this storage does not commit to `serial_number` and `sender`.
     /// - `asset` is not the payment asset this storage commits to.
-    pub fn payment_note(&self, recipient: NoteRecipient, asset: Asset) -> Result<Note, NoteError> {
-        if recipient.digest() != self.payment_recipient {
+    pub fn payment_note(
+        &self,
+        sender: AccountId,
+        serial_number: Word,
+        asset: Asset,
+    ) -> Result<Note, NoteError> {
+        if Self::compute_sender_commitment(serial_number, sender) != self.sender_commitment {
             return Err(NoteError::other(
-                "recipient is not the payment recipient of the MINT_ON_PAYMENT note",
+                "MINT_ON_PAYMENT note storage does not commit to the serial number and sender",
             ));
         }
 
@@ -393,12 +422,20 @@ impl MintOnPaymentNoteStorage {
             ));
         }
 
-        let metadata = PartialNoteMetadata::new(self.faucet_id(), NoteType::Private);
+        // must match `prepare_p2id_note` in the note script
+        let payment_serial_number = Word::from([
+            serial_number[0] + ONE,
+            serial_number[1],
+            serial_number[2],
+            serial_number[3],
+        ]);
+        let recipient = P2idNoteStorage::new(sender).into_recipient(payment_serial_number);
+        let metadata = PartialNoteMetadata::new(self.faucet_id, NoteType::Private);
 
         Ok(Note::new(assets, metadata, recipient))
     }
 
-    // SENDER COMMITMENT
+    // COMMITMENTS
     // --------------------------------------------------------------------------------------------
 
     /// Returns the commitment to the serial number and the sender of a `MINT_ON_PAYMENT` note: the
@@ -415,15 +452,34 @@ impl MintOnPaymentNoteStorage {
             MINT_ON_PAYMENT_SENDER_COMMITMENT_DOMAIN,
         )
     }
+
+    /// Returns the value of the asset a `MINT_ON_PAYMENT` note mints: the hash of
+    /// `terms_commitment`, `payment_assets_commitment` and `sender_commitment` in the
+    /// [`MINT_ON_PAYMENT_ASSET_VALUE_DOMAIN`].
+    ///
+    /// Mirrors `compute_mint_asset_value` in the note script.
+    pub fn compute_asset_value(
+        terms_commitment: Word,
+        payment_assets_commitment: Word,
+        sender_commitment: Word,
+    ) -> Word {
+        Hasher::hash_elements_in_domain(
+            Word::words_as_elements(&[
+                terms_commitment,
+                payment_assets_commitment,
+                sender_commitment,
+            ]),
+            MINT_ON_PAYMENT_ASSET_VALUE_DOMAIN,
+        )
+    }
 }
 
 impl From<MintOnPaymentNoteStorage> for NoteStorage {
     fn from(storage: MintOnPaymentNoteStorage) -> Self {
         // the item order must match the `*_IDX` constants that `try_from` decodes with
         let mut items = Vec::with_capacity(MintOnPaymentNoteStorage::NUM_ITEMS);
-        items.extend_from_slice(storage.asset.to_id_word().as_elements());
-        items.extend_from_slice(storage.asset.to_value_word().as_elements());
-        items.extend_from_slice(storage.payment_recipient.as_elements());
+        items.extend_from_slice(storage.asset().to_id_word().as_elements());
+        items.extend_from_slice(storage.terms_commitment.as_elements());
         items.extend_from_slice(storage.payment_assets_commitment.as_elements());
         items.extend_from_slice(storage.sender_commitment.as_elements());
 
@@ -441,7 +497,8 @@ impl TryFrom<&[Felt]> for MintOnPaymentNoteStorage {
     ///
     /// Returns an error if:
     /// - the number of items is not [`MintOnPaymentNoteStorage::NUM_ITEMS`].
-    /// - the asset ID and asset value do not form a non-fungible asset.
+    /// - the asset ID is not the ID of a non-fungible asset with the value derived from the
+    ///   commitments in the storage (see [`MintOnPaymentNoteStorage::compute_asset_value`]).
     /// - the payment assets commitment is the commitment to an empty list of assets.
     fn try_from(note_storage: &[Felt]) -> Result<Self, Self::Error> {
         if note_storage.len() != Self::NUM_ITEMS {
@@ -460,22 +517,31 @@ impl TryFrom<&[Felt]> for MintOnPaymentNoteStorage {
             ])
         };
 
+        let terms_commitment = word_at(Self::TERMS_COMMITMENT_IDX);
+        let payment_assets_commitment = word_at(Self::PAYMENT_ASSETS_COMMITMENT_IDX);
+        let sender_commitment = word_at(Self::SENDER_COMMITMENT_IDX);
+
+        // the asset ID names the faucet, and its asset class is part of the derived value
         let asset = NonFungibleAsset::from_id_and_value_words(
             word_at(Self::ASSET_ID_IDX),
-            word_at(Self::ASSET_VALUE_IDX),
+            Self::compute_asset_value(
+                terms_commitment,
+                payment_assets_commitment,
+                sender_commitment,
+            ),
         )
         .map_err(|err| {
             NoteError::other_with_source(
-                "asset in MINT_ON_PAYMENT note storage is not a non-fungible asset",
+                "asset ID in MINT_ON_PAYMENT note storage is not the ID of the derived asset",
                 err,
             )
         })?;
 
         Self::new(
-            asset,
-            word_at(Self::PAYMENT_RECIPIENT_IDX),
-            word_at(Self::PAYMENT_ASSETS_COMMITMENT_IDX),
-            word_at(Self::SENDER_COMMITMENT_IDX),
+            asset.faucet_id(),
+            terms_commitment,
+            payment_assets_commitment,
+            sender_commitment,
         )
     }
 }
@@ -492,8 +558,8 @@ mod tests {
     use miden_protocol::crypto::rand::EidosRandomCoin;
 
     use super::*;
-    use crate::MintOnPaymentSenderCommitmentDomain;
-    use crate::note::{P2idNoteStorage, StandardNote};
+    use crate::note::{P2idNote, StandardNote};
+    use crate::{MintOnPaymentAssetValueDomain, MintOnPaymentSenderCommitmentDomain};
 
     fn account_id(account_type: AccountType, seed: u8) -> AccountId {
         AccountId::builder().account_type(account_type).build_with_seed([seed; 32])
@@ -507,51 +573,56 @@ mod tests {
         account_id(AccountType::Private, 2)
     }
 
-    fn asset() -> NonFungibleAsset {
-        NonFungibleAsset::from_parts(
-            account_id(AccountType::Public, 3),
-            Word::from([1, 2, 3, 4u32]),
-        )
+    fn faucet_id() -> AccountId {
+        account_id(AccountType::Public, 3)
     }
 
-    fn payment_recipient() -> NoteRecipient {
-        P2idNoteStorage::new(sender()).into_recipient(Word::from([5, 6, 7, 8u32]))
+    fn terms_commitment() -> Word {
+        Word::from([1, 2, 3, 4u32])
     }
 
     fn payment_asset(amount: u64) -> Asset {
         FungibleAsset::new(account_id(AccountType::Public, 4), amount).unwrap().into()
     }
 
+    fn payment_assets_commitment() -> Word {
+        NoteAssets::new(vec![payment_asset(100)]).unwrap().commitment()
+    }
+
     fn serial_number() -> Word {
         Word::from([9, 10, 11, 12u32])
     }
 
+    fn sender_commitment() -> Word {
+        MintOnPaymentNoteStorage::compute_sender_commitment(serial_number(), sender())
+    }
+
     fn storage() -> MintOnPaymentNoteStorage {
         MintOnPaymentNoteStorage::new(
-            asset(),
-            payment_recipient().digest(),
-            NoteAssets::new(vec![payment_asset(100)]).unwrap().commitment(),
-            MintOnPaymentNoteStorage::compute_sender_commitment(serial_number(), sender()),
+            faucet_id(),
+            terms_commitment(),
+            payment_assets_commitment(),
+            sender_commitment(),
         )
         .unwrap()
     }
 
-    /// The builder produces a private note with the default tag, no assets and the 20 storage
-    /// items: the asset ID and value, the payment recipient, the payment assets commitment and
+    /// The builder produces a private note with the default tag, no assets and the 16 storage
+    /// items: the ID of the derived asset, the terms commitment, the payment assets commitment and
     /// the commitment to the note's serial number and sender.
     #[test]
     fn builder_builds_private_asset_less_note() {
         let note = MintOnPaymentNote::builder()
             .sender(sender())
-            .asset(asset())
-            .payment_recipient(payment_recipient().digest())
+            .faucet_id(faucet_id())
+            .terms_commitment(terms_commitment())
             .payment_asset(payment_asset(100))
             .serial_number(serial_number())
             .build()
             .unwrap();
 
         assert_eq!(note.storage(), &storage());
-        assert_eq!(note.storage().faucet_id(), asset().faucet_id());
+        assert_eq!(note.storage().faucet_id(), faucet_id());
 
         let note = Note::from(note);
         assert_eq!(note.metadata().sender(), sender());
@@ -565,10 +636,10 @@ mod tests {
 
         let items = note.storage().items();
         assert_eq!(items.len(), MintOnPaymentNote::NUM_STORAGE_ITEMS);
-        assert_eq!(&items[..8], Asset::from(asset()).as_elements().as_slice());
-        assert_eq!(&items[8..12], payment_recipient().digest().as_elements());
-        assert_eq!(&items[12..16], storage().payment_assets_commitment().as_elements());
-        assert_eq!(&items[16..], storage().sender_commitment().as_elements());
+        assert_eq!(&items[..4], storage().asset().to_id_word().as_elements());
+        assert_eq!(&items[4..8], terms_commitment().as_elements());
+        assert_eq!(&items[8..12], payment_assets_commitment().as_elements());
+        assert_eq!(&items[12..], sender_commitment().as_elements());
     }
 
     /// The builder's tag overrides the default. The note is private whatever the builder is given.
@@ -578,8 +649,8 @@ mod tests {
 
         let note = MintOnPaymentNote::builder()
             .sender(sender())
-            .asset(asset())
-            .payment_recipient(payment_recipient().digest())
+            .faucet_id(faucet_id())
+            .terms_commitment(terms_commitment())
             .payment_asset(payment_asset(100))
             .generate_serial_number(&mut EidosRandomCoin::new(Word::empty()))
             .tag(tag)
@@ -591,35 +662,25 @@ mod tests {
         assert_eq!(note.metadata().tag(), tag);
     }
 
-    #[test]
-    fn builder_rejects_faucet_as_sender() {
+    #[rstest::rstest]
+    #[case::faucet_as_sender(faucet_id(), payment_asset(100), "must not be the faucet")]
+    #[case::zero_amount_payment_asset(sender(), payment_asset(0), "payment asset must be non-zero")]
+    fn builder_rejects_invalid_note(
+        #[case] sender: AccountId,
+        #[case] payment_asset: Asset,
+        #[case] expected_message: &str,
+    ) {
         let err = MintOnPaymentNote::builder()
-            .sender(asset().faucet_id())
-            .asset(asset())
-            .payment_recipient(payment_recipient().digest())
-            .payment_asset(payment_asset(100))
+            .sender(sender)
+            .faucet_id(faucet_id())
+            .terms_commitment(terms_commitment())
+            .payment_asset(payment_asset)
             .serial_number(serial_number())
             .build()
-            .expect_err("the faucet as sender must be rejected");
+            .expect_err("an invalid note must be rejected");
 
         assert_matches!(err, NoteError::Other { error_msg, .. } => {
-            assert!(error_msg.contains("must not be the faucet"))
-        });
-    }
-
-    #[test]
-    fn builder_rejects_zero_amount_payment_asset() {
-        let err = MintOnPaymentNote::builder()
-            .sender(sender())
-            .asset(asset())
-            .payment_recipient(payment_recipient().digest())
-            .payment_asset(payment_asset(0))
-            .serial_number(serial_number())
-            .build()
-            .expect_err("a zero-amount payment asset must be rejected");
-
-        assert_matches!(err, NoteError::Other { error_msg, .. } => {
-            assert!(error_msg.contains("payment asset must be non-zero"))
+            assert!(error_msg.contains(expected_message))
         });
     }
 
@@ -658,39 +719,50 @@ mod tests {
         );
     }
 
-    #[test]
-    fn try_from_fungible_asset_fails() {
+    /// The asset ID in the storage must be the ID of the asset derived from the commitments in the
+    /// storage: a storage with another terms commitment, or with the ID of a fungible asset, does
+    /// not decode.
+    #[rstest::rstest]
+    #[case::other_terms_commitment(4..8, Word::from([4, 3, 2, 1u32]))]
+    #[case::fungible_asset_id(0..4, payment_asset(100).to_id_word())]
+    fn try_from_asset_id_of_other_asset_fails(
+        #[case] replaced_items: core::ops::Range<usize>,
+        #[case] replacement: Word,
+    ) {
         let mut items = NoteStorage::from(storage()).items().to_vec();
-        items[..8].copy_from_slice(&payment_asset(100).as_elements());
+        items[replaced_items].copy_from_slice(replacement.as_elements());
 
         let err = MintOnPaymentNoteStorage::try_from(items.as_slice())
-            .expect_err("a fungible asset must fail");
+            .expect_err("an asset ID of another asset must fail");
 
         assert_matches!(err, NoteError::Other { error_msg, source: Some(_), .. } => {
-            assert!(error_msg.contains("not a non-fungible asset"));
+            assert!(error_msg.contains("not the ID of the derived asset"));
         });
     }
 
     #[test]
-    fn try_from_empty_payment_assets_commitment_fails() {
-        let mut items = NoteStorage::from(storage()).items().to_vec();
-        items[12..16].copy_from_slice(NoteAssets::default().commitment().as_elements());
-
-        let err = MintOnPaymentNoteStorage::try_from(items.as_slice())
-            .expect_err("the commitment to no assets must fail");
+    fn empty_payment_assets_commitment_fails() {
+        let err = MintOnPaymentNoteStorage::new(
+            faucet_id(),
+            terms_commitment(),
+            NoteAssets::default().commitment(),
+            sender_commitment(),
+        )
+        .expect_err("the commitment to no assets must fail");
 
         assert_matches!(err, NoteError::Other { error_msg, .. } => {
             assert!(error_msg.contains("must not be empty"))
         });
     }
 
-    // SENDER COMMITMENT TESTS
+    // COMMITMENT TESTS
     // --------------------------------------------------------------------------------------------
 
-    /// The domain tag hard-coded in the note script is the tag of the registered domain.
+    /// The domain tags hard-coded in the note script are the tags of the registered domains.
     #[test]
-    fn sender_commitment_domain_tag_matches_note_script() {
+    fn domain_tags_match_note_script() {
         assert_eq!(MintOnPaymentSenderCommitmentDomain::TAG.as_u32(), 0x0280_0101);
+        assert_eq!(MintOnPaymentAssetValueDomain::TAG.as_u32(), 0x0280_0201);
     }
 
     #[test]
@@ -708,46 +780,106 @@ mod tests {
         );
     }
 
+    /// The asset value is the hash of the three commitments in the asset value domain, in the
+    /// order in which the note storage holds them.
+    #[test]
+    fn asset_value_is_domain_hash_of_storage_commitments() {
+        let value = MintOnPaymentNoteStorage::compute_asset_value(
+            terms_commitment(),
+            payment_assets_commitment(),
+            sender_commitment(),
+        );
+
+        let items = NoteStorage::from(storage()).items().to_vec();
+        assert_eq!(
+            value,
+            Hasher::hash_elements_in_domain(&items[4..], MINT_ON_PAYMENT_ASSET_VALUE_DOMAIN)
+        );
+        assert_ne!(value, Hasher::hash_elements(&items[4..]));
+        assert_eq!(storage().asset(), NonFungibleAsset::from_parts(faucet_id(), value));
+    }
+
+    /// A note with the same faucet and terms mints another asset if any of its terms commitment,
+    /// payment asset, sender or serial number differs.
+    #[rstest::rstest]
+    #[case::other_terms_commitment(Word::from([4, 3, 2, 1u32]), 100, sender(), serial_number())]
+    #[case::other_payment_asset(terms_commitment(), 99, sender(), serial_number())]
+    #[case::other_sender(terms_commitment(), 100, other_account(), serial_number())]
+    #[case::other_serial_number(terms_commitment(), 100, sender(), Word::empty())]
+    fn other_note_mints_other_asset(
+        #[case] terms_commitment: Word,
+        #[case] payment_amount: u64,
+        #[case] sender: AccountId,
+        #[case] serial_number: Word,
+    ) {
+        let note = MintOnPaymentNote::builder()
+            .sender(sender)
+            .faucet_id(faucet_id())
+            .terms_commitment(terms_commitment)
+            .payment_asset(payment_asset(payment_amount))
+            .serial_number(serial_number)
+            .build()
+            .unwrap();
+
+        assert_ne!(note.storage().asset(), storage().asset());
+    }
+
     // OUTPUT NOTE TESTS
     // --------------------------------------------------------------------------------------------
 
-    /// The minted note holds the asset, for the recipient the faucet names in the note arguments.
+    /// The minted note is a private `P2ID` note of the faucet with the default tag that holds the
+    /// derived asset, for the sender of the `ESCROW` note, with the delivery recipient of that
+    /// note.
     #[test]
-    fn minted_assets_are_the_asset_for_recipient_in_note_args() {
-        let recipient = P2idNoteStorage::new(other_account()).into_recipient(Word::empty());
+    fn minted_note_is_private_p2id_note_of_faucet_for_escrow_sender() {
+        let escrow_serial_number = Word::from([5, 6, 7, 8u32]);
+        let minted = storage().minted_note(other_account(), escrow_serial_number);
 
-        assert_eq!(storage().minted_assets().iter().collect::<Vec<_>>(), [&Asset::from(asset())]);
-        assert_eq!(MintOnPaymentNote::note_args(recipient.digest()), recipient.digest());
+        assert_eq!(minted.metadata().sender(), faucet_id());
+        assert_eq!(minted.metadata().note_type(), NoteType::Private);
+        assert_eq!(minted.metadata().tag(), NoteTag::default());
+        assert_eq!(minted.assets(), &storage().minted_assets());
+        assert_eq!(minted.assets().iter().collect::<Vec<_>>(), [&Asset::from(storage().asset())]);
+        assert_eq!(
+            minted.recipient(),
+            &EscrowNote::compute_delivery_recipient(other_account(), escrow_serial_number)
+        );
+        assert_eq!(minted.attachments().num_attachments(), 0);
     }
 
-    /// The payment note is a private note of the faucet with the default tag that holds the
-    /// payment asset, for the payment recipient.
+    /// The payment note is a private `P2ID` note of the faucet with the default tag that holds the
+    /// payment asset, for the note's sender, whose serial number is the note's serial number with
+    /// its first element incremented by one.
     #[test]
-    fn payment_note_is_private_note_of_faucet_for_payment_recipient() {
-        let payment = storage().payment_note(payment_recipient(), payment_asset(100)).unwrap();
+    fn payment_note_is_private_p2id_note_of_faucet_for_sender() {
+        let payment =
+            storage().payment_note(sender(), serial_number(), payment_asset(100)).unwrap();
 
-        assert_eq!(payment.metadata().sender(), asset().faucet_id());
+        assert_eq!(payment.metadata().sender(), faucet_id());
         assert_eq!(payment.metadata().note_type(), NoteType::Private);
         assert_eq!(payment.metadata().tag(), NoteTag::default());
-        assert_eq!(payment.assets().commitment(), storage().payment_assets_commitment());
-        assert_eq!(payment.recipient(), &payment_recipient());
+        assert_eq!(payment.assets().commitment(), payment_assets_commitment());
+        assert_eq!(payment.script().root(), P2idNote::script_root());
+        assert_eq!(payment.recipient().serial_num(), Word::from([10, 10, 11, 12u32]));
+        assert_eq!(
+            P2idNoteStorage::try_from(payment.storage().items()).unwrap().target(),
+            sender()
+        );
         assert_eq!(payment.attachments().num_attachments(), 0);
     }
 
     #[rstest::rstest]
-    #[case::other_recipient(
-        P2idNoteStorage::new(other_account()).into_recipient(Word::empty()),
-        payment_asset(100),
-        "not the payment recipient"
-    )]
-    #[case::other_asset(payment_recipient(), payment_asset(99), "not the payment asset")]
+    #[case::other_sender(other_account(), serial_number(), payment_asset(100), "does not commit")]
+    #[case::other_serial_number(sender(), Word::empty(), payment_asset(100), "does not commit")]
+    #[case::other_asset(sender(), serial_number(), payment_asset(99), "not the payment asset")]
     fn payment_note_rejects_other_payment(
-        #[case] recipient: NoteRecipient,
+        #[case] sender: AccountId,
+        #[case] serial_number: Word,
         #[case] asset: Asset,
         #[case] expected_message: &str,
     ) {
         let err = storage()
-            .payment_note(recipient, asset)
+            .payment_note(sender, serial_number, asset)
             .expect_err("a payment other than the agreed one must be rejected");
 
         assert_matches!(err, NoteError::Other { error_msg, .. } => {
