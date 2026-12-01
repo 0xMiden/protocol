@@ -119,7 +119,8 @@ const ERR_MINT_ON_PAYMENT_PAYMENT_NOTE_NOT_SECOND_OUTPUT = "the payment note of 
 #! mints only through this script: its active mint policy accepts a mint only while a note with
 #! the root of this script is the active note, i.e. only a mint that this script makes, it allows
 #! no other mint policy, and it has no other procedure that mints. The account must also be unable
-#! to change this later: it has no procedure that upgrades its code, changes its mint policy or
+#! to change this later: it has no procedure that upgrades its code, allows another mint policy,
+#! activates a mint policy that is not allowed, changes what its active mint policy accepts or
 #! marks an issued asset as not issued.
 #!
 #! A note that is built by hand and holds assets cannot be consumed, not even cancelled.
