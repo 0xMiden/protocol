@@ -731,13 +731,13 @@ async fn credit_issuance_and_repayment() -> anyhow::Result<()> {
         AssetAmount::ZERO
     );
 
-    // STEP 7: the creditor sees the repayment note on-chain and consumes it
+    // STEP 7: the creditor gets the repayment note from the borrower and consumes it
     // --------------------------------------------------------------------------------------------
-
-    assert!(mock_chain.is_note_committed(&repayment_note.id()));
 
     // the creditor cannot derive the repayment note, so the borrower shares it off-chain as the
     // transaction created it, i.e. with the attachment of the stablecoin faucet
+    assert!(mock_chain.is_note_committed(&repayment_note.id()));
+
     let consume_repayment_note_tx =
         consume_note(&mut mock_chain, &mut setup.creditor, repayment_note, [stablecoin_faucet_id])
             .await?;
