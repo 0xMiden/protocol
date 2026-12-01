@@ -352,11 +352,14 @@ impl Loan {
 /// and that it allows no other mint policy. A creditor also has to check in the code of the
 /// account that no other procedure mints, and that no procedure upgrades the code, allows another
 /// mint policy, activates a mint policy that is not allowed, changes what the active mint policy
-/// accepts or marks an issued asset as not issued, which this test leaves out. Such a faucet mints
-/// this bond only through a note with this storage, sent by the sender the storage commits to, in
-/// a transaction that pays the principal to that sender. The sender commitment in the bond's value
-/// names that sender, so the account the bond names is the account that is paid. The creditor
-/// relies on the originator only for who stands behind that account off-chain.
+/// accepts or marks an issued asset as not issued. It has to check as well that all of these
+/// conditions have held since the account was created: a faucet that had other code or another
+/// mint policy at an earlier point may have minted the bond another way. This test checks neither
+/// the code nor the history. A faucet that passes all of these checks mints this bond only through
+/// a note with this storage, sent by the sender the storage commits to, in a transaction that pays
+/// the principal to that sender. The sender commitment in the bond's value names that sender, so
+/// the account the bond names is the account that is paid. The creditor relies on the originator
+/// only for who stands behind that account off-chain.
 ///
 /// The creditor computes the bond note from its own account ID and the serial number of its
 /// `ESCROW` note. The `ESCROW` note pays the principal only in a transaction that created exactly
@@ -734,10 +737,10 @@ async fn credit_issuance_and_repayment() -> anyhow::Result<()> {
     // STEP 7: the creditor gets the repayment note from the borrower and consumes it
     // --------------------------------------------------------------------------------------------
 
-    // the creditor cannot derive the repayment note, so the borrower shares it off-chain as the
-    // transaction created it, i.e. with the attachment of the stablecoin faucet
     assert!(mock_chain.is_note_committed(&repayment_note.id()));
 
+    // the creditor cannot derive the repayment note, so the borrower shares it off-chain as the
+    // transaction created it, i.e. with the attachment of the stablecoin faucet
     let consume_repayment_note_tx =
         consume_note(&mut mock_chain, &mut setup.creditor, repayment_note, [stablecoin_faucet_id])
             .await?;
