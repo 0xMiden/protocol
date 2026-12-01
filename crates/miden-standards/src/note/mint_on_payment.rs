@@ -2,7 +2,7 @@ use alloc::vec::Vec;
 
 use miden_protocol::account::AccountId;
 use miden_protocol::assembly::Path;
-use miden_protocol::asset::{Asset, NonFungibleAsset};
+use miden_protocol::asset::{Asset, AssetAmount, NonFungibleAsset};
 use miden_protocol::errors::NoteError;
 use miden_protocol::note::{
     Note,
@@ -126,6 +126,7 @@ impl MintOnPaymentNote {
     ///
     /// Returns an error if:
     /// - `sender` is the faucet of `asset`, which could only cancel the note.
+    /// - `payment_asset` is a zero-amount fungible asset.
     #[builder]
     pub fn new(
         sender: AccountId,
@@ -147,6 +148,13 @@ impl MintOnPaymentNote {
             return Err(NoteError::other(
                 "MINT_ON_PAYMENT note sender must not be the faucet of the asset",
             ));
+        }
+
+        if payment_asset
+            .as_fungible()
+            .is_some_and(|asset| asset.amount() == AssetAmount::ZERO)
+        {
+            return Err(NoteError::other("MINT_ON_PAYMENT note payment asset must be non-zero"));
         }
 
         let payment_assets = NoteAssets::new(vec![payment_asset])
@@ -592,6 +600,22 @@ mod tests {
 
         assert_matches!(err, NoteError::Other { error_msg, .. } => {
             assert!(error_msg.contains("must not be the faucet"))
+        });
+    }
+
+    #[test]
+    fn builder_rejects_zero_amount_payment_asset() {
+        let err = MintOnPaymentNote::builder()
+            .sender(sender())
+            .asset(asset())
+            .payment_recipient(payment_recipient().digest())
+            .payment_asset(payment_asset(0))
+            .serial_number(serial_number())
+            .build()
+            .expect_err("a zero-amount payment asset must be rejected");
+
+        assert_matches!(err, NoteError::Other { error_msg, .. } => {
+            assert!(error_msg.contains("payment asset must be non-zero"))
         });
     }
 
