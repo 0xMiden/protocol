@@ -69,9 +69,9 @@ static ESCROW_SCRIPT: LazyLock<NoteScript> = LazyLock::new(|| {
 /// when the delivery note is consumed.
 ///
 /// The script does not check the delivery note's attachments. The faucet of a delivered asset may
-/// add an attachment when the note is sealed, in which case the delivery note's ID cannot be
-/// computed from its recipient and assets alone. The `ESCROW` note's creator then finds the
-/// delivery note among the output notes of the transaction that consumed its `ESCROW` note.
+/// add an attachment when the note is sealed, which changes the delivery note's ID and nullifier.
+/// The `ESCROW` note's creator then finds the delivery note among the output notes of the
+/// transaction that consumed its `ESCROW` note.
 ///
 /// # What the sibling commitment covers
 ///
