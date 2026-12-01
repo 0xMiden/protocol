@@ -108,10 +108,21 @@ const ERR_MINT_ON_PAYMENT_PAYMENT_NOTE_NOT_SECOND_OUTPUT = "the payment note of 
 #! The value of the minted asset is the hash of the terms commitment, the payment assets
 #! commitment and the sender commitment from the note storage. The sender commitment is the hash
 #! of the note's serial number and sender, so a note with another serial number or another sender
-#! mints another asset or nothing. A faucet that mints only through this script therefore mints an
-#! asset with a given value only through a note its sender sent with that serial number, in a
-#! transaction that pays that sender exactly those payment assets, and not once the sender has
-#! cancelled the note. The script does not interpret the terms commitment.
+#! mints another asset or nothing. Two notes with the same terms commitment that differ in the
+#! sender, the serial number or the payment assets mint different assets. A faucet that mints only
+#! through this script therefore mints an asset with a given value only through a note its sender
+#! sent with that serial number, in a transaction that pays that sender exactly those payment
+#! assets. A cancelled note mints nothing, and the faucet's `mint_and_send` issues an asset with a
+#! given value at most once. The script does not interpret the terms commitment.
+#!
+#! A party that relies on the minted asset must check on the public faucet account that the faucet
+#! mints only through this script: its active mint policy accepts a mint only while a note with
+#! the root of this script is the active note, i.e. only a mint that this script makes, it allows
+#! no other mint policy, and it has no other procedure that mints. The account must also be unable
+#! to change this later: it has no procedure that upgrades its code, changes its mint policy or
+#! marks an issued asset as not issued.
+#!
+#! A note that is built by hand and holds assets cannot be consumed, not even cancelled.
 #!
 #! The note's sender stays hidden from a party that is shown only the note storage if the note is
 #! private and is consumed as an authenticated input note, i.e. once the note is in a committed

@@ -91,10 +91,18 @@ static MINT_ON_PAYMENT_SCRIPT: LazyLock<NoteScript> = LazyLock::new(|| {
 /// note's serial number and sender (see [`MintOnPaymentNoteStorage::compute_sender_commitment`]),
 /// and the script rejects a note whose storage commits to another serial number or sender.
 ///
-/// A faucet that mints only through this note script therefore mints an asset with a given value
-/// only through a note that its sender sent with that serial number, and only in a transaction
-/// that pays that sender exactly the payment asset. It cannot mint that asset through a note of
-/// its own, and not once the sender has cancelled the note.
+/// Two notes with the same terms commitment that differ in the sender, the serial number or the
+/// payment asset mint different assets. A faucet that mints only through this note script therefore
+/// mints an asset with a given value only through a note that its sender sent with that serial
+/// number, and only in a transaction that pays that sender exactly the payment asset. It cannot
+/// mint that asset through a note of its own.
+///
+/// A party that relies on the minted asset must check on the public faucet account that the
+/// faucet mints only through this note script: its active mint policy accepts a mint only while
+/// a note with [`MintOnPaymentNote::script_root`] is the active note, i.e. only a mint that this
+/// script makes, it allows no other mint policy, and it has no other procedure that mints. The
+/// account must also be unable to change this later: it has no procedure that upgrades its code,
+/// changes its mint policy or marks an issued asset as not issued.
 ///
 /// The script does not interpret the terms commitment. A party that is shown the note storage
 /// decodes it with `try_from`, recomputes the asset from it and checks the terms commitment against
@@ -116,6 +124,12 @@ static MINT_ON_PAYMENT_SCRIPT: LazyLock<NoteScript> = LazyLock::new(|| {
 /// The note's sender can consume the note at any time, which mints nothing. The cancelling
 /// transaction must consume no other note, so a cancellation never shares a transaction with an
 /// `ESCROW` note. The faucet can therefore not be the note's sender.
+///
+/// The faucet's `mint_and_send` issues an asset with a given value at most once. Another note
+/// that the sender sent with the same serial number and storage, e.g. with another tag, is not
+/// cancelled with it and can still mint the asset.
+///
+/// A note that is built by hand and holds assets cannot be consumed, not even cancelled.
 ///
 /// Construct one with the [builder](MintOnPaymentNote::builder); convert it into a protocol
 /// [`Note`] infallibly via `Note::from`.
