@@ -121,7 +121,9 @@ const ERR_MINT_ON_PAYMENT_PAYMENT_NOTE_NOT_SECOND_OUTPUT = "the payment note of 
 #! no other mint policy, and it has no other procedure that mints. The account must also be unable
 #! to change this later: it has no procedure that upgrades its code, allows another mint policy,
 #! activates a mint policy that is not allowed, changes what its active mint policy accepts or
-#! marks an issued asset as not issued.
+#! marks an issued asset as not issued. All of these conditions must have held since the account
+#! was created: a faucet that had other code or another mint policy at an earlier point may have
+#! minted the asset another way.
 #!
 #! A note that is built by hand and holds assets cannot be consumed, not even cancelled.
 #!

@@ -103,7 +103,9 @@ static MINT_ON_PAYMENT_SCRIPT: LazyLock<NoteScript> = LazyLock::new(|| {
 /// script makes, it allows no other mint policy, and it has no other procedure that mints. The
 /// account must also be unable to change this later: it has no procedure that upgrades its code,
 /// allows another mint policy, activates a mint policy that is not allowed, changes what its
-/// active mint policy accepts or marks an issued asset as not issued.
+/// active mint policy accepts or marks an issued asset as not issued. All of these conditions must
+/// have held since the account was created: a faucet that had other code or another mint policy
+/// at an earlier point may have minted the asset another way.
 ///
 /// The script does not interpret the terms commitment. A party that is shown the note storage
 /// decodes it with `try_from`, recomputes the asset from it and checks the terms commitment against
