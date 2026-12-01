@@ -367,7 +367,7 @@ The `MINT_ON_PAYMENT` note script makes a non-fungible faucet mint an asset only
 - **Sender commitment:** The storage commits to the note's serial number and sender, so a note with the same storage and another serial number or sender mints nothing: the asset is minted only through the sender's own note, and not once the sender has cancelled it. The storage can therefore be shown to a prospective sender of the `ESCROW` note, which identifies the note by its script root and storage commitment
 - **Privacy of the sender:** The note is always private, and its serial number must be random and must not be shared with a party that is shown the note storage: together they identify the note, and thereby its sender, on chain. The sender also stays hidden from that party only if the faucet consumes the note as an authenticated input note, i.e. once the note is in a committed block. A transaction that consumes it as an unauthenticated input note publishes the note's ID and metadata, which includes the sender, next to the nullifier of the `ESCROW` note
 - **Cancellation:** The note's sender can consume the note at any time in a transaction that consumes no other note, which mints nothing
-- **Limits:** The script does not tie the asset value to the payment, so the faucet can mint the same asset through another note
+- **Limits:** The script does not tie the asset value to the payment, so the faucet can mint the same asset through another note, whose payment can come from a party that was shown that note's storage
 - **Requirements:** Account must expose, next to the procedures the `ESCROW` note requires:
   - `miden::standards::faucets::non_fungible::mint_and_send` procedure
   - `miden::standards::note::note_creator::create_note` procedure

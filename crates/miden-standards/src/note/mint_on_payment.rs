@@ -103,7 +103,8 @@ static MINT_ON_PAYMENT_SCRIPT: LazyLock<NoteScript> = LazyLock::new(|| {
 /// # Limits
 ///
 /// The script does not tie the asset value to the payment. The faucet can mint the same asset
-/// through another note, after which this note can no longer be consumed by it.
+/// through another note, whose payment can come from a party that was shown that note's storage.
+/// This note can then no longer be consumed by the faucet.
 ///
 /// Construct one with the [builder](MintOnPaymentNote::builder); convert it into a protocol
 /// [`Note`] infallibly via `Note::from`.
@@ -357,6 +358,9 @@ impl MintOnPaymentNoteStorage {
     /// Returns the assets of the note the `MINT_ON_PAYMENT` script mints the asset into: a
     /// [private](NoteType::Private) note sent by the faucet, with the default [`NoteTag`], for the
     /// recipient the faucet passes as the note arguments.
+    ///
+    /// The minted note may carry an attachment that the faucet adds when the note is sealed, so
+    /// its ID is not determined by its recipient and assets alone.
     pub fn minted_assets(&self) -> NoteAssets {
         NoteAssets::new(vec![self.asset.into()])
             .expect("a single asset never exceeds the note asset limit")

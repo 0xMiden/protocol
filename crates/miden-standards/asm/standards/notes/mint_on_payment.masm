@@ -111,7 +111,8 @@ const ERR_MINT_ON_PAYMENT_PAYMENT_NOTE_NOT_SECOND_OUTPUT = "the payment note of 
 #!
 #! The asset is minted for the consuming account, so the script works only against the
 #! non-fungible faucet the asset ID in the note storage belongs to. The script does not tie the
-#! asset value to the payment: the faucet can mint the same asset through another note.
+#! asset value to the payment: the faucet can mint the same asset through another note, whose
+#! payment can come from a party that was shown that note's storage.
 #!
 #! Requires that the account exposes:
 #! - `miden::standards::faucets::non_fungible::mint_and_send` procedure.
