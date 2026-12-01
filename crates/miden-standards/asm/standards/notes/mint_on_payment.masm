@@ -1,0 +1,349 @@
+use {NoteArgs} from miden::protocol::types
+use {NOTE_TYPE_PRIVATE} from miden::protocol::note
+use miden::core::crypto::hashes::eidos
+use miden::protocol::account_id
+use miden::protocol::active_account
+use miden::protocol::active_note
+use miden::protocol::asset
+use miden::protocol::input_note
+use miden::protocol::output_note
+use miden::protocol::tx
+use miden::standards::faucets::non_fungible
+use miden::standards::notes::escrow
+use miden::standards::wallets::basic as wallet
+
+# CONSTANTS
+# =================================================================================================
+
+#! The memory address at which the note storage is written.
+const STORAGE_PTR = 0
+
+# Note storage layout (20 items, loaded at STORAGE_PTR by get_bounded_storage):
+# - MINT_ASSET_ID              [0..4]   : ID of the asset to mint
+# - MINT_ASSET_VALUE           [4..8]   : value of the asset to mint
+# - PAYMENT_RECIPIENT          [8..12]  : recipient of the payment note
+# - PAYMENT_ASSETS_COMMITMENT  [12..16] : commitment to the assets of the payment note
+# - SENDER_COMMITMENT          [16..20] : commitment to the note's serial number and sender
+const MINT_ASSET_PTR = STORAGE_PTR
+const PAYMENT_RECIPIENT_PTR = STORAGE_PTR + 8
+const PAYMENT_ASSETS_COMMITMENT_PTR = STORAGE_PTR + 12
+const SENDER_COMMITMENT_PTR = STORAGE_PTR + 16
+
+#! The number of storage items of a `MINT_ON_PAYMENT` note.
+const NUM_STORAGE_ITEMS = 20
+
+#! The memory address at which the note arguments, i.e. the recipient of the minted note, are
+#! written. The note storage is written to memory padded to a multiple of 8 elements, so this is
+#! the first address after the padded note storage.
+const MINT_RECIPIENT_PTR = STORAGE_PTR + 24
+
+#! The number of input notes of a transaction that mints through a `MINT_ON_PAYMENT` note: the
+#! note itself followed by the `ESCROW` note.
+const NUM_MINT_INPUT_NOTES = 2
+
+#! The number of input notes of a transaction that cancels a `MINT_ON_PAYMENT` note: the note
+#! itself.
+const NUM_CANCEL_INPUT_NOTES = 1
+
+#! The index of the `ESCROW` note among the transaction's input notes.
+const ESCROW_NOTE_IDX = 1
+
+#! The index of the payment note among the transaction's output notes, which is the index of the
+#! note the `ESCROW` note pays its asset into.
+const PAYMENT_NOTE_IDX = 1
+
+#! The tag of the minted note and of the payment note. Must match `NoteTag::default()`.
+const DEFAULT_NOTE_TAG = 0
+
+#! The Eidos domain tag of the sender commitment. Must match
+#! `MINT_ON_PAYMENT_SENDER_COMMITMENT_DOMAIN` in the standards domain registry.
+const SENDER_COMMITMENT_DOMAIN = 0x02800101
+
+# ERRORS
+# =================================================================================================
+
+const ERR_MINT_ON_PAYMENT_NOTE_HOLDS_ASSETS = "MINT_ON_PAYMENT note must not hold assets"
+
+const ERR_MINT_ON_PAYMENT_CANCELLED_WITH_OTHER_NOTES = "MINT_ON_PAYMENT note must be cancelled in a transaction that consumes no other note"
+
+const ERR_MINT_ON_PAYMENT_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS = "MINT_ON_PAYMENT note expects exactly 20 note storage items"
+
+const ERR_MINT_ON_PAYMENT_SENDER_COMMITMENT_MISMATCH = "the note storage does not commit to the serial number and the sender of the MINT_ON_PAYMENT note"
+
+const ERR_MINT_ON_PAYMENT_WRONG_NUMBER_OF_INPUT_NOTES = "MINT_ON_PAYMENT note must be consumed together with an ESCROW note and no other note"
+
+const ERR_MINT_ON_PAYMENT_SECOND_NOTE_NOT_ESCROW = "the second input note is not an ESCROW note"
+
+const ERR_MINT_ON_PAYMENT_PAYMENT_ASSETS_MISMATCH = "the ESCROW note does not hold the payment assets of the MINT_ON_PAYMENT note"
+
+const ERR_MINT_ON_PAYMENT_PAYMENT_NOTE_NOT_SECOND_OUTPUT = "the payment note of the MINT_ON_PAYMENT note is not the second output note"
+
+# NOTE SCRIPT
+# =================================================================================================
+
+#! `MINT_ON_PAYMENT` script: mints the non-fungible asset from the note storage into a note for the
+#! recipient in the note arguments, provided the transaction's second input note is an `ESCROW`
+#! note that holds exactly the payment assets, and creates the payment note that `ESCROW` note
+#! pays into. If the consuming account is the note's sender, the note is cancelled instead: it is
+#! consumed and nothing is minted, in a transaction that consumes no other note.
+#!
+#! The transaction must consume exactly two notes, the `MINT_ON_PAYMENT` note first and the
+#! `ESCROW` note second. The script creates the transaction's first two output notes:
+#! - the minted note, a private note with the default tag for the recipient in the note arguments,
+#!   which holds the asset and which the script seals.
+#! - the payment note, a private note with the default tag for the payment recipient from the note
+#!   storage, which the script leaves empty and unsealed.
+#!
+#! An `ESCROW` note that is consumed together with another note either fails or pays the whole
+#! asset it was created with into the second output note and seals it. The asset is therefore
+#! minted only in a transaction that pays exactly the payment assets to the payment recipient.
+#! The script does not check the `ESCROW` note's storage: that note decides for itself whether the
+#! minted note is the one its sender expects.
+#!
+#! The note storage commits to the note's serial number and sender, so a note with the same
+#! storage and another serial number or sender mints nothing: the asset is minted only through
+#! the sender's own note, and not once the sender has cancelled it.
+#!
+#! The note's sender stays hidden from a party that is shown only the note storage if the note is
+#! private and is consumed as an authenticated input note, i.e. once the note is in a committed
+#! block. A transaction that consumes it as an unauthenticated input note publishes the note's ID
+#! and metadata, which includes the sender, next to the nullifier of the `ESCROW` note.
+#!
+#! The asset is minted for the consuming account, so the script works only against the
+#! non-fungible faucet the asset ID in the note storage belongs to. The script does not tie the
+#! asset value to the payment: the faucet can mint the same asset through another note.
+#!
+#! Requires that the account exposes:
+#! - `miden::standards::faucets::non_fungible::mint_and_send` procedure.
+#! - `miden::standards::note::note_creator::create_note` procedure.
+#!
+#! Consumers: target account (enforced by the faucet's `mint_and_send`); the note's sender may
+#!   cancel it on its own
+#!
+#! Inputs:  [NOTE_ARGS, pad(12)]
+#! Outputs: [pad(16)]
+#!
+#! Where:
+#! - NOTE_ARGS is the recipient of the note the asset is minted into.
+#!
+#! Note storage is assumed to be as follows:
+#! - MINT_ASSET_ID is the ID of the asset to mint.
+#! - MINT_ASSET_VALUE is the value of the asset to mint.
+#! - PAYMENT_RECIPIENT is the recipient of the payment note.
+#! - PAYMENT_ASSETS_COMMITMENT is the commitment to the assets of the payment note.
+#! - SENDER_COMMITMENT is the commitment to the note's serial number and sender.
+#!
+#! Panics if:
+#! - the note holds assets.
+#! - the consuming account is the note's sender and the transaction consumes another note.
+#! - the consuming account is not the note's sender and:
+#!   - the number of note storage items is not 20.
+#!   - the note storage does not commit to the note's serial number and sender.
+#!   - the transaction does not consume exactly two notes.
+#!   - the second input note does not have the `ESCROW` script root or was not created with
+#!     exactly the payment assets.
+#!   - the account does not expose the required procedures.
+#!   - the asset in the note storage is not an asset of the consuming account.
+#!   - the consuming account's `mint_and_send` rejects the mint.
+#!   - the payment note is not the transaction's second output note.
+@note_script
+pub proc main(note_args: NoteArgs)
+    mem_storew_le.MINT_RECIPIENT_PTR dropw
+    # => [pad(16)]
+
+    exec.active_note::get_initial_num_assets
+    # => [num_assets, pad(16)]
+
+    assertz.err=ERR_MINT_ON_PAYMENT_NOTE_HOLDS_ASSETS
+    # => [pad(16)]
+
+    exec.active_note::get_sender
+    # => [sender_id_suffix, sender_id_prefix, pad(16)]
+
+    exec.active_account::get_id
+    # => [account_id_suffix, account_id_prefix, sender_id_suffix, sender_id_prefix, pad(16)]
+
+    exec.account_id::eq
+    # => [is_sender, pad(16)]
+
+    if.true
+        # cancel path: the note's sender consumes the note on its own, which mints nothing
+        exec.tx::get_num_input_notes
+        # => [num_input_notes, pad(16)]
+
+        eq.NUM_CANCEL_INPUT_NOTES assert.err=ERR_MINT_ON_PAYMENT_CANCELLED_WITH_OTHER_NOTES
+        # => [pad(16)]
+    else
+        push.NUM_STORAGE_ITEMS push.STORAGE_PTR exec.active_note::get_bounded_storage
+        # => [num_storage_items, pad(16)]
+
+        eq.NUM_STORAGE_ITEMS assert.err=ERR_MINT_ON_PAYMENT_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS
+        # => [pad(16)]
+
+        exec.assert_sender_committed
+        # => [pad(16)]
+
+        exec.assert_escrow_pays
+        # => [pad(16)]
+
+        exec.mint_to_recipient
+        # => [pad(16)]
+
+        exec.create_payment_note
+        # => [pad(16)]
+    end
+    # => [pad(16)]
+end
+
+# HELPER PROCEDURES
+# =================================================================================================
+
+#! Asserts that the note storage commits to the note's serial number and sender.
+#!
+#! Expects the note storage to be loaded at STORAGE_PTR.
+#!
+#! Inputs:  []
+#! Outputs: []
+#!
+#! Panics if:
+#! - the sender commitment in the note storage is not the hash of the note's serial number and
+#!   its sender's ID in the sender commitment domain.
+#!
+#! Invocation: exec
+proc assert_sender_committed
+    exec.active_note::get_sender
+    # => [sender_id_suffix, sender_id_prefix]
+
+    push.0.0 movdn.3 movdn.3
+    # => [sender_id_suffix, sender_id_prefix, 0, 0]
+
+    exec.active_note::get_serial_number
+    # => [SERIAL_NUM, sender_id_suffix, sender_id_prefix, 0, 0]
+
+    push.SENDER_COMMITMENT_DOMAIN exec.eidos::hash_double_word_in_domain
+    # => [COMPUTED_SENDER_COMMITMENT]
+
+    padw mem_loadw_le.SENDER_COMMITMENT_PTR
+    # => [SENDER_COMMITMENT, COMPUTED_SENDER_COMMITMENT]
+
+    assert_eqw.err=ERR_MINT_ON_PAYMENT_SENDER_COMMITMENT_MISMATCH
+    # => []
+end
+
+#! Asserts that the transaction consumes exactly two notes and that the second one is an `ESCROW`
+#! note that was created with exactly the payment assets.
+#!
+#! Expects the note storage to be loaded at STORAGE_PTR.
+#!
+#! Inputs:  []
+#! Outputs: []
+#!
+#! Panics if:
+#! - the transaction does not consume exactly two notes.
+#! - the second input note does not have the `ESCROW` script root.
+#! - the second input note was not created with exactly the payment assets.
+#!
+#! Invocation: exec
+proc assert_escrow_pays
+    exec.tx::get_num_input_notes
+    # => [num_input_notes]
+
+    eq.NUM_MINT_INPUT_NOTES assert.err=ERR_MINT_ON_PAYMENT_WRONG_NUMBER_OF_INPUT_NOTES
+    # => []
+
+    push.ESCROW_NOTE_IDX exec.input_note::get_script_root
+    # => [SCRIPT_ROOT]
+
+    procref.escrow::main
+    # => [ESCROW_SCRIPT_ROOT, SCRIPT_ROOT]
+
+    assert_eqw.err=ERR_MINT_ON_PAYMENT_SECOND_NOTE_NOT_ESCROW
+    # => []
+
+    # the `ESCROW` note pays the asset it was created with, or fails
+    push.ESCROW_NOTE_IDX exec.input_note::get_initial_assets_info
+    # => [ASSETS_COMMITMENT, num_assets]
+
+    padw mem_loadw_le.PAYMENT_ASSETS_COMMITMENT_PTR
+    # => [PAYMENT_ASSETS_COMMITMENT, ASSETS_COMMITMENT, num_assets]
+
+    assert_eqw.err=ERR_MINT_ON_PAYMENT_PAYMENT_ASSETS_MISMATCH drop
+    # => []
+end
+
+#! Mints the asset from the note storage into a sealed private note with the default tag for the
+#! recipient from the note arguments.
+#!
+#! Expects the note storage to be loaded at STORAGE_PTR and the note arguments to be stored at
+#! MINT_RECIPIENT_PTR.
+#!
+#! Inputs:  []
+#! Outputs: []
+#!
+#! Panics if:
+#! - the account does not expose the non-fungible faucet's `mint_and_send` procedure.
+#! - the asset in the note storage is not an asset of the consuming account.
+#! - the consuming account's `mint_and_send` rejects the mint.
+#!
+#! Invocation: exec
+proc mint_to_recipient
+    # pad the tail of the `mint_and_send` input window
+    push.0.0
+    # => [pad(2)]
+
+    padw mem_loadw_le.MINT_RECIPIENT_PTR
+    # => [MINT_RECIPIENT, pad(2)]
+
+    push.NOTE_TYPE_PRIVATE push.DEFAULT_NOTE_TAG
+    # => [tag, note_type, MINT_RECIPIENT, pad(2)]
+
+    push.MINT_ASSET_PTR exec.asset::load
+    # => [MINT_ASSET_ID, MINT_ASSET_VALUE, tag, note_type, MINT_RECIPIENT, pad(2)]
+
+    call.non_fungible::mint_and_send
+    # => [note_idx, pad(15)]
+
+    # the minted note holds its asset and is final
+    exec.output_note::seal
+    # => [pad(15)]
+
+    # truncate the called procedure's output window, restoring the base stack
+    dropw dropw dropw drop drop drop
+    # => []
+end
+
+#! Creates the payment note: an empty private note with the default tag for the payment recipient
+#! from the note storage, which is left unsealed for the `ESCROW` note to pay its asset into.
+#!
+#! Expects the note storage to be loaded at STORAGE_PTR.
+#!
+#! Inputs:  []
+#! Outputs: []
+#!
+#! Panics if:
+#! - the account does not expose the `create_note` procedure.
+#! - the payment note is not the transaction's second output note.
+#!
+#! Invocation: exec
+proc create_payment_note
+    # pad the tail of the `create_note` input window
+    padw padw push.0.0
+    # => [pad(10)]
+
+    padw mem_loadw_le.PAYMENT_RECIPIENT_PTR
+    # => [PAYMENT_RECIPIENT, pad(10)]
+
+    push.NOTE_TYPE_PRIVATE push.DEFAULT_NOTE_TAG
+    # => [tag, note_type, PAYMENT_RECIPIENT, pad(10)]
+
+    call.wallet::create_note
+    # => [note_idx, pad(15)]
+
+    # the `ESCROW` note pays into the second output note
+    eq.PAYMENT_NOTE_IDX assert.err=ERR_MINT_ON_PAYMENT_PAYMENT_NOTE_NOT_SECOND_OUTPUT
+    # => [pad(15)]
+
+    # truncate the called procedure's output window, restoring the base stack
+    dropw dropw dropw drop drop drop
+    # => []
+end
