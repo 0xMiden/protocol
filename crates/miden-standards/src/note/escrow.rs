@@ -450,11 +450,16 @@ mod tests {
         .unwrap()
     }
 
-    /// The builder produces a private note with the default tag, the single asset and the 12
-    /// storage items: the sibling's script root and storage commitment and the delivery assets
-    /// commitment.
-    #[test]
-    fn builder_builds_private_escrow_note() {
+    /// The note holds the single asset and the 12 storage items: the sibling's script root and
+    /// storage commitment and the delivery assets commitment. It is private and has the default
+    /// tag unless the builder sets them.
+    #[rstest::rstest]
+    #[case::defaults(None, None)]
+    #[case::note_type_and_tag(Some(NoteType::Public), Some(NoteTag::new(42)))]
+    fn builder_builds_escrow_note(
+        #[case] note_type: Option<NoteType>,
+        #[case] tag: Option<NoteTag>,
+    ) {
         let mut rng = EidosRandomCoin::new(Word::empty());
 
         let escrow = EscrowNote::builder()
@@ -464,6 +469,8 @@ mod tests {
             .sibling_storage_commitment(sibling_storage_commitment())
             .delivery_assets(delivery_assets())
             .generate_serial_number(&mut rng)
+            .maybe_note_type(note_type)
+            .maybe_tag(tag)
             .build()
             .unwrap();
 
@@ -472,8 +479,8 @@ mod tests {
 
         let note = Note::from(escrow.clone());
         assert_eq!(note.metadata().sender(), sender());
-        assert_eq!(note.metadata().note_type(), NoteType::Private);
-        assert_eq!(note.metadata().tag(), NoteTag::default());
+        assert_eq!(note.metadata().note_type(), note_type.unwrap_or(NoteType::Private));
+        assert_eq!(note.metadata().tag(), tag.unwrap_or_default());
         assert_eq!(note.assets(), &escrow.payment_assets());
         assert_eq!(note.attachments().num_attachments(), 0);
         assert_eq!(note.script().root(), EscrowNote::script_root());
@@ -485,8 +492,6 @@ mod tests {
         assert_eq!(&items[8..], delivery_assets().commitment().as_elements());
     }
 
-    /// The delivery recipient is the `P2ID` recipient for the note's sender whose serial number is
-    /// the note's serial number with its first element incremented by one.
     #[test]
     fn delivery_recipient_is_p2id_recipient_for_sender_with_derived_serial_number() {
         let escrow = EscrowNote::builder()
@@ -498,40 +503,20 @@ mod tests {
             .serial_number(Word::from([1, 2, 3, 4u32]))
             .build()
             .unwrap();
+        // the first element of the note's serial number is incremented by one
+        let delivery_serial_number = Word::from([2, 2, 3, 4u32]);
 
         let recipient = escrow.delivery_recipient();
         assert_eq!(recipient.script().root(), P2idNote::script_root());
-        assert_eq!(recipient.serial_num(), Word::from([2, 2, 3, 4u32]));
+        assert_eq!(recipient.serial_num(), delivery_serial_number);
         assert_eq!(
             P2idNoteStorage::try_from(recipient.storage().items()).unwrap().target(),
             sender()
         );
         assert_eq!(
             recipient,
-            P2idNoteStorage::new(sender()).into_recipient(Word::from([2, 2, 3, 4u32]))
+            P2idNoteStorage::new(sender()).into_recipient(delivery_serial_number)
         );
-    }
-
-    /// The builder's note type and tag override the defaults.
-    #[test]
-    fn builder_sets_note_type_and_tag() {
-        let tag = NoteTag::new(42);
-
-        let escrow = EscrowNote::builder()
-            .sender(sender())
-            .asset(asset(100))
-            .sibling_script_root(P2idNote::script_root())
-            .sibling_storage_commitment(sibling_storage_commitment())
-            .delivery_assets(delivery_assets())
-            .serial_number(Word::empty())
-            .note_type(NoteType::Public)
-            .tag(tag)
-            .build()
-            .unwrap();
-
-        let note = Note::from(escrow);
-        assert_eq!(note.metadata().note_type(), NoteType::Public);
-        assert_eq!(note.metadata().tag(), tag);
     }
 
     #[rstest::rstest]
