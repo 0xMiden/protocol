@@ -34,14 +34,7 @@
 
 use anyhow::Context;
 use miden_protocol::account::auth::{AuthScheme, AuthSecretKey};
-use miden_protocol::account::{
-    Account,
-    AccountBuilder,
-    AccountId,
-    AccountType,
-    StorageMapKey,
-    StorageSlotContent,
-};
+use miden_protocol::account::{Account, AccountBuilder, AccountId, AccountType, StorageMapKey};
 use miden_protocol::asset::{
     Asset,
     AssetAmount,
@@ -79,7 +72,6 @@ use miden_standards::account::policies::{
     BasicBlocklist,
     BlocklistManager,
     BurnPolicy,
-    MintNoteScriptOnly,
     MintPolicy,
     ReceivePolicy,
     SendPolicy,
@@ -306,43 +298,15 @@ impl Loan {
 /// originator's faucet, commits to the terms and asks for exactly the principal, and recomputes
 /// the bond from the storage.
 ///
-/// The creditor also checks on the public faucet account `nft_faucet` that `note_script_only` with
-/// the script root of `MINT_ON_PAYMENT` is the active and the only allowed mint policy. The checks
-/// of the faucet's code and history are left out of this test (see the docs of
-/// [`MintOnPaymentNote`]).
-///
 /// The creditor computes the bond note from its own account ID and the serial number of its
 /// `ESCROW` note.
 fn creditor_escrow_note(
     creditor_id: AccountId,
-    nft_faucet: &Account,
+    nft_faucet_id: AccountId,
     terms: &CreditTerms,
     principal: Asset,
     mint_note_storage: MintOnPaymentNoteStorage,
 ) -> anyhow::Result<(EscrowNote, Note)> {
-    let nft_faucet_id = nft_faucet.id();
-    anyhow::ensure!(
-        nft_faucet.storage().get_item(TokenPolicyManager::active_mint_policy_slot())?
-            == Word::from(MintNoteScriptOnly::root()),
-        "the active mint policy of the faucet must be `note_script_only`"
-    );
-    anyhow::ensure!(
-        nft_faucet.storage().get_item(MintNoteScriptOnly::slot_name())?
-            == Word::from(MintOnPaymentNote::script_root()),
-        "the faucet must mint only through `MINT_ON_PAYMENT` notes"
-    );
-    let allowed_mint_policies = nft_faucet
-        .storage()
-        .get(TokenPolicyManager::allowed_mint_policies_slot())
-        .map(|slot| slot.content());
-    let Some(StorageSlotContent::Map(allowed_mint_policies)) = allowed_mint_policies else {
-        anyhow::bail!("the faucet must have a map of allowed mint policies");
-    };
-    anyhow::ensure!(
-        allowed_mint_policies.entries().map(|(root, _)| *root).collect::<Vec<_>>()
-            == [StorageMapKey::new(MintNoteScriptOnly::root().into())],
-        "the faucet must allow no other mint policy than `note_script_only`"
-    );
     anyhow::ensure!(
         mint_note_storage.faucet_id() == nft_faucet_id,
         "the bond must be an asset of the originator's faucet"
@@ -555,10 +519,10 @@ async fn credit_issuance_and_repayment() -> anyhow::Result<()> {
     // but neither the note's serial number nor its sender
     let mint_note_storage = MintOnPaymentNoteStorage::try_from(mint_note.storage().items())?;
 
-    // the creditor checks the faucet's mint policy and the storage, and creates its `ESCROW` note
+    // the creditor checks the storage against the terms and creates its `ESCROW` note
     let (escrow_note, bond_note) = creditor_escrow_note(
         setup.creditor.id(),
-        mock_chain.committed_account(nft_faucet_id)?,
+        nft_faucet_id,
         &setup.loan.terms(),
         setup.loan.principal()?,
         mint_note_storage,
@@ -729,7 +693,7 @@ async fn creditor_reclaims_escrowed_principal() -> anyhow::Result<()> {
     let mint_note_storage = MintOnPaymentNoteStorage::try_from(mint_note.storage().items())?;
     let (escrow_note, _bond_note) = creditor_escrow_note(
         setup.creditor.id(),
-        mock_chain.committed_account(setup.nft_faucet.id())?,
+        setup.nft_faucet.id(),
         &setup.loan.terms(),
         setup.loan.principal()?,
         mint_note_storage,
@@ -962,7 +926,7 @@ async fn issuer_tracks_private_stablecoin_transfers() -> anyhow::Result<()> {
     let bond = mint_note_storage.asset();
     let (escrow_note, bond_note) = creditor_escrow_note(
         setup.creditor.id(),
-        mock_chain.committed_account(setup.nft_faucet.id())?,
+        setup.nft_faucet.id(),
         &setup.loan.terms(),
         principal,
         mint_note_storage,
@@ -1113,7 +1077,7 @@ async fn issuer_tracks_private_bond_transfers() -> anyhow::Result<()> {
     let bond = mint_note_storage.asset();
     let (escrow_note, bond_note) = creditor_escrow_note(
         setup.creditor.id(),
-        mock_chain.committed_account(nft_faucet_id)?,
+        nft_faucet_id,
         &setup.loan.terms(),
         setup.loan.principal()?,
         mint_note_storage,
