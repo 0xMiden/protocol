@@ -329,7 +329,7 @@ The SWAP note script implements atomic asset swapping functionality.
 
 ### `ESCROW`
 
-The `ESCROW` note script holds an asset and pays it out only in a transaction that first consumes the note it commits to, its sibling note, and that delivers the assets it names to the note's sender in a private `P2ID` note. Its creator either receives the delivery or keeps the asset.
+The `ESCROW` note script holds an asset and pays it out only in a transaction that first consumes the note it commits to, its sibling note, and that delivers the specified assets to the note's sender. Its creator either receives the delivery or keeps the asset. The full conditions are documented on the `EscrowNote` Rust type.
 
 **Key characteristics:**
 
@@ -339,12 +339,9 @@ The `ESCROW` note script holds an asset and pays it out only in a transaction th
   - Storage commitment of the sibling note (4 felts)
   - Assets commitment of the delivery note (4 felts)
 - **Assets:** Exactly one asset
-- **Validation:** The transaction must consume exactly two notes, the sibling note first and the `ESCROW` note second. When the `ESCROW` note is executed, the transaction must have exactly two output notes, which were created while the sibling note was executed. The first one, the delivery note, must be a `P2ID` note for the note's sender whose serial number is the note's serial number with its first element incremented by one, hold exactly the delivery assets, be private and be sealed. Any account other than the note's sender may consume the pair
-- **Delivery note:** The delivery note is derived from the note's sender and serial number. The account that consumes the note knows both, so it can compute the delivery note and its nullifier, and sees when the delivery note is consumed. Any party that knows the note's sender, its serial number and the delivered assets can do the same once the delivery note is created: it computes the delivery note's details commitment, finds the published output note with that commitment and takes the note's metadata, which the ID and the nullifier also depend on, from it. The script does not check the delivery note's attachments: an attachment that the faucet of a delivered asset adds changes the delivery note's ID and nullifier
-- **Mechanism:** Adds the asset to the consuming account's vault, then moves it from the vault into the second output note, the payment note, and seals that note. The note must still hold the whole asset it was created with, so it either fails or pays that asset in full
-- **Reclaim:** The note's sender can consume the note at any time, which returns the asset to it. The reclaiming transaction must consume no other note
-- **Sibling commitment:** The script identifies the sibling note by its script root and storage commitment only, so the creator needs neither the sibling's serial number nor its note ID. The sibling note creates the payment note and chooses its recipient, so the creator must only commit to a script and storage that send the payment where the creator agreed to
-- **Privacy of the sender:** The note's sender is not linked to the transaction that consumes the note only if the note is private and is consumed as an authenticated input note, i.e. once the note is in a committed block. A transaction that consumes it as an unauthenticated input note publishes the note's ID and metadata, which includes the sender
+- **Validation:** The transaction must consume exactly two notes, the sibling note first and the `ESCROW` note second. The sibling note must have created the delivery note, a sealed private `P2ID` note for the note's sender that holds exactly the delivery assets, as the first output note. Any account other than the note's sender may consume the pair
+- **Mechanism:** Moves the asset through the consuming account's vault into the payment note, the second output note, which the sibling note created, and seals it. The note either fails or pays the whole asset it was created with
+- **Reclaim:** The note's sender can consume the note at any time, in a transaction that consumes no other note, which returns the asset to it
 - **Requirements:** Account must expose:
   - `miden::standards::wallets::basic::receive_asset` procedure
   - `miden::standards::wallets::basic::move_asset_to_note` procedure

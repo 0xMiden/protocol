@@ -40,7 +40,7 @@ static ESCROW_SCRIPT: LazyLock<NoteScript> = LazyLock::new(|| {
 // ================================================================================================
 
 /// An `ESCROW` note: holds one asset and pays it out only in a transaction that first consumes the
-/// note it commits to, its sibling note, and that delivers the assets it names to the note's
+/// note it commits to, its sibling note, and that delivers the specified assets to the note's
 /// sender.
 ///
 /// # Consumption
@@ -60,9 +60,11 @@ static ESCROW_SCRIPT: LazyLock<NoteScript> = LazyLock::new(|| {
 ///
 /// The script removes the asset the note was created with from the note, adds it to the consuming
 /// account's vault and moves it from the vault into the payment note, which it seals.
-/// [`EscrowNote::payment_assets`] returns the assets it adds to that note. An `ESCROW` note that is
-/// consumed together with another note therefore either fails or pays the whole asset it was
-/// created with into the second output note, which is then final.
+/// [`EscrowNote::payment_assets`] returns the assets it adds to that note. The note must still hold
+/// the whole asset it was created with: account code can remove assets from a note before the note
+/// is executed. An `ESCROW` note that is consumed together with another note therefore either
+/// fails or pays the whole asset it was created with into the second output note, which is then
+/// final.
 ///
 /// The delivery note is derived from the note's sender and serial number. The account that
 /// consumes the note knows both, so it can compute the delivery note and its nullifier, and sees
@@ -138,7 +140,7 @@ impl EscrowNote {
         /// Defaults to [`NoteType::Private`].
         #[builder(default)]
         note_type: NoteType,
-        /// Defaults to the default [`NoteTag`], as the note names no account that consumes it.
+        /// Defaults to the default [`NoteTag`], as the note does not specify a consuming account.
         #[builder(default)]
         tag: NoteTag,
     ) -> Result<Self, NoteError> {
