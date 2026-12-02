@@ -87,9 +87,8 @@ static MINT_ON_PAYMENT_SCRIPT: LazyLock<NoteScript> = LazyLock::new(|| {
 ///
 /// # Relying on the asset
 ///
-/// A faucet that mints only through this note script mints an asset only through a note of the
-/// sender the asset commits to, and only in a transaction that pays that sender exactly the
-/// payment asset. A party that relies on this must check the public faucet account:
+/// A faucet could mint assets through other means outside of this `MINT_ON_PAYMENT` trigger.
+/// A party that relies on only this mint path must check the public faucet account (if untrusted):
 ///
 /// - its active mint policy accepts a mint only while a note with
 ///   [`MintOnPaymentNote::script_root`] is the active note, and it allows no other mint policy.

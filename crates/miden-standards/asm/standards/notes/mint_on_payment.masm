@@ -10,7 +10,6 @@ use miden::protocol::tx
 use miden::standards::faucets::non_fungible
 use miden::standards::notes::escrow
 use miden::standards::notes::p2id
-use miden::standards::wallets::basic as wallet
 
 # CONSTANTS
 # =================================================================================================
@@ -266,7 +265,7 @@ proc mint_to_escrow_sender
     push.ESCROW_NOTE_IDX exec.input_note::get_sender
     # => [escrow_sender_id_suffix, escrow_sender_id_prefix, ESCROW_SERIAL_NUM, pad(2)]
 
-    exec.prepare_p2id_note
+    exec.p2id_note_args exec.p2id::prepare_note
     # => [tag, note_type, MINT_RECIPIENT, pad(2)]
 
     exec.compute_mint_asset_value
@@ -300,47 +299,39 @@ end
 #!
 #! Invocation: exec
 proc create_payment_note
-    # pad the tail of the `create_note` input window
-    padw padw push.0.0
-    # => [pad(10)]
-
     exec.active_note::get_serial_number
-    # => [SERIAL_NUM, pad(10)]
+    # => [SERIAL_NUM]
 
     exec.active_note::get_sender
-    # => [sender_id_suffix, sender_id_prefix, SERIAL_NUM, pad(10)]
+    # => [sender_id_suffix, sender_id_prefix, SERIAL_NUM]
 
-    exec.prepare_p2id_note
-    # => [tag, note_type, PAYMENT_RECIPIENT, pad(10)]
+    exec.p2id_note_args
+    # => [sender_id_suffix, sender_id_prefix, tag, note_type, PAYMENT_SERIAL_NUM]
 
-    call.wallet::create_note
-    # => [note_idx, pad(15)]
+    exec.p2id::create_output_note
+    # => [note_idx]
 
     # the `ESCROW` note pays into the second output note
     eq.PAYMENT_NOTE_IDX assert.err=ERR_MINT_ON_PAYMENT_PAYMENT_NOTE_NOT_SECOND_OUTPUT
-    # => [pad(15)]
-
-    # truncate the called procedure's output window, restoring the base stack
-    dropw dropw dropw drop drop drop
     # => []
 end
 
-#! Computes the creation arguments of a private `P2ID` note with the default tag for the target
-#! account, whose serial number is the given serial number with its first element incremented by
-#! one.
+#! Computes the arguments of the `p2id` procedures for a private `P2ID` note with the default tag
+#! for the target account, whose serial number is the given serial number with its first element
+#! incremented by one.
 #!
 #! Inputs:  [target_id_suffix, target_id_prefix, SERIAL_NUM]
-#! Outputs: [tag, note_type, RECIPIENT]
+#! Outputs: [target_id_suffix, target_id_prefix, tag, note_type, P2ID_SERIAL_NUM]
 #!
 #! Where:
 #! - target_id_{suffix,prefix} are the suffix and prefix felts of the ID of the target account.
 #! - SERIAL_NUM is the serial number the serial number of the `P2ID` note is derived from.
 #! - tag is the default note tag.
 #! - note_type is the private note type.
-#! - RECIPIENT is the recipient of the `P2ID` note.
+#! - P2ID_SERIAL_NUM is the serial number of the `P2ID` note.
 #!
 #! Invocation: exec
-proc prepare_p2id_note
+proc p2id_note_args
     # derive the serial number of the `P2ID` note: increment the first element
     movup.2 add.1 movdn.2
     # => [target_id_suffix, target_id_prefix, P2ID_SERIAL_NUM]
@@ -350,9 +341,6 @@ proc prepare_p2id_note
 
     movup.3 movup.3
     # => [target_id_suffix, target_id_prefix, tag, note_type, P2ID_SERIAL_NUM]
-
-    exec.p2id::prepare_note
-    # => [tag, note_type, RECIPIENT]
 end
 
 #! Computes the value of the asset to mint: the hash of the terms commitment, the payment assets

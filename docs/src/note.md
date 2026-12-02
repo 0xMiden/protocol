@@ -350,7 +350,7 @@ The `ESCROW` note script holds an asset and pays it out only in a transaction th
 
 ### `MINT_ON_PAYMENT`
 
-The `MINT_ON_PAYMENT` note script makes a non-fungible faucet mint an asset only in a transaction that pays an agreed asset to the note's sender. The note fixes the payment and a commitment to the terms the asset stands for, and is created before it is known who pays. The payment is made by an [`ESCROW`](#escrow) note that the faucet consumes in the same transaction, and the asset is minted for the sender of that note.
+The `MINT_ON_PAYMENT` note script makes a non-fungible faucet mint an asset only in a transaction that pays an agreed asset to this note's sender. The note fixes the payment and a commitment to the terms, but doesn't fix the creditor. The payment is made by an [`ESCROW`](#escrow) note that the faucet consumes in the same transaction, and the asset is minted for the sender of that note.
 
 **Key characteristics:**
 
