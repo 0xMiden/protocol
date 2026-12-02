@@ -47,8 +47,7 @@ static MINT_ON_PAYMENT_SCRIPT: LazyLock<NoteScript> = LazyLock::new(|| {
 /// asset to the note's sender in the same transaction.
 ///
 /// The note specifies the faucet, the payment it requires and a commitment to the terms the asset
-/// stands for, but not who makes the payment: it is created before that party is known. It holds
-/// no assets.
+/// stands for, but not who makes the payment. It holds no assets.
 ///
 /// # Consumption
 ///
@@ -58,81 +57,65 @@ static MINT_ON_PAYMENT_SCRIPT: LazyLock<NoteScript> = LazyLock::new(|| {
 /// notes, both [private](NoteType::Private) `P2ID` notes with the default tag:
 ///
 /// - the minted note, for the sender of the `ESCROW` note. It holds the asset and is sealed: see
-///   [`MintOnPaymentNoteStorage::minted_note`]. It is the delivery note the `ESCROW` note expects
-///   (see [`EscrowNote::compute_delivery_recipient`]).
+///   [`MintOnPaymentNoteStorage::minted_note`].
 /// - the payment note, for the note's own sender, which the script leaves empty and unsealed: see
-///   [`MintOnPaymentNoteStorage::payment_note`].
-///
-/// An `ESCROW` note that is consumed together with another note either fails or pays the whole
-/// asset it was created with into the second output note and seals it. The asset is therefore
-/// minted only in a transaction that pays the payment asset to the note's sender.
-///
-/// The script does not check the storage of the `ESCROW` note. The `ESCROW` note decides for
-/// itself whether it commits to this note and to the minted asset. Its sender identifies this note
-/// by [`MintOnPaymentNote::script_root`] and [`MintOnPaymentNoteStorage::commitment`], and expects
-/// [`MintOnPaymentNoteStorage::minted_assets`].
-///
-/// Only the faucet specified in the note storage can mint the asset: the faucet's `mint_and_send`
-/// procedure rejects an asset of another faucet. The note is for non-fungible faucets only. The
-/// faucet's mint policy runs while the `MINT_ON_PAYMENT` note is the active note and must accept
-/// the mint.
-///
-/// Anyone can create a `MINT_ON_PAYMENT` note for the faucet. The faucet must therefore only
-/// consume a `MINT_ON_PAYMENT` note whose terms commitment and payment it agreed to.
+///   [`MintOnPaymentNoteStorage::payment_note`]. The `ESCROW` note pays its asset into it.
 ///
 /// Both output notes are derived from the senders and the serial numbers of the two input notes,
-/// so the faucet can compute them and their nullifiers.
+/// so the faucet can compute them.
+///
+/// The script does not check the storage of the `ESCROW` note. The sender of the `ESCROW` note
+/// identifies this note by [`MintOnPaymentNote::script_root`] and
+/// [`MintOnPaymentNoteStorage::commitment`], and expects
+/// [`MintOnPaymentNoteStorage::minted_assets`].
+///
+/// Only the faucet specified in the note storage can mint the asset, and its mint policy must
+/// accept the mint. The note is for non-fungible faucets only.
+///
+/// Anyone can create a `MINT_ON_PAYMENT` note for the faucet, so the faucet must only consume a
+/// note whose terms commitment and payment it agreed to.
 ///
 /// # Asset value
 ///
-/// The value of the minted asset is derived from the note storage (see
-/// [`MintOnPaymentNoteStorage::compute_asset_value`]): it is the hash of the terms commitment, the
-/// payment assets commitment and the sender commitment. The sender commitment is the hash of the
-/// note's serial number and sender (see [`MintOnPaymentNoteStorage::compute_sender_commitment`]),
-/// and the script rejects a note whose storage commits to another serial number or sender.
+/// The value of the minted asset is the hash of the terms commitment, the payment assets
+/// commitment and the sender commitment (see [`MintOnPaymentNoteStorage::compute_asset_value`]).
+/// The sender commitment is the hash of the note's serial number and sender (see
+/// [`MintOnPaymentNoteStorage::compute_sender_commitment`]), which the script checks.
 ///
 /// Two notes with the same terms commitment that differ in the sender, the serial number or the
-/// payment asset mint different assets. A faucet that mints only through this note script therefore
-/// mints an asset with a given value only through a note that its sender sent with that serial
-/// number, and only in a transaction that pays that sender exactly the payment asset. It cannot
-/// mint that asset through a note of its own.
+/// payment asset mint different assets. The faucet mints an asset with a given value at most once.
 ///
-/// A party that relies on the minted asset must check on the public faucet account that the
-/// faucet mints only through this note script: its active mint policy accepts a mint only while
-/// a note with [`MintOnPaymentNote::script_root`] is the active note, i.e. only a mint that this
-/// script makes, it allows no other mint policy, and it has no other procedure that mints. The
-/// account must also be unable to change this later: it has no procedure that upgrades its code,
-/// allows another mint policy, activates a mint policy that is not allowed, changes what its
-/// active mint policy accepts or marks an issued asset as not issued. All of these conditions must
-/// have held since the account was created: a faucet that had other code or another mint policy
-/// at an earlier point may have minted the asset another way.
+/// # Relying on the asset
 ///
-/// The script does not interpret the terms commitment. A party that is shown the note storage
-/// decodes it with `try_from`, recomputes the asset from it and checks the terms commitment against
-/// the terms it agreed to.
+/// A faucet that mints only through this note script mints an asset only through a note of the
+/// sender the asset commits to, and only in a transaction that pays that sender exactly the
+/// payment asset. A party that relies on this must check the public faucet account:
+///
+/// - its active mint policy accepts a mint only while a note with
+///   [`MintOnPaymentNote::script_root`] is the active note, and it allows no other mint policy.
+/// - it has no other procedure that mints.
+/// - it has no procedure that upgrades its code, allows or activates another mint policy, changes
+///   what its active mint policy accepts or marks an issued asset as not issued.
+/// - all of the above has held since the account was created.
 ///
 /// # Privacy of the sender
 ///
-/// The note is always [private](NoteType::Private): a public note publishes its serial number,
-/// storage and sender. The serial number must be random and must not be shared with a party that
-/// is shown the note storage: together they identify the note, and thereby its sender, on chain.
+/// The note is always [private](NoteType::Private). The serial number must be random and must not
+/// be shared with a party that is shown the note storage: together they identify the note, and
+/// thereby its sender, on chain.
 ///
-/// The sender also stays hidden from that party only if the faucet consumes the note as an
-/// authenticated input note, i.e. once the note is in a committed block. A transaction that
-/// consumes it as an unauthenticated input note publishes the note's ID and metadata, which
-/// includes the sender, next to the nullifier of the `ESCROW` note.
+/// The sender stays hidden from that party only if the faucet consumes the note as an
+/// authenticated input note.
 ///
 /// # Cancellation
 ///
 /// The note's sender can consume the note at any time, which mints nothing. The cancelling
-/// transaction must consume no other note, so a cancellation never shares a transaction with an
-/// `ESCROW` note. The faucet can therefore not be the note's sender.
+/// transaction must consume no other note. The faucet cannot be the note's sender.
 ///
-/// The faucet's `mint_and_send` issues an asset with a given value at most once. Another note
-/// that the sender sent with the same serial number and storage, e.g. with another tag, is not
-/// cancelled with it and can still mint the asset.
+/// Another note that the sender sent with the same serial number and storage, e.g. with another
+/// tag, is not cancelled with it and can still mint the asset.
 ///
-/// A note that is built by hand and holds assets cannot be consumed, not even cancelled.
+/// A note that is built by hand and holds assets cannot be consumed.
 ///
 /// Construct one with the [builder](MintOnPaymentNote::builder); convert it into a protocol
 /// [`Note`] infallibly via `Note::from`.
@@ -149,9 +132,9 @@ impl MintOnPaymentNote {
     /// Builds a new [`MintOnPaymentNote`] that makes the faucet `faucet_id` mint the asset derived
     /// from `terms_commitment` once `payment_asset` is paid to `sender`.
     ///
-    /// Prefer the builder's `generate_serial_number` over supplying a serial number by hand: the
-    /// payment note is derived from the serial number, and payment notes with the same recipient,
-    /// asset, tag and sender are the same note.
+    /// Prefer the builder's `generate_serial_number` over supplying a serial number by hand. Two
+    /// `MINT_ON_PAYMENT` notes of one sender with the same serial number produce the same payment
+    /// note.
     ///
     /// # Errors
     ///
@@ -279,9 +262,7 @@ impl From<MintOnPaymentNote> for Note {
 /// [`Self::compute_asset_value`]).
 ///
 /// A party that is asked to make the payment decodes the storage it is shown with `try_from` and
-/// checks its faucet, its terms commitment and its payment assets commitment. It identifies the
-/// note by [`MintOnPaymentNote::script_root`] and [`Self::commitment`], and receives
-/// [`Self::minted_assets`] in exchange.
+/// checks its faucet, its terms commitment and its payment assets commitment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MintOnPaymentNoteStorage {
     faucet_id: AccountId,
@@ -392,9 +373,9 @@ impl MintOnPaymentNoteStorage {
     /// Returns the minted note of a transaction in which the faucet consumes this note together
     /// with an `ESCROW` note that has the given sender and serial number.
     ///
-    /// It is a [private](NoteType::Private) `P2ID` note for `escrow_sender`, sent by the faucet,
-    /// with the default [`NoteTag`], which holds [`Self::minted_assets`]. Its recipient is the
-    /// delivery recipient of the `ESCROW` note (see [`EscrowNote::compute_delivery_recipient`]).
+    /// It is a [private](NoteType::Private) `P2ID` note for `escrow_sender` that holds
+    /// [`Self::minted_assets`]. Its recipient is the delivery recipient of the `ESCROW` note (see
+    /// [`EscrowNote::compute_delivery_recipient`]).
     ///
     /// The returned note has no attachments. An attachment that the faucet adds when the note is
     /// sealed changes the note's ID and nullifier.
@@ -408,11 +389,9 @@ impl MintOnPaymentNoteStorage {
     /// Returns the payment note of a transaction that mints through the note that `sender` sent
     /// with `serial_number` and this storage: the note that pays `asset` to `sender`.
     ///
-    /// It is a [private](NoteType::Private) `P2ID` note for `sender`, sent by the faucet, with the
-    /// default [`NoteTag`], whose serial number is `serial_number` with its first element
-    /// incremented by one. The returned note has no attachments, which is the note the faucet
-    /// creates unless the faucet of `asset` adds attachments to the notes its asset is moved
-    /// into.
+    /// It is a [private](NoteType::Private) `P2ID` note for `sender`, whose serial number is
+    /// `serial_number` with its first element incremented by one. The returned note has no
+    /// attachments. The faucet of `asset` may add one when the asset is moved into the note.
     ///
     /// # Errors
     ///

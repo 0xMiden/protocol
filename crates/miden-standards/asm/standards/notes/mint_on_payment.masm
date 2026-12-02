@@ -31,23 +31,19 @@ const SENDER_COMMITMENT_PTR = STORAGE_PTR + 12
 #! The number of storage items of a `MINT_ON_PAYMENT` note.
 const NUM_STORAGE_ITEMS = 16
 
-#! The number of elements the value of the asset to mint is the hash of: the terms commitment, the
-#! payment assets commitment and the sender commitment, which are adjacent in the note storage.
+#! The number of note storage elements that are hashed into the value of the asset to mint.
 const NUM_ASSET_VALUE_PREIMAGE_ELEMENTS = 12
 
-#! The number of input notes of a transaction that mints through a `MINT_ON_PAYMENT` note: the
-#! note itself followed by the `ESCROW` note.
+#! The number of input notes of a transaction that mints through a `MINT_ON_PAYMENT` note.
 const NUM_MINT_INPUT_NOTES = 2
 
-#! The number of input notes of a transaction that cancels a `MINT_ON_PAYMENT` note: the note
-#! itself.
+#! The number of input notes of a transaction that cancels a `MINT_ON_PAYMENT` note.
 const NUM_CANCEL_INPUT_NOTES = 1
 
 #! The index of the `ESCROW` note among the transaction's input notes.
 const ESCROW_NOTE_IDX = 1
 
-#! The index of the payment note among the transaction's output notes, which is the index of the
-#! note the `ESCROW` note pays its asset into.
+#! The index of the payment note among the transaction's output notes.
 const PAYMENT_NOTE_IDX = 1
 
 #! The tag of the minted note and of the payment note. Must match `NoteTag::default()`.
