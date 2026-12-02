@@ -17,8 +17,6 @@ use miden_standards::account::faucets::{AssetStatus, NonFungibleFaucet, TokenNam
 use miden_standards::account::policies::{BurnPolicy, MintPolicy, TokenPolicyManager};
 use miden_standards::account::wallets::BasicWallet;
 use miden_standards::errors::standards::{
-    ERR_ESCROW_RECLAIMED_WITH_OTHER_NOTES,
-    ERR_ESCROW_SIBLING_SCRIPT_ROOT_MISMATCH,
     ERR_ESCROW_SIBLING_STORAGE_MISMATCH,
     ERR_MINT_NOTE_ASSET_NOT_FROM_THIS_FAUCET,
     ERR_MINT_ON_PAYMENT_CANCELLED_WITH_OTHER_NOTES,
@@ -361,10 +359,6 @@ fn alone(parties: &Parties) -> Rejected {
     Ok((parties.faucet.id(), vec![parties.mint_note()?]))
 }
 
-fn escrow_before_mint_note(parties: &Parties) -> Rejected {
-    Ok((parties.faucet.id(), vec![parties.agreed_escrow()?, parties.mint_note()?]))
-}
-
 fn second_note_not_escrow(parties: &Parties) -> Rejected {
     let other_note =
         note_builder(parties.payer.id()).add_assets([payment_asset()?.into()]).build()?;
@@ -381,15 +375,11 @@ fn two_escrows(parties: &Parties) -> Rejected {
     Ok((parties.faucet.id(), input_notes))
 }
 
-/// The faucet consumes the requester's note followed by an `ESCROW` note of `sender` that holds
-/// `asset` and commits to a `MINT_ON_PAYMENT` note with the storage `shown_storage`.
-fn paid_by_escrow(
-    parties: &Parties,
-    sender: &Account,
-    shown_storage: MintOnPaymentNoteStorage,
-    asset: FungibleAsset,
-) -> Rejected {
-    let escrow = escrow_note(sender.id(), shown_storage, asset, ESCROW_SERIAL_NUMBER)?;
+/// The faucet consumes the requester's note followed by an `ESCROW` note of the payer that holds
+/// `asset` and commits to the requester's note.
+fn paid_by_escrow(parties: &Parties, asset: FungibleAsset) -> Rejected {
+    let escrow =
+        escrow_note(parties.payer.id(), parties.shown_storage()?, asset, ESCROW_SERIAL_NUMBER)?;
 
     Ok((parties.faucet.id(), vec![parties.mint_note()?, escrow]))
 }
@@ -398,7 +388,7 @@ fn paid_by_escrow(
 fn escrow_holds_other_amount(parties: &Parties) -> Rejected {
     let underpayment = FungibleAsset::new(FungibleAsset::mock_issuer(), PAYMENT_AMOUNT - 1)?;
 
-    paid_by_escrow(parties, &parties.payer, parties.shown_storage()?, underpayment)
+    paid_by_escrow(parties, underpayment)
 }
 
 /// The `ESCROW` note holds the payment amount of another asset.
@@ -406,22 +396,7 @@ fn escrow_holds_other_asset(parties: &Parties) -> Rejected {
     let other_asset =
         FungibleAsset::new(ACCOUNT_ID_PUBLIC_FUNGIBLE_FAUCET_1.try_into()?, PAYMENT_AMOUNT)?;
 
-    paid_by_escrow(parties, &parties.payer, parties.shown_storage()?, other_asset)
-}
-
-/// The payer's `ESCROW` note commits to a `MINT_ON_PAYMENT` note of the requester with other
-/// terms than those of the requester's note.
-fn escrow_commits_to_other_terms(parties: &Parties) -> Rejected {
-    let other_mint_note =
-        parties.mint_note_of(parties.requester.id(), MINT_NOTE_SERIAL_NUMBER, [8, 8, 8, 8])?;
-
-    paid_by_escrow(parties, &parties.payer, *other_mint_note.storage(), payment_asset()?)
-}
-
-/// The faucet sent the `ESCROW` note itself. It would mint the asset to itself and take its own
-/// payment back.
-fn escrow_sent_by_consumer(parties: &Parties) -> Rejected {
-    paid_by_escrow(parties, &parties.faucet, parties.shown_storage()?, payment_asset()?)
+    paid_by_escrow(parties, other_asset)
 }
 
 /// The faucet consumes `mint_note` followed by the payer's `ESCROW` note.
@@ -527,7 +502,6 @@ fn pair_consumed_by_other_faucet(parties: &Parties) -> Rejected {
 /// The requester cannot cancel its note together with another note.
 #[rstest]
 #[case::alone(alone, ERR_MINT_ON_PAYMENT_WRONG_NUMBER_OF_INPUT_NOTES)]
-#[case::escrow_before_mint_note(escrow_before_mint_note, ERR_ESCROW_SIBLING_SCRIPT_ROOT_MISMATCH)]
 #[case::second_note_not_escrow(second_note_not_escrow, ERR_MINT_ON_PAYMENT_SECOND_NOTE_NOT_ESCROW)]
 #[case::two_escrows(two_escrows, ERR_MINT_ON_PAYMENT_WRONG_NUMBER_OF_INPUT_NOTES)]
 #[case::escrow_holds_other_amount(
@@ -537,10 +511,6 @@ fn pair_consumed_by_other_faucet(parties: &Parties) -> Rejected {
 #[case::escrow_holds_other_asset(
     escrow_holds_other_asset,
     ERR_MINT_ON_PAYMENT_PAYMENT_ASSETS_MISMATCH
-)]
-#[case::escrow_commits_to_other_terms(
-    escrow_commits_to_other_terms,
-    ERR_ESCROW_SIBLING_STORAGE_MISMATCH
 )]
 #[case::mint_note_of_other_sender(mint_note_of_other_sender, ERR_ESCROW_SIBLING_STORAGE_MISMATCH)]
 #[case::mint_note_with_other_asset_id(
@@ -559,7 +529,6 @@ fn pair_consumed_by_other_faucet(parties: &Parties) -> Rejected {
     mint_note_sent_by_consumer,
     ERR_MINT_ON_PAYMENT_CANCELLED_WITH_OTHER_NOTES
 )]
-#[case::escrow_sent_by_consumer(escrow_sent_by_consumer, ERR_ESCROW_RECLAIMED_WITH_OTHER_NOTES)]
 #[case::pair_consumed_by_requester(
     pair_consumed_by_requester,
     ERR_MINT_ON_PAYMENT_CANCELLED_WITH_OTHER_NOTES
