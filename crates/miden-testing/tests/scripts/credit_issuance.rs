@@ -141,7 +141,7 @@ const INITIAL_FEE_BALANCE: u64 = 1_000_000;
 /// The terms of the loan as the originator offers them to creditors.
 ///
 /// Here they are the interest and a salt. They include neither the borrower, nor a creditor, nor
-/// the principal: the asset value of the bond (the NFT hash) commits to the borrower 
+/// the principal: the asset value of the bond (the NFT hash) commits to the borrower
 /// and to the principal next to the terms.
 struct CreditTerms {
     interest_percent: u8,
