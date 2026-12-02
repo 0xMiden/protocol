@@ -624,19 +624,26 @@ mod tests {
         .unwrap()
     }
 
-    /// The builder produces a private note with the default tag, no assets and the 16 storage
-    /// items: the ID of the derived asset, the terms commitment, the payment assets commitment and
-    /// the commitment to the note's serial number and sender.
+    /// Builds a note for [`faucet_id`]. The note of [`sender`] with [`terms_commitment`], a
+    /// payment of 100 and [`serial_number`] has the storage [`storage`].
+    fn build_note(
+        sender: AccountId,
+        terms_commitment: Word,
+        payment_amount: u64,
+        serial_number: Word,
+    ) -> Result<MintOnPaymentNote, NoteError> {
+        MintOnPaymentNote::builder()
+            .sender(sender)
+            .faucet_id(faucet_id())
+            .terms_commitment(terms_commitment)
+            .payment_asset(payment_asset(payment_amount))
+            .serial_number(serial_number)
+            .build()
+    }
+
     #[test]
     fn builder_builds_private_asset_less_note() {
-        let note = MintOnPaymentNote::builder()
-            .sender(sender())
-            .faucet_id(faucet_id())
-            .terms_commitment(terms_commitment())
-            .payment_asset(payment_asset(100))
-            .serial_number(serial_number())
-            .build()
-            .unwrap();
+        let note = build_note(sender(), terms_commitment(), 100, serial_number()).unwrap();
 
         assert_eq!(note.storage(), &storage());
         assert_eq!(note.storage().faucet_id(), faucet_id());
@@ -659,7 +666,7 @@ mod tests {
         assert_eq!(&items[12..], sender_commitment().as_elements());
     }
 
-    /// The builder's tag overrides the default. The note is private whatever the builder is given.
+    /// The note is private whatever the builder is given.
     #[test]
     fn builder_sets_tag() {
         let tag = NoteTag::new(42);
@@ -680,23 +687,41 @@ mod tests {
     }
 
     #[rstest::rstest]
-    #[case::faucet_as_sender(faucet_id(), payment_asset(100), "must not be the faucet")]
-    #[case::zero_amount_payment_asset(sender(), payment_asset(0), "payment asset must be non-zero")]
-    fn builder_rejects_invalid_note(
-        #[case] sender: AccountId,
-        #[case] payment_asset: Asset,
+    #[case::note_of_faucet(
+        build_note(faucet_id(), terms_commitment(), 100, serial_number()).map(drop),
+        "must not be the faucet"
+    )]
+    #[case::note_with_zero_amount_payment_asset(
+        build_note(sender(), terms_commitment(), 0, serial_number()).map(drop),
+        "payment asset must be non-zero"
+    )]
+    #[case::storage_with_empty_payment_assets_commitment(
+        MintOnPaymentNoteStorage::new(
+            faucet_id(),
+            terms_commitment(),
+            NoteAssets::default().commitment(),
+            sender_commitment()
+        )
+        .map(drop),
+        "must not be empty"
+    )]
+    #[case::payment_note_for_other_sender(
+        storage().payment_note(other_account(), serial_number(), payment_asset(100)).map(drop),
+        "does not commit"
+    )]
+    #[case::payment_note_for_other_serial_number(
+        storage().payment_note(sender(), Word::empty(), payment_asset(100)).map(drop),
+        "does not commit"
+    )]
+    #[case::payment_note_with_other_asset(
+        storage().payment_note(sender(), serial_number(), payment_asset(99)).map(drop),
+        "not the payment asset"
+    )]
+    fn invalid_input_is_rejected(
+        #[case] result: Result<(), NoteError>,
         #[case] expected_message: &str,
     ) {
-        let err = MintOnPaymentNote::builder()
-            .sender(sender)
-            .faucet_id(faucet_id())
-            .terms_commitment(terms_commitment())
-            .payment_asset(payment_asset)
-            .serial_number(serial_number())
-            .build()
-            .expect_err("an invalid note must be rejected");
-
-        assert_matches!(err, NoteError::Other { error_msg, .. } => {
+        assert_matches!(result, Err(NoteError::Other { error_msg, .. }) => {
             assert!(error_msg.contains(expected_message))
         });
     }
@@ -737,8 +762,7 @@ mod tests {
     }
 
     /// The asset ID in the storage must be the ID of the asset derived from the commitments in the
-    /// storage: a storage with another terms commitment, or with the ID of a fungible asset, does
-    /// not decode.
+    /// storage.
     #[rstest::rstest]
     #[case::other_terms_commitment(4..8, Word::from([4, 3, 2, 1u32]))]
     #[case::fungible_asset_id(0..4, payment_asset(100).to_id_word())]
@@ -757,21 +781,6 @@ mod tests {
         });
     }
 
-    #[test]
-    fn empty_payment_assets_commitment_fails() {
-        let err = MintOnPaymentNoteStorage::new(
-            faucet_id(),
-            terms_commitment(),
-            NoteAssets::default().commitment(),
-            sender_commitment(),
-        )
-        .expect_err("the commitment to no assets must fail");
-
-        assert_matches!(err, NoteError::Other { error_msg, .. } => {
-            assert!(error_msg.contains("must not be empty"))
-        });
-    }
-
     // COMMITMENT TESTS
     // --------------------------------------------------------------------------------------------
 
@@ -782,23 +791,8 @@ mod tests {
         assert_eq!(MintOnPaymentAssetValueDomain::TAG.as_u32(), 0x0280_0201);
     }
 
-    #[test]
-    fn sender_commitment_binds_serial_number_and_sender() {
-        let commitment =
-            MintOnPaymentNoteStorage::compute_sender_commitment(serial_number(), sender());
-
-        assert_ne!(
-            commitment,
-            MintOnPaymentNoteStorage::compute_sender_commitment(serial_number(), other_account())
-        );
-        assert_ne!(
-            commitment,
-            MintOnPaymentNoteStorage::compute_sender_commitment(Word::empty(), sender())
-        );
-    }
-
-    /// The asset value is the hash of the three commitments in the asset value domain, in the
-    /// order in which the note storage holds them.
+    /// The asset value hashes the three commitments in the order in which the note storage holds
+    /// them.
     #[test]
     fn asset_value_is_domain_hash_of_storage_commitments() {
         let value = MintOnPaymentNoteStorage::compute_asset_value(
@@ -816,8 +810,8 @@ mod tests {
         assert_eq!(storage().asset(), NonFungibleAsset::from_parts(faucet_id(), value));
     }
 
-    /// A note with the same faucet and terms mints another asset if any of its terms commitment,
-    /// payment asset, sender or serial number differs.
+    /// A note for the same faucet mints another asset if any of its terms commitment, payment
+    /// asset, sender or serial number differs. Only the last two change the sender commitment.
     #[rstest::rstest]
     #[case::other_terms_commitment(Word::from([4, 3, 2, 1u32]), 100, sender(), serial_number())]
     #[case::other_payment_asset(terms_commitment(), 99, sender(), serial_number())]
@@ -826,81 +820,51 @@ mod tests {
     fn other_note_mints_other_asset(
         #[case] terms_commitment: Word,
         #[case] payment_amount: u64,
-        #[case] sender: AccountId,
-        #[case] serial_number: Word,
+        #[case] note_sender: AccountId,
+        #[case] note_serial_number: Word,
     ) {
-        let note = MintOnPaymentNote::builder()
-            .sender(sender)
-            .faucet_id(faucet_id())
-            .terms_commitment(terms_commitment)
-            .payment_asset(payment_asset(payment_amount))
-            .serial_number(serial_number)
-            .build()
-            .unwrap();
+        let note =
+            build_note(note_sender, terms_commitment, payment_amount, note_serial_number).unwrap();
 
         assert_ne!(note.storage().asset(), storage().asset());
+        assert_eq!(
+            note.storage().sender_commitment() == sender_commitment(),
+            (note_sender, note_serial_number) == (sender(), serial_number())
+        );
     }
 
     // OUTPUT NOTE TESTS
     // --------------------------------------------------------------------------------------------
 
-    /// The minted note is a private `P2ID` note of the faucet with the default tag that holds the
-    /// derived asset, for the sender of the `ESCROW` note, with the delivery recipient of that
-    /// note.
-    #[test]
-    fn minted_note_is_private_p2id_note_of_faucet_for_escrow_sender() {
-        let escrow_serial_number = Word::from([5, 6, 7, 8u32]);
-        let minted = storage().minted_note(other_account(), escrow_serial_number);
-
-        assert_eq!(minted.metadata().sender(), faucet_id());
-        assert_eq!(minted.metadata().note_type(), NoteType::Private);
-        assert_eq!(minted.metadata().tag(), NoteTag::default());
-        assert_eq!(minted.assets(), &storage().minted_assets());
-        assert_eq!(minted.assets().iter().collect::<Vec<_>>(), [&Asset::from(storage().asset())]);
-        assert_eq!(
-            minted.recipient(),
-            &EscrowNote::compute_delivery_recipient(other_account(), escrow_serial_number)
-        );
-        assert_eq!(minted.attachments().num_attachments(), 0);
-    }
-
-    /// The payment note is a private `P2ID` note of the faucet with the default tag that holds the
-    /// payment asset, for the note's sender, whose serial number is the note's serial number with
-    /// its first element incremented by one.
-    #[test]
-    fn payment_note_is_private_p2id_note_of_faucet_for_sender() {
-        let payment =
-            storage().payment_note(sender(), serial_number(), payment_asset(100)).unwrap();
-
-        assert_eq!(payment.metadata().sender(), faucet_id());
-        assert_eq!(payment.metadata().note_type(), NoteType::Private);
-        assert_eq!(payment.metadata().tag(), NoteTag::default());
-        assert_eq!(payment.assets().commitment(), payment_assets_commitment());
-        assert_eq!(payment.script().root(), P2idNote::script_root());
-        assert_eq!(payment.recipient().serial_num(), Word::from([10, 10, 11, 12u32]));
-        assert_eq!(
-            P2idNoteStorage::try_from(payment.storage().items()).unwrap().target(),
-            sender()
-        );
-        assert_eq!(payment.attachments().num_attachments(), 0);
-    }
-
+    /// The minted note holds the derived asset and has the delivery recipient of the `ESCROW`
+    /// note. The payment note holds the payment asset, and its serial number is the note's serial
+    /// number with its first element incremented by one.
     #[rstest::rstest]
-    #[case::other_sender(other_account(), serial_number(), payment_asset(100), "does not commit")]
-    #[case::other_serial_number(sender(), Word::empty(), payment_asset(100), "does not commit")]
-    #[case::other_asset(sender(), serial_number(), payment_asset(99), "not the payment asset")]
-    fn payment_note_rejects_other_payment(
-        #[case] sender: AccountId,
-        #[case] serial_number: Word,
+    #[case::minted_note(
+        storage().minted_note(other_account(), Word::from([5, 6, 7, 8u32])),
+        storage().minted_assets(),
+        storage().asset().into(),
+        EscrowNote::compute_delivery_recipient(other_account(), Word::from([5, 6, 7, 8u32]))
+    )]
+    #[case::payment_note(
+        storage().payment_note(sender(), serial_number(), payment_asset(100)).unwrap(),
+        NoteAssets::new(vec![payment_asset(100)]).unwrap(),
+        payment_asset(100),
+        P2idNoteStorage::new(sender()).into_recipient(Word::from([10, 10, 11, 12u32]))
+    )]
+    fn output_note_is_private_p2id_note_of_faucet(
+        #[case] note: Note,
+        #[case] assets: NoteAssets,
         #[case] asset: Asset,
-        #[case] expected_message: &str,
+        #[case] recipient: NoteRecipient,
     ) {
-        let err = storage()
-            .payment_note(sender, serial_number, asset)
-            .expect_err("a payment other than the agreed one must be rejected");
-
-        assert_matches!(err, NoteError::Other { error_msg, .. } => {
-            assert!(error_msg.contains(expected_message))
-        });
+        assert_eq!(note.metadata().sender(), faucet_id());
+        assert_eq!(note.metadata().note_type(), NoteType::Private);
+        assert_eq!(note.metadata().tag(), NoteTag::default());
+        assert_eq!(note.assets(), &assets);
+        assert_eq!(note.assets().iter().collect::<Vec<_>>(), [&asset]);
+        assert_eq!(note.script().root(), P2idNote::script_root());
+        assert_eq!(note.recipient(), &recipient);
+        assert_eq!(note.attachments().num_attachments(), 0);
     }
 }
