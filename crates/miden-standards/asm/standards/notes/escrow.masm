@@ -33,8 +33,7 @@ const NUM_STORAGE_ITEMS = 12
 #! padded note storage.
 const ASSET_PTR = STORAGE_PTR + 16
 
-#! The memory address at which the asset removed from the note is written, directly after the
-#! asset the note was created with.
+#! The memory address at which the asset removed from the note is written.
 const REMAINING_ASSET_PTR = ASSET_PTR + 8
 
 #! The number of assets in an `ESCROW` note.
@@ -173,8 +172,8 @@ end
 # HELPER PROCEDURES
 # =================================================================================================
 
-#! Asserts that the transaction consumes exactly two notes and that the first one has the script
-#! root and the storage commitment from the note storage.
+#! Asserts that the transaction consumes exactly two notes and that the first one has the expected
+#! script root and the storage commitment, as specified in the note storage.
 #!
 #! Expects the note storage to be loaded at STORAGE_PTR.
 #!
