@@ -58,7 +58,7 @@ static ESCROW_SCRIPT: LazyLock<NoteScript> = LazyLock::new(|| {
 /// - the payment note, the second output note, which the sibling note leaves unsealed. The script
 ///   checks nothing else about it: its recipient is whatever the sibling note chose.
 ///
-/// The script removes the asset from this note, adds it to the consuming account's vault, 
+/// The script removes the asset from this note, adds it to the consuming account's vault,
 /// and moves it from the vault into the payment note. Finally it seals the payment note.
 /// An `ESCROW` note that is consumed together with another note either pays the whole asset
 /// it was created with into the second output note, or fails.
