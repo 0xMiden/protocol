@@ -46,7 +46,7 @@ static MINT_ON_PAYMENT_SCRIPT: LazyLock<NoteScript> = LazyLock::new(|| {
 /// A `MINT_ON_PAYMENT` note: makes a non-fungible faucet mint an asset for whoever pays the agreed
 /// asset to the note's sender in the same transaction.
 ///
-/// The note names the faucet, the payment it requires and a commitment to the terms the asset
+/// The note specifies the faucet, the payment it requires and a commitment to the terms the asset
 /// stands for, but not who makes the payment: it is created before that party is known. It holds
 /// no assets.
 ///
@@ -72,7 +72,7 @@ static MINT_ON_PAYMENT_SCRIPT: LazyLock<NoteScript> = LazyLock::new(|| {
 /// by [`MintOnPaymentNote::script_root`] and [`MintOnPaymentNoteStorage::commitment`], and expects
 /// [`MintOnPaymentNoteStorage::minted_assets`].
 ///
-/// Only the faucet named in the note storage can mint the asset: the faucet's `mint_and_send`
+/// Only the faucet specified in the note storage can mint the asset: the faucet's `mint_and_send`
 /// procedure rejects an asset of another faucet. The note is for non-fungible faucets only. The
 /// faucet's mint policy runs while the `MINT_ON_PAYMENT` note is the active note and must accept
 /// the mint.
@@ -538,7 +538,7 @@ impl TryFrom<&[Felt]> for MintOnPaymentNoteStorage {
         let payment_assets_commitment = word_at(Self::PAYMENT_ASSETS_COMMITMENT_IDX);
         let sender_commitment = word_at(Self::SENDER_COMMITMENT_IDX);
 
-        // the asset ID names the faucet, and its asset class is part of the derived value
+        // the asset ID identifies the faucet, and its asset class is part of the derived value
         let asset = NonFungibleAsset::from_id_and_value_words(
             word_at(Self::ASSET_ID_IDX),
             Self::compute_asset_value(

@@ -19,7 +19,7 @@ use miden::standards::wallets::basic as wallet
 const STORAGE_PTR = 0
 
 # Note storage layout (16 items, loaded at STORAGE_PTR by get_bounded_storage):
-# - MINT_ASSET_ID              [0..4]   : ID of the asset to mint, which names its faucet
+# - MINT_ASSET_ID              [0..4]   : ID of the asset to mint, which identifies its faucet
 # - TERMS_COMMITMENT           [4..8]   : commitment to the terms the asset stands for
 # - PAYMENT_ASSETS_COMMITMENT  [8..12]  : commitment to the assets of the payment note
 # - SENDER_COMMITMENT          [12..16] : commitment to the note's serial number and sender
@@ -87,53 +87,9 @@ const ERR_MINT_ON_PAYMENT_PAYMENT_NOTE_NOT_SECOND_OUTPUT = "the payment note of 
 #! storage into a note for the sender of the transaction's second input note, provided that note
 #! is an `ESCROW` note that holds exactly the payment assets, and creates the payment note for the
 #! note's own sender that the `ESCROW` note pays into. If the consuming account is the note's
-#! sender, the note is cancelled instead: it is consumed and nothing is minted, in a transaction
-#! that consumes no other note.
+#! sender, the note is cancelled instead and nothing is minted.
 #!
-#! The transaction must consume exactly two notes, the `MINT_ON_PAYMENT` note first and the
-#! `ESCROW` note second. The script creates the transaction's first two output notes, both private
-#! `P2ID` notes with the default tag:
-#! - the minted note, for the sender of the `ESCROW` note, whose serial number is the serial number
-#!   of the `ESCROW` note with its first element incremented by one. It holds the asset and the
-#!   script seals it. It is the delivery note the `ESCROW` note expects.
-#! - the payment note, for the note's own sender, whose serial number is the note's own serial
-#!   number with its first element incremented by one. The script leaves it empty and unsealed.
-#!
-#! An `ESCROW` note that is consumed together with another note either fails or pays the whole
-#! asset it was created with into the second output note and seals it. The asset is therefore
-#! minted only in a transaction that pays exactly the payment assets to the note's sender. The
-#! script does not check the `ESCROW` note's storage: that note decides for itself whether it
-#! commits to this note and to the minted asset.
-#!
-#! The value of the minted asset is the hash of the terms commitment, the payment assets
-#! commitment and the sender commitment from the note storage. The sender commitment is the hash
-#! of the note's serial number and sender, so a note with another serial number or another sender
-#! mints another asset or nothing. Two notes with the same terms commitment that differ in the
-#! sender, the serial number or the payment assets mint different assets. A faucet that mints only
-#! through this script therefore mints an asset with a given value only through a note its sender
-#! sent with that serial number, in a transaction that pays that sender exactly those payment
-#! assets. A cancelled note mints nothing, and the faucet's `mint_and_send` issues an asset with a
-#! given value at most once. The script does not interpret the terms commitment.
-#!
-#! A party that relies on the minted asset must check on the public faucet account that the faucet
-#! mints only through this script: its active mint policy accepts a mint only while a note with
-#! the root of this script is the active note, i.e. only a mint that this script makes, it allows
-#! no other mint policy, and it has no other procedure that mints. The account must also be unable
-#! to change this later: it has no procedure that upgrades its code, allows another mint policy,
-#! activates a mint policy that is not allowed, changes what its active mint policy accepts or
-#! marks an issued asset as not issued. All of these conditions must have held since the account
-#! was created: a faucet that had other code or another mint policy at an earlier point may have
-#! minted the asset another way.
-#!
-#! A note that is built by hand and holds assets cannot be consumed, not even cancelled.
-#!
-#! The note's sender stays hidden from a party that is shown only the note storage if the note is
-#! private and is consumed as an authenticated input note, i.e. once the note is in a committed
-#! block. A transaction that consumes it as an unauthenticated input note publishes the note's ID
-#! and metadata, which includes the sender, next to the nullifier of the `ESCROW` note.
-#!
-#! The asset is minted for the consuming account, so the script works only against the
-#! non-fungible faucet the asset ID in the note storage belongs to.
+#! See the `MintOnPaymentNote` Rust type's documentation for more details.
 #!
 #! Requires that the account exposes:
 #! - `miden::standards::faucets::non_fungible::mint_and_send` procedure.
@@ -147,12 +103,6 @@ const ERR_MINT_ON_PAYMENT_PAYMENT_NOTE_NOT_SECOND_OUTPUT = "the payment note of 
 #!
 #! Where:
 #! - NOTE_ARGS are the note arguments, which this script ignores.
-#!
-#! Note storage is assumed to be as follows:
-#! - MINT_ASSET_ID is the ID of the asset to mint.
-#! - TERMS_COMMITMENT is the commitment to the terms the asset stands for.
-#! - PAYMENT_ASSETS_COMMITMENT is the commitment to the assets of the payment note.
-#! - SENDER_COMMITMENT is the commitment to the note's serial number and sender.
 #!
 #! Panics if:
 #! - the note holds assets.
