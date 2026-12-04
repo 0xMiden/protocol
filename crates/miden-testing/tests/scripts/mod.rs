@@ -7,6 +7,7 @@ mod constant_fee_policy_config;
 mod credit_issuance;
 mod encrypted_assets_issuer_key_config;
 mod encrypted_assets_policy;
+mod escrow;
 mod expiration;
 mod faucet;
 mod faucet_factory;

@@ -4,6 +4,7 @@ pub mod blocklist_config
 pub mod burn
 pub mod constant_fee_policy_config
 pub mod encrypted_assets_issuer_key_config
+pub mod escrow
 pub mod faucet_metadata_config
 pub mod faucet_policy_config
 pub mod fee_sponsorship

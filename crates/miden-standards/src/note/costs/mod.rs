@@ -119,13 +119,14 @@ impl StandardNote {
     /// root, or `None` if the root does not match a priced standard note.
     ///
     /// TX_FEE is not priced: it is consumed by fee-collecting operators, not by network
-    /// accounts.
+    /// accounts. `ESCROW` is not priced: it is consumed by a locally executed account.
     pub fn note_cost(root: NoteScriptRoot) -> Option<NoteCost> {
         match StandardNote::from_script_root(root)? {
             StandardNote::P2ID => Some(NoteCost::of::<P2idNote>()),
             StandardNote::P2IDE => Some(NoteCost::of::<P2ideNote>()),
             StandardNote::SWAP => Some(NoteCost::of::<SwapNote>()),
             StandardNote::PSWAP => Some(NoteCost::of::<PswapNote>()),
+            StandardNote::ESCROW => None,
             StandardNote::MINT => Some(NoteCost::of::<MintNote>()),
             StandardNote::BURN => Some(NoteCost::of::<BurnNote>()),
             StandardNote::CONSTANT_FEE_POLICY_CONFIG => {
@@ -164,7 +165,7 @@ impl StandardNote {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::note::TxFeeNote;
+    use crate::note::{EscrowNote, TxFeeNote};
 
     /// Pins each priced standard note's cost to its own table constant: a swap between two
     /// note types' impls could otherwise hide inside the bench snapshot tests' 5% drift
@@ -217,5 +218,6 @@ mod tests {
         }
 
         assert!(StandardNote::note_cost(TxFeeNote::script_root()).is_none());
+        assert!(StandardNote::note_cost(EscrowNote::script_root()).is_none());
     }
 }

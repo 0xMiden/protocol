@@ -1,0 +1,370 @@
+use {NoteArgs} from miden::protocol::types
+use {NOTE_TYPE_PRIVATE} from miden::protocol::note
+use miden::protocol::account_id
+use miden::protocol::active_account
+use miden::protocol::active_note
+use miden::protocol::asset
+use miden::protocol::input_note
+use miden::protocol::note
+use miden::protocol::output_note
+use miden::protocol::tx
+use miden::standards::notes::p2id
+use miden::standards::wallets::basic as wallet
+
+# CONSTANTS
+# =================================================================================================
+
+#! The memory address at which the note storage is written.
+const STORAGE_PTR = 0
+
+# Note storage layout (12 items, loaded at STORAGE_PTR by get_bounded_storage):
+# - SIBLING_SCRIPT_ROOT         [0..4]  : script root of the sibling note
+# - SIBLING_STORAGE_COMMITMENT  [4..8]  : storage commitment of the sibling note
+# - DELIVERY_ASSETS_COMMITMENT  [8..12] : commitment to the assets of the delivery note
+const SIBLING_SCRIPT_ROOT_PTR = STORAGE_PTR
+const SIBLING_STORAGE_COMMITMENT_PTR = STORAGE_PTR + 4
+const DELIVERY_ASSETS_COMMITMENT_PTR = STORAGE_PTR + 8
+
+#! The number of storage items of an `ESCROW` note.
+const NUM_STORAGE_ITEMS = 12
+
+#! The memory address at which the asset the note was created with is written. The note storage
+#! is written to memory padded to a multiple of 8 elements, so this is the first address after the
+#! padded note storage.
+const ASSET_PTR = STORAGE_PTR + 16
+
+#! The memory address at which the asset removed from the note is written.
+const REMAINING_ASSET_PTR = ASSET_PTR + 8
+
+#! The number of assets in an `ESCROW` note.
+const NUM_ASSETS = 1
+
+#! The number of input notes of a transaction that reclaims an `ESCROW` note: the note itself.
+const NUM_RECLAIM_INPUT_NOTES = 1
+
+#! The number of input notes of a transaction that pays out an `ESCROW` note: the sibling note
+#! followed by the `ESCROW` note.
+const NUM_PAYMENT_INPUT_NOTES = 2
+
+#! The index of the sibling note among the transaction's input notes.
+const SIBLING_NOTE_IDX = 0
+
+#! The number of output notes that exist when an `ESCROW` note is paid out: the delivery note
+#! followed by the payment note.
+const NUM_OUTPUT_NOTES = 2
+
+#! The index of the delivery note among the transaction's output notes.
+const DELIVERY_NOTE_IDX = 0
+
+#! The index of the payment note among the transaction's output notes.
+const PAYMENT_NOTE_IDX = 1
+
+# ERRORS
+# =================================================================================================
+
+const ERR_ESCROW_RECLAIMED_WITH_OTHER_NOTES = "ESCROW note must be reclaimed in a transaction that consumes no other note"
+
+const ERR_ESCROW_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS = "ESCROW note expects exactly 12 note storage items"
+
+const ERR_ESCROW_WRONG_NUMBER_OF_INPUT_NOTES = "ESCROW note must be consumed together with its sibling note and no other note"
+
+const ERR_ESCROW_SIBLING_SCRIPT_ROOT_MISMATCH = "the first input note does not have the script root the ESCROW note commits to"
+
+const ERR_ESCROW_SIBLING_STORAGE_MISMATCH = "the first input note does not have the storage commitment the ESCROW note commits to"
+
+const ERR_ESCROW_WRONG_NUMBER_OF_OUTPUT_NOTES = "exactly 2 output notes must exist when the ESCROW note is consumed"
+
+const ERR_ESCROW_DELIVERY_RECIPIENT_MISMATCH = "the first output note is not the P2ID note for the sender of the ESCROW note"
+
+const ERR_ESCROW_DELIVERY_ASSETS_MISMATCH = "the first output note does not hold the delivery assets of the ESCROW note"
+
+const ERR_ESCROW_DELIVERY_NOTE_NOT_PRIVATE = "the first output note is not private when the ESCROW note is consumed"
+
+const ERR_ESCROW_DELIVERY_NOTE_NOT_SEALED = "the first output note is not sealed when the ESCROW note is consumed"
+
+const ERR_ESCROW_WRONG_NUMBER_OF_ASSETS = "ESCROW note must be created with exactly 1 asset"
+
+const ERR_ESCROW_ASSET_ALTERED = "ESCROW note no longer holds the asset it was created with"
+
+# NOTE SCRIPT
+# =================================================================================================
+
+#! `ESCROW` script: pays the note's asset into the transaction's second output note, provided the
+#! transaction's first input note is the sibling note the `ESCROW` note commits to and the
+#! transaction's first output note delivers the assets specified in the `ESCROW` note to the note's
+#! sender. If the consuming account is the note's sender, it takes the note's assets back instead.
+#!
+#! See the `EscrowNote` Rust type's documentation for more details.
+#!
+#! Requires that the account exposes:
+#! - `miden::standards::wallets::basic::receive_asset` procedure.
+#! - `miden::standards::wallets::basic::move_asset_to_note` procedure.
+#!
+#! Consumers: unrestricted - any account other than the note's sender may consume the note after
+#!   its sibling note; the note's sender may reclaim it on its own
+#!
+#! Inputs:  [NOTE_ARGS, pad(12)]
+#! Outputs: [pad(16)]
+#!
+#! Where:
+#! - NOTE_ARGS are the note arguments, which this script ignores.
+#!
+#! Panics if:
+#! - the consuming account is the note's sender and:
+#!   - the transaction consumes another note.
+#!   - the account does not expose the `miden::standards::wallets::basic::receive_asset`
+#!     procedure.
+#! - the consuming account is not the note's sender and:
+#!   - the number of note storage items is not 12.
+#!   - the transaction does not consume exactly two notes.
+#!   - the first input note does not have the script root or the storage commitment from the note
+#!     storage.
+#!   - the transaction does not have exactly two output notes yet.
+#!   - the first output note is not the `P2ID` note for the note's sender, does not hold exactly
+#!     the delivery assets, is not private or is not sealed.
+#!   - the note was not created with exactly one asset.
+#!   - the note no longer holds the whole asset it was created with.
+#!   - the account does not expose the required procedures.
+#!   - the second output note is sealed.
+@note_script
+pub proc main(note_args: NoteArgs)
+    dropw
+    # => [pad(16)]
+
+    exec.active_note::get_sender
+    # => [sender_id_suffix, sender_id_prefix, pad(16)]
+
+    exec.active_account::get_id
+    # => [account_id_suffix, account_id_prefix, sender_id_suffix, sender_id_prefix, pad(16)]
+
+    exec.account_id::eq
+    # => [is_sender, pad(16)]
+
+    if.true
+        # reclaim path: the note's sender takes the assets back on its own
+        exec.tx::get_num_input_notes
+        # => [num_input_notes, pad(16)]
+
+        eq.NUM_RECLAIM_INPUT_NOTES assert.err=ERR_ESCROW_RECLAIMED_WITH_OTHER_NOTES
+        # => [pad(16)]
+
+        exec.wallet::move_note_assets_to_account
+        # => [pad(16)]
+    else
+        push.NUM_STORAGE_ITEMS push.STORAGE_PTR exec.active_note::get_bounded_storage
+        # => [num_storage_items, pad(16)]
+
+        eq.NUM_STORAGE_ITEMS assert.err=ERR_ESCROW_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS
+        # => [pad(16)]
+
+        exec.assert_sibling_consumed
+        # => [pad(16)]
+
+        exec.assert_delivery_made
+        # => [pad(16)]
+
+        exec.pay_through_vault
+        # => [pad(16)]
+    end
+    # => [pad(16)]
+end
+
+# HELPER PROCEDURES
+# =================================================================================================
+
+#! Asserts that the transaction consumes exactly two notes and that the first one has the expected
+#! script root and the storage commitment, as specified in the note storage.
+#!
+#! Expects the note storage to be loaded at STORAGE_PTR.
+#!
+#! Inputs:  []
+#! Outputs: []
+#!
+#! Panics if:
+#! - the transaction does not consume exactly two notes.
+#! - the first input note does not have the script root or the storage commitment from the note
+#!   storage.
+#!
+#! Invocation: exec
+proc assert_sibling_consumed
+    exec.tx::get_num_input_notes
+    # => [num_input_notes]
+
+    eq.NUM_PAYMENT_INPUT_NOTES assert.err=ERR_ESCROW_WRONG_NUMBER_OF_INPUT_NOTES
+    # => []
+
+    push.SIBLING_NOTE_IDX exec.input_note::get_script_root
+    # => [SCRIPT_ROOT]
+
+    padw mem_loadw_le.SIBLING_SCRIPT_ROOT_PTR
+    # => [SIBLING_SCRIPT_ROOT, SCRIPT_ROOT]
+
+    assert_eqw.err=ERR_ESCROW_SIBLING_SCRIPT_ROOT_MISMATCH
+    # => []
+
+    push.SIBLING_NOTE_IDX exec.input_note::get_storage_info
+    # => [STORAGE_COMMITMENT, num_storage_items]
+
+    padw mem_loadw_le.SIBLING_STORAGE_COMMITMENT_PTR
+    # => [SIBLING_STORAGE_COMMITMENT, STORAGE_COMMITMENT, num_storage_items]
+
+    assert_eqw.err=ERR_ESCROW_SIBLING_STORAGE_MISMATCH drop
+    # => []
+end
+
+#! Asserts that the transaction has exactly two output notes and that the first one is the
+#! delivery note: it is the `P2ID` note for the note's sender, holds exactly the delivery assets,
+#! is private and is sealed.
+#!
+#! Expects the note storage to be loaded at STORAGE_PTR.
+#!
+#! Inputs:  []
+#! Outputs: []
+#!
+#! Panics if:
+#! - the transaction does not have exactly two output notes.
+#! - the first output note is not the `P2ID` note for the note's sender, does not hold exactly the
+#!   delivery assets, is not private or is not sealed.
+#!
+#! Invocation: exec
+proc assert_delivery_made
+    exec.tx::get_num_output_notes
+    # => [num_output_notes]
+
+    eq.NUM_OUTPUT_NOTES assert.err=ERR_ESCROW_WRONG_NUMBER_OF_OUTPUT_NOTES
+    # => []
+
+    push.DELIVERY_NOTE_IDX exec.output_note::get_recipient
+    # => [RECIPIENT]
+
+    exec.compute_delivery_recipient
+    # => [DELIVERY_RECIPIENT, RECIPIENT]
+
+    assert_eqw.err=ERR_ESCROW_DELIVERY_RECIPIENT_MISMATCH
+    # => []
+
+    push.DELIVERY_NOTE_IDX exec.output_note::get_assets_info
+    # => [ASSETS_COMMITMENT, num_assets]
+
+    padw mem_loadw_le.DELIVERY_ASSETS_COMMITMENT_PTR
+    # => [DELIVERY_ASSETS_COMMITMENT, ASSETS_COMMITMENT, num_assets]
+
+    assert_eqw.err=ERR_ESCROW_DELIVERY_ASSETS_MISMATCH drop
+    # => []
+
+    push.DELIVERY_NOTE_IDX exec.output_note::get_metadata
+    # => [METADATA]
+
+    exec.note::metadata_into_note_type
+    # => [note_type]
+
+    eq.NOTE_TYPE_PRIVATE assert.err=ERR_ESCROW_DELIVERY_NOTE_NOT_PRIVATE
+    # => []
+
+    # a sealed note can no longer be changed
+    push.DELIVERY_NOTE_IDX exec.output_note::is_sealed
+    # => [is_sealed]
+
+    assert.err=ERR_ESCROW_DELIVERY_NOTE_NOT_SEALED
+    # => []
+end
+
+#! Computes the recipient of the delivery note: a `P2ID` note for the note's sender whose serial
+#! number is the note's serial number with its first element incremented by one.
+#!
+#! Inputs:  []
+#! Outputs: [DELIVERY_RECIPIENT]
+#!
+#! Invocation: exec
+proc compute_delivery_recipient
+    exec.active_note::get_serial_number
+    # => [SERIAL_NUM]
+
+    # derive the delivery note's serial number: increment the first element
+    add.1
+    # => [DELIVERY_SERIAL_NUM]
+
+    # the recipient depends on neither the tag nor the note type
+    push.0.0
+    # => [tag, note_type, DELIVERY_SERIAL_NUM]
+
+    exec.active_note::get_sender
+    # => [sender_id_suffix, sender_id_prefix, tag, note_type, DELIVERY_SERIAL_NUM]
+
+    exec.p2id::prepare_note
+    # => [tag, note_type, DELIVERY_RECIPIENT]
+
+    drop drop
+    # => [DELIVERY_RECIPIENT]
+end
+
+#! Removes the note's asset from the note, adds it to the consuming account's vault, moves it from
+#! the vault into the payment note and seals the payment note.
+#!
+#! Inputs:  []
+#! Outputs: []
+#!
+#! Panics if:
+#! - the note was not created with exactly one asset.
+#! - the note no longer holds the whole asset it was created with.
+#! - the account does not expose the required procedures.
+#! - the second output note is sealed.
+#!
+#! Invocation: exec
+proc pay_through_vault
+    # the assets the note was created with are unaffected by removals
+    push.ASSET_PTR exec.active_note::get_initial_assets
+    # => [num_initial_assets]
+
+    eq.NUM_ASSETS assert.err=ERR_ESCROW_WRONG_NUMBER_OF_ASSETS
+    # => []
+
+    # --- remove the asset from the note
+
+    push.REMAINING_ASSET_PTR exec.active_note::remove_all_assets
+    # => [num_assets]
+
+    eq.NUM_ASSETS assert.err=ERR_ESCROW_ASSET_ALTERED
+    # => []
+
+    push.REMAINING_ASSET_PTR exec.asset::load
+    # => [REMAINING_ASSET_ID, REMAINING_ASSET_VALUE]
+
+    push.ASSET_PTR exec.asset::load
+    # => [ASSET_ID, ASSET_VALUE, REMAINING_ASSET_ID, REMAINING_ASSET_VALUE]
+
+    # the removed asset must be the whole asset the note was created with
+    movupw.2 assert_eqw.err=ERR_ESCROW_ASSET_ALTERED
+    # => [ASSET_VALUE, REMAINING_ASSET_VALUE]
+
+    assert_eqw.err=ERR_ESCROW_ASSET_ALTERED
+    # => []
+
+    # --- add the asset to the account's vault
+
+    padw padw push.ASSET_PTR exec.asset::load
+    # => [ASSET_ID, ASSET_VALUE, pad(8)]
+
+    call.wallet::receive_asset
+    # => [pad(16)]
+
+    dropw dropw dropw dropw
+    # => []
+
+    # --- move the asset from the vault into the payment note
+
+    padw push.0.0.0 push.PAYMENT_NOTE_IDX
+    # => [note_idx, pad(7)]
+
+    push.ASSET_PTR exec.asset::load
+    # => [ASSET_ID, ASSET_VALUE, note_idx, pad(7)]
+
+    call.wallet::move_asset_to_note
+    # => [pad(16)]
+
+    dropw dropw dropw dropw
+    # => []
+
+    push.PAYMENT_NOTE_IDX exec.output_note::seal
+    # => []
+end
