@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 
 use anyhow::Context;
 use assert_matches::assert_matches;
-use miden_processor::ExecutionError;
+use miden_processor::ProcessorError;
 use miden_processor::advice::AdviceError;
 use miden_protocol::account::auth::AuthScheme;
 use miden_protocol::account::component::AccountComponentMetadata;
@@ -201,7 +201,7 @@ async fn private_note_without_recipient_preimage_cannot_be_sealed() -> anyhow::R
 
     assert_transaction_executor_error!(
         result,
-        matches ExecutionError::AdviceError { err: AdviceError::MapKeyNotFound { key }, .. }
+        matches ProcessorError::Advice(AdviceError::MapKeyNotFound { key })
             if key == note.recipient().digest()
     );
 

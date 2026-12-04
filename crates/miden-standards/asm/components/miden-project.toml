@@ -45,6 +45,6 @@ members = [
 version = "1.0.0-rc.1"
 
 [workspace.dependencies]
-miden-core      = { linkage = "dynamic", version = "1.0.0-rc.1" }
+miden-core      = { linkage = "dynamic", version = "1.0.0-rc.2" }
 miden-protocol  = { linkage = "dynamic", version = "1.0.0-rc.1" }
 miden-standards = { linkage = "dynamic", version = "1.0.0-rc.1" }

@@ -1,4 +1,3 @@
-use miden_processor::ExecutionError;
 use miden_protocol::PROTOCOL_PROOF_HASH;
 use miden_protocol::vm::ExecutionProof;
 use miden_prover::Prover;
@@ -54,11 +53,8 @@ impl LocalBlockProver {
             return Err(BlockProverError::BlockProofContainsPrecompiles);
         }
 
-        let proof = self
-            .prover
-            .prove(witness)
-            .map_err(|error| ExecutionError::ProvingError(error.to_string()))
-            .map_err(BlockProverError::BlockKernelProvingFailed)?;
+        let proof =
+            self.prover.prove(witness).map_err(BlockProverError::BlockKernelProvingFailed)?;
 
         Ok(proof)
     }

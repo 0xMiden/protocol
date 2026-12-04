@@ -24,7 +24,7 @@ pub const DEFAULT_EXPIRATION_BLOCK_DELTA: u32 = 20;
 /// Asserts that a `Result<_, ExecError>` failed as expected.
 ///
 /// Two forms:
-/// - `..., matches <pat> [if <guard>]` — matches the inner `ExecutionError` against `<pat>`. Use
+/// - `..., matches <pat> [if <guard>]` — matches the inner `ProcessorError` against `<pat>`. Use
 ///   this for variants other than `FailedAssertion`, or to assert on a specific `err_code`.
 /// - `..., $expected` — delegates to `MasmError::matches_execution_error` (e.g. a `MasmError` error
 ///   code).
@@ -32,15 +32,17 @@ pub const DEFAULT_EXPIRATION_BLOCK_DELTA: u32 = 20;
 macro_rules! assert_execution_error {
     ($execution_result:expr, matches $pat:pat $(if $guard:expr)? $(,)?) => {
         match $execution_result {
-            Err($crate::ExecError($pat)) $(if $guard)? => {},
+            Err($crate::ExecError(actual)) => match actual.into_kind() {
+                $pat $(if $guard)? => {},
+                actual => ::core::panic!(
+                    "Execution error did not match:\nexpected: {}\nactual: {}",
+                    ::core::stringify!($pat),
+                    actual,
+                ),
+            },
             Ok(_) => ::core::panic!(
                 "Execution was unexpectedly successful\nexpected error: {}",
                 ::core::stringify!($pat),
-            ),
-            Err(err) => ::core::panic!(
-                "Execution error did not match:\nexpected: {}\nactual: {}",
-                ::core::stringify!($pat),
-                err,
             ),
         }
     };
@@ -67,13 +69,21 @@ macro_rules! assert_execution_error {
 /// Same as [`assert_execution_error!`], but for `TransactionExecutorError`.
 /// The `matches` and `$expected` arms unwrap
 /// `TransactionProgramExecutionFailed(_)` and match against the inner
-/// `ExecutionError`.
+/// `ProcessorError`.
 #[macro_export]
 macro_rules! assert_transaction_executor_error {
     ($execution_result:expr, matches $pat:pat $(if $guard:expr)? $(,)?) => {
         match $execution_result {
-            Err(miden_tx::TransactionExecutorError::TransactionProgramExecutionFailed($pat))
-                $(if $guard)? => {},
+            Err(miden_tx::TransactionExecutorError::TransactionProgramExecutionFailed(actual)) => {
+                match actual.into_kind() {
+                    $pat $(if $guard)? => {},
+                    actual => ::core::panic!(
+                        "Execution error did not match:\nexpected: {}\nactual: {}",
+                        ::core::stringify!($pat),
+                        actual,
+                    ),
+                }
+            },
             Ok(_) => ::core::panic!(
                 "Execution was unexpectedly successful\nexpected error: {}",
                 ::core::stringify!($pat),
