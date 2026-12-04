@@ -193,7 +193,7 @@ A note script either restricts consumption to accounts the note commits to, or i
 A note commits to the accounts allowed to consume it in one of two ways:
 
 - as a `NetworkAccountTarget` [attachment](#attachments), which the [config notes](https://github.com/0xMiden/protocol/blob/next/crates/miden-standards/asm/standards/notes) and the agglayer note scripts use.
-- as an account ID in the note's [storage](#storage), which P2ID and P2IDE use. MINT and BURN commit their faucet the same way, as part of the asset held in their storage.
+- as an account ID in the note's [storage](#storage), which P2ID and P2IDE use. `MINT`, `MINT_ON_PAYMENT` and `BURN` commit their faucet the same way, as part of the asset or asset ID held in their storage.
 
 Both are enforced through the shared [`miden::standards::note::note_target`](https://github.com/0xMiden/protocol/blob/next/crates/miden-standards/asm/standards/note/note_target.masm) procedures. A note that lets its creator take its assets back enforces that separately, through [`miden::standards::note::note_reclaim`](https://github.com/0xMiden/protocol/blob/next/crates/miden-standards/asm/standards/note/note_reclaim.masm), which checks the reclaimer alongside the block height from which reclaim is allowed. An `ESCROW` note instead lets its sender take its asset back at any time, in a transaction that consumes no other note, by comparing the consuming account with the note's sender.
 
@@ -346,7 +346,31 @@ The `ESCROW` note script holds an asset and pays it out only in a transaction th
   - `miden::standards::wallets::basic::receive_asset` procedure
   - `miden::standards::wallets::basic::move_asset_to_note` procedure
 
-**Use case:** Buying an asset that another party's note delivers in the same transaction, without trusting the account that executes the transaction.
+**Use case:** Buying an asset that another party's note delivers in the same transaction, e.g. an asset minted through a [`MINT_ON_PAYMENT`](#mint_on_payment) note, without trusting the account that executes the transaction.
+
+### `MINT_ON_PAYMENT`
+
+The `MINT_ON_PAYMENT` note script makes a non-fungible faucet mint an asset only in a transaction that pays an agreed asset to this note's sender. The note fixes the payment and a commitment to the terms, but doesn't fix the creditor. The payment is made by an [`ESCROW`](#escrow) note that the faucet consumes in the same transaction, and the asset is minted for the sender of that note.
+
+**Key characteristics:**
+
+- **Purpose:** Minting a non-fungible asset on the condition that a payment is made to the note's sender in the same transaction
+- **Storage:** Requires exactly 16 storage items:
+  - ID of the asset to mint (4 felts)
+  - Commitment to the terms the asset stands for (4 felts)
+  - Commitment to the assets of the payment note (4 felts)
+  - Commitment to the note's serial number and sender (4 felts)
+- **Note type:** Always private
+- **Assets:** None
+- **Validation:** The transaction must consume exactly two notes, the `MINT_ON_PAYMENT` note first and an `ESCROW` note second, and the `ESCROW` note must have been created with exactly the payment assets. Only the faucet specified by the asset ID can mint the asset, and its mint policy must accept the mint
+- **Mechanism:** Creates the transaction's first two output notes, both private `P2ID` notes: the minted note, which holds the asset, for the sender of the `ESCROW` note, and the empty payment note for the note's own sender, into which the `ESCROW` note pays its asset
+- **Cancellation:** The note's sender can consume the note at any time in a transaction that consumes no other note, which mints nothing
+- **Security:** How the value of the minted asset is derived, what a party that relies on the asset must check on the faucet, and when the note's sender stays hidden are documented on `MintOnPaymentNote`
+- **Requirements:** Account must expose, next to the procedures the `ESCROW` note requires:
+  - `miden::standards::faucets::non_fungible::mint_and_send` procedure
+  - `miden::standards::note::note_creator::create_note` procedure
+
+**Use case:** Issuing an asset against a payment when the party that pays is not known at the time the terms are fixed, e.g. a bond against the principal of a loan.
 
 ### Choosing the Right Note Type
 
@@ -354,6 +378,7 @@ The `ESCROW` note script holds an asset and pays it out only in a transaction th
 - **Use P2IDE** when you need time-locks or reclaim capabilities
 - **Use SWAP** for atomic asset exchanges between parties
 - **Use `ESCROW`** to pay an asset only in a transaction that delivers agreed assets to you
+- **Use `MINT_ON_PAYMENT`** together with `ESCROW` to have a non-fungible faucet mint an asset only in a transaction that makes a given payment
 - **Create custom scripts** for specialized use cases not covered by standard types
 
 These standard note types provide a foundation for common operations while maintaining the flexibility to create custom note scripts for specialized requirements.

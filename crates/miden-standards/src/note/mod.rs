@@ -41,6 +41,9 @@ pub use execution_hint::NoteExecutionHint;
 mod mint;
 pub use mint::{MintNote, MintNoteStorage};
 
+mod mint_on_payment;
+pub use mint_on_payment::{MintOnPaymentNote, MintOnPaymentNoteStorage};
+
 mod p2id;
 pub use p2id::{P2idNote, P2idNoteStorage};
 
@@ -94,6 +97,7 @@ pub enum StandardNote {
     PSWAP,
     ESCROW,
     MINT,
+    MINT_ON_PAYMENT,
     BURN,
     CONSTANT_FEE_POLICY_CONFIG,
     FAUCET_POLICY_CONFIG,
@@ -143,6 +147,9 @@ impl StandardNote {
         }
         if root == MintNote::script_root() {
             return Some(Self::MINT);
+        }
+        if root == MintOnPaymentNote::script_root() {
+            return Some(Self::MINT_ON_PAYMENT);
         }
         if root == BurnNote::script_root() {
             return Some(Self::BURN);
@@ -211,6 +218,7 @@ impl StandardNote {
             Self::PSWAP => "PSWAP",
             Self::ESCROW => "ESCROW",
             Self::MINT => "MINT",
+            Self::MINT_ON_PAYMENT => "MINT_ON_PAYMENT",
             Self::BURN => "BURN",
             Self::CONSTANT_FEE_POLICY_CONFIG => "CONSTANT_FEE_POLICY_CONFIG",
             Self::FAUCET_POLICY_CONFIG => "FAUCET_POLICY_CONFIG",
@@ -240,6 +248,7 @@ impl StandardNote {
             Self::PSWAP => NumStorageItems::Exact(PswapNote::NUM_STORAGE_ITEMS),
             Self::ESCROW => NumStorageItems::Exact(EscrowNote::NUM_STORAGE_ITEMS),
             Self::MINT => MintNote::NUM_STORAGE_ITEMS,
+            Self::MINT_ON_PAYMENT => NumStorageItems::Exact(MintOnPaymentNote::NUM_STORAGE_ITEMS),
             Self::BURN => NumStorageItems::Exact(BurnNote::NUM_STORAGE_ITEMS),
             Self::CONSTANT_FEE_POLICY_CONFIG => {
                 NumStorageItems::Exact(ConstantFeePolicyConfigNote::NUM_STORAGE_ITEMS)
@@ -285,6 +294,7 @@ impl StandardNote {
             Self::PSWAP => PswapNote::script(),
             Self::ESCROW => EscrowNote::script(),
             Self::MINT => MintNote::script(),
+            Self::MINT_ON_PAYMENT => MintOnPaymentNote::script(),
             Self::BURN => BurnNote::script(),
             Self::CONSTANT_FEE_POLICY_CONFIG => ConstantFeePolicyConfigNote::script(),
             Self::FAUCET_POLICY_CONFIG => FaucetPolicyConfigNote::script(),
@@ -316,6 +326,7 @@ impl StandardNote {
             Self::PSWAP => PswapNote::script_root(),
             Self::ESCROW => EscrowNote::script_root(),
             Self::MINT => MintNote::script_root(),
+            Self::MINT_ON_PAYMENT => MintOnPaymentNote::script_root(),
             Self::BURN => BurnNote::script_root(),
             Self::CONSTANT_FEE_POLICY_CONFIG => ConstantFeePolicyConfigNote::script_root(),
             Self::FAUCET_POLICY_CONFIG => FaucetPolicyConfigNote::script_root(),
