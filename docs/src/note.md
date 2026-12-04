@@ -360,7 +360,7 @@ The `MINT_ON_PAYMENT` note script makes a non-fungible faucet mint an asset only
   - Commitment to the terms the asset stands for (4 felts)
   - Commitment to the assets of the payment note (4 felts)
   - Commitment to the note's serial number and sender (4 felts)
-- **Note type:** Always private
+- **Note type:** Always private, which the script checks
 - **Assets:** None
 - **Validation:** The transaction must consume exactly two notes, the `MINT_ON_PAYMENT` note first and an `ESCROW` note second, and the `ESCROW` note must have been created with exactly the payment assets. Only the faucet specified by the asset ID can mint the asset, and its mint policy must accept the mint
 - **Mechanism:** Creates the transaction's first two output notes, both private `P2ID` notes: the minted note, which holds the asset, for the sender of the `ESCROW` note, and the empty payment note for the note's own sender, into which the `ESCROW` note pays its asset
