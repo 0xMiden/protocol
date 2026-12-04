@@ -67,10 +67,15 @@ static ESCROW_SCRIPT: LazyLock<NoteScript> = LazyLock::new(|| {
 /// consumes the `ESCROW` note knows both, so it can compute the delivery note's nullifier, i.e. it
 /// sees when that note is consumed.
 ///
-/// The script does not check the delivery note's attachments. The faucet of a delivered asset may
-/// add an attachment when the note is sealed, which changes the delivery note's ID and nullifier.
-/// In that case, the `ESCROW` note's creator would find the delivery note among the output notes
-/// of the transaction that consumed its `ESCROW` note.
+/// The script checks neither the delivery note's tag nor its attachments. The sibling note sets
+/// the tag, and the faucet of a delivered asset may add an attachment when the note is sealed.
+/// The delivery note's ID and nullifier depend on both. If the tag or the attachments are not the
+/// ones the `ESCROW` note's creator expects, it finds the delivery note among the output notes of
+/// the transaction that consumed its `ESCROW` note.
+///
+/// The tag is public even though the delivery note is private. A sibling note that derives the
+/// tag from the account ID of the `ESCROW` note's sender reveals part of that ID in the
+/// transaction that consumes the `ESCROW` note, which links the sender to that transaction.
 ///
 /// # What the sibling commitment covers
 ///

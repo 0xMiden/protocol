@@ -214,7 +214,7 @@ end
 
 #! Asserts that the transaction has exactly two output notes and that the first one is the
 #! delivery note: it is the `P2ID` note for the note's sender, holds exactly the delivery assets,
-#! is private and is sealed.
+#! is private and is sealed. The delivery note's tag and attachments are not checked.
 #!
 #! Expects the note storage to be loaded at STORAGE_PTR.
 #!

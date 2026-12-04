@@ -99,9 +99,9 @@ static MINT_ON_PAYMENT_SCRIPT: LazyLock<NoteScript> = LazyLock::new(|| {
 ///
 /// # Privacy of the sender
 ///
-/// The note is always [private](NoteType::Private). The serial number must be random and must not
-/// be shared with a party that is shown the note storage: together they identify the note, and
-/// thereby its sender, on chain.
+/// The note is always [private](NoteType::Private), which the script checks. The serial number
+/// must be random and must not be shared with a party that is shown the note storage: together
+/// they identify the note, and thereby its sender, on chain.
 ///
 /// The sender stays hidden from that party only if the faucet consumes the note as an
 /// authenticated input note.
@@ -114,7 +114,7 @@ static MINT_ON_PAYMENT_SCRIPT: LazyLock<NoteScript> = LazyLock::new(|| {
 /// Another note that the sender sent with the same serial number and storage, e.g. with another
 /// tag, is not cancelled with it and can still mint the asset.
 ///
-/// A note that is built by hand and holds assets cannot be consumed.
+/// A note that is built by hand and holds assets or is not private cannot be consumed.
 ///
 /// Construct one with the [builder](MintOnPaymentNote::builder); convert it into a protocol
 /// [`Note`] infallibly via `Note::from`.
@@ -417,7 +417,7 @@ impl MintOnPaymentNoteStorage {
             ));
         }
 
-        // must match `prepare_p2id_note` in the note script
+        // must match `p2id_note_args` in the note script
         let payment_serial_number = Word::from([
             serial_number[0] + ONE,
             serial_number[1],

@@ -61,6 +61,8 @@ const ASSET_VALUE_DOMAIN = 0x02800201
 
 const ERR_MINT_ON_PAYMENT_NOTE_HOLDS_ASSETS = "MINT_ON_PAYMENT note must not hold assets"
 
+const ERR_MINT_ON_PAYMENT_NOTE_NOT_PRIVATE = "MINT_ON_PAYMENT note must be private"
+
 const ERR_MINT_ON_PAYMENT_CANCELLED_WITH_OTHER_NOTES = "MINT_ON_PAYMENT note must be cancelled in a transaction that consumes no other note"
 
 const ERR_MINT_ON_PAYMENT_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS = "MINT_ON_PAYMENT note expects exactly 16 note storage items"
@@ -101,6 +103,7 @@ const ERR_MINT_ON_PAYMENT_PAYMENT_NOTE_NOT_SECOND_OUTPUT = "the payment note of 
 #!
 #! Panics if:
 #! - the note holds assets.
+#! - the note is not private.
 #! - the consuming account is the note's sender and the transaction consumes another note.
 #! - the consuming account is not the note's sender and:
 #!   - the number of note storage items is not 16.
@@ -122,6 +125,12 @@ pub proc main(note_args: NoteArgs)
     # => [num_assets, pad(16)]
 
     assertz.err=ERR_MINT_ON_PAYMENT_NOTE_HOLDS_ASSETS
+    # => [pad(16)]
+
+    exec.active_note::is_private
+    # => [is_private, pad(16)]
+
+    assert.err=ERR_MINT_ON_PAYMENT_NOTE_NOT_PRIVATE
     # => [pad(16)]
 
     exec.active_note::get_sender

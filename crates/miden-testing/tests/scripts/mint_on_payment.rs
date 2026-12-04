@@ -21,6 +21,7 @@ use miden_standards::errors::standards::{
     ERR_MINT_NOTE_ASSET_NOT_FROM_THIS_FAUCET,
     ERR_MINT_ON_PAYMENT_CANCELLED_WITH_OTHER_NOTES,
     ERR_MINT_ON_PAYMENT_NOTE_HOLDS_ASSETS,
+    ERR_MINT_ON_PAYMENT_NOTE_NOT_PRIVATE,
     ERR_MINT_ON_PAYMENT_PAYMENT_ASSETS_MISMATCH,
     ERR_MINT_ON_PAYMENT_PAYMENT_NOTE_NOT_SECOND_OUTPUT,
     ERR_MINT_ON_PAYMENT_SECOND_NOTE_NOT_ESCROW,
@@ -445,6 +446,24 @@ fn mint_note_holds_asset(parties: &Parties) -> Rejected {
     minted_through(parties, mint_note)
 }
 
+/// A public note of the requester with the script, the serial number and the storage of its note.
+fn public_mint_note(parties: &Parties) -> anyhow::Result<Note> {
+    Ok(parties
+        .mint_note_copy(parties.requester.id())?
+        .note_type(NoteType::Public)
+        .build()?)
+}
+
+/// The faucet would mint through a public note of the requester.
+fn mint_note_is_public(parties: &Parties) -> Rejected {
+    minted_through(parties, public_mint_note(parties)?)
+}
+
+/// The requester would cancel its public note.
+fn public_mint_note_cancelled(parties: &Parties) -> Rejected {
+    Ok((parties.requester.id(), vec![public_mint_note(parties)?]))
+}
+
 /// The requester's note with the storage items that `change` turns the items of its note into.
 fn mint_note_with_storage(parties: &Parties, change: impl FnOnce(&mut Vec<Felt>)) -> Rejected {
     let mut storage_items = parties.mint_note()?.storage().items().to_vec();
@@ -499,7 +518,8 @@ fn pair_consumed_by_other_faucet(parties: &Parties) -> Rejected {
 /// The asset is minted and the payment made only together: the faucet of the asset consumes the
 /// requester's well-formed `MINT_ON_PAYMENT` note followed by an `ESCROW` note of another account
 /// that holds exactly the payment asset and commits to the requester's note, and no other note.
-/// The requester cannot cancel its note together with another note.
+/// The requester cannot cancel its note together with another note, nor cancel a note that is not
+/// private.
 #[rstest]
 #[case::alone(alone, ERR_MINT_ON_PAYMENT_WRONG_NUMBER_OF_INPUT_NOTES)]
 #[case::second_note_not_escrow(second_note_not_escrow, ERR_MINT_ON_PAYMENT_SECOND_NOTE_NOT_ESCROW)]
@@ -538,6 +558,11 @@ fn pair_consumed_by_other_faucet(parties: &Parties) -> Rejected {
     ERR_MINT_ON_PAYMENT_CANCELLED_WITH_OTHER_NOTES
 )]
 #[case::mint_note_holds_asset(mint_note_holds_asset, ERR_MINT_ON_PAYMENT_NOTE_HOLDS_ASSETS)]
+#[case::mint_note_is_public(mint_note_is_public, ERR_MINT_ON_PAYMENT_NOTE_NOT_PRIVATE)]
+#[case::public_mint_note_cancelled(
+    public_mint_note_cancelled,
+    ERR_MINT_ON_PAYMENT_NOTE_NOT_PRIVATE
+)]
 #[case::too_few_storage_items(
     too_few_storage_items,
     ERR_MINT_ON_PAYMENT_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS
