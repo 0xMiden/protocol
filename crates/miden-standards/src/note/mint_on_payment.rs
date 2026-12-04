@@ -417,7 +417,7 @@ impl MintOnPaymentNoteStorage {
             ));
         }
 
-        // must match `prepare_p2id_note` in the note script
+        // must match `p2id_note_args` in the note script
         let payment_serial_number = Word::from([
             serial_number[0] + ONE,
             serial_number[1],
