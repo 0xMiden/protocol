@@ -4,7 +4,7 @@ use std::path::Path;
 use std::process::Command;
 
 use fs_err as fs;
-use miden_assembly::diagnostics::{IntoDiagnostic, Result, WrapErr, miette};
+use miden_assembly::diagnostics::{IntoDiagnostic, Result, WrapErr, diagnostic};
 use miden_assembly::{Path as MasmPath, ProjectTargetSelector};
 use miden_core_lib::CoreLibrary;
 use miden_mast_package::{Package, PackageExport};
@@ -274,30 +274,31 @@ fn generate_kernel_proc_hash_file(kernel: &Package, build_dir: &str) -> Result<(
     for proc_info in kernel_api_exports.iter() {
         let name = proc_info.path.last().unwrap();
         if !offsets.contains_key(name) {
-            return Err(miette::miette!(
+            return Err(diagnostic!(
                 "Offset constant for kernel procedure `{}` not found in `{offsets_filename:?}`",
                 proc_info.path,
-            ));
+            )
+            .into());
         }
     }
 
     let generated_procs: BTreeMap<usize, String> = offsets
         .iter()
-        .map(|(name, &offset)| {
+        .map(|(name, &offset)| -> Result<_> {
             let mut matching_exports =
                 kernel_api_exports.iter().filter(|proc_info| proc_info.path.last().unwrap() == name);
             let proc_info = matching_exports.next().ok_or_else(|| {
-                miette::miette!(
+                diagnostic!(
                     "Kernel procedure offset `{name}` in `{offsets_filename:?}` does not match any exported procedure"
                 )
             })?;
 
             if let Some(other_proc_info) = matching_exports.next() {
-                return Err(miette::miette!(
+                return Err(diagnostic!(
                     "Kernel procedure offset `{name}` in `{offsets_filename:?}` matches multiple exported procedures: `{}` and `{}`",
                     proc_info.path,
                     other_proc_info.path,
-                ));
+                ).into());
             }
 
             Ok((offset, format!("    // {name}\n    word!(\"{}\"),", proc_info.digest)))
@@ -445,10 +446,11 @@ fn validate_tx_kernel_category(errors: &[NamedError]) -> Result<()> {
             .iter()
             .any(|known_category| error.name.starts_with(known_category))
         {
-            return Err(miette::miette!(
+            return Err(diagnostic!(
                 "error `{}` does not start with a known tx kernel error category",
                 error.name
-            ));
+            )
+            .into());
         }
     }
 

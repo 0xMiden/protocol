@@ -1,7 +1,7 @@
 use alloc::sync::Arc;
 use std::collections::BTreeSet;
 
-use miden_processor::ExecutionError;
+use miden_processor::ProcessorError;
 use miden_processor::operation::OperationError;
 use miden_protocol::account::{Account, AccountBuilder, AccountId, AccountType};
 use miden_protocol::assembly::DefaultSourceManager;
@@ -411,10 +411,8 @@ async fn estimate_note_fee_rejects_non_u32_timeframe_or_priority(
     // variant explicitly and assert on its error code.
     assert_transaction_executor_error!(
         result,
-        matches ExecutionError::OperationError {
-            err: OperationError::U32AssertionFailed { err_code, .. },
-            ..
-        } if err_code == ERR_TIMEFRAME_OR_PRIORITY_NOT_U32.code()
+        matches ProcessorError::Operation(OperationError::U32AssertionFailed { err_code, .. })
+            if err_code == ERR_TIMEFRAME_OR_PRIORITY_NOT_U32.code()
     );
 
     Ok(())

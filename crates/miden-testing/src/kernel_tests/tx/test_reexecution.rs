@@ -1,11 +1,12 @@
 //! Tests that an executed transaction can be proven and re-executed from its inputs alone.
 
 use alloc::collections::BTreeSet;
+use alloc::string::ToString;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use anyhow::Context;
-use miden_processor::{FutureMaybeSend, LoadedMastForest, MastForestStore};
+use miden_processor::{FutureMaybeSend, LoadedMastForest, MastForestStore, ProcessorError};
 use miden_protocol::Word;
 use miden_protocol::account::{
     AccountBuilder,
@@ -42,11 +43,12 @@ use miden_tx::{
     DataStoreError,
     LocalTransactionProver,
     TransactionExecutor,
+    TransactionExecutorError,
     TransactionMastStore,
 };
 
 use super::test_ies::{SealingAccount, execute_sealing_transaction, secret_key};
-use crate::{AccountState, Auth, MockChain};
+use crate::{AccountState, Auth, MockChain, TestTransactionBuilder};
 
 /// Tests that a transaction which uses FPI and a signature can be re-executed and proven from its
 /// executed inputs without fetching any data again.
@@ -172,6 +174,42 @@ async fn sealing_transaction_can_be_reexecuted_from_its_inputs() -> anyhow::Resu
     Ok(())
 }
 
+/// A failed account-code lookup must retain the datastore error through the executor host and VM.
+#[tokio::test]
+async fn mast_loading_preserves_data_store_errors() -> anyhow::Result<()> {
+    let mock_tx = TestTransactionBuilder::with_existing_mock_account().build()?;
+    let tx_inputs = mock_tx.tx_inputs().clone();
+    let auth_root = *tx_inputs.account().code().procedures()[0].mast_root();
+    let mut data_store = TransactionInputsDataStore::new(tx_inputs.clone());
+    // Keep the built-in packages, but omit the account's code so authentication must fetch it.
+    data_store.mast_store = TransactionMastStore::new();
+
+    let error = TransactionExecutor::<'_, '_, _, UnreachableAuth>::new(&data_store)
+        .execute_transaction(
+            tx_inputs.account().id(),
+            tx_inputs.ref_block(),
+            tx_inputs.input_notes().clone(),
+            tx_inputs.tx_args().clone(),
+        )
+        .await
+        .unwrap_err();
+    let TransactionExecutorError::TransactionProgramExecutionFailed(error) = error else {
+        panic!("expected a VM execution error, got {error}");
+    };
+    let kind = error.into_kind();
+    let ProcessorError::MastForestLoad { root_digest, source } = kind else {
+        panic!("expected a MAST loading error, got {kind}");
+    };
+    assert_eq!(root_digest, auth_root);
+    let source = source.downcast_ref::<DataStoreError>().expect("original datastore error type");
+    assert_eq!(
+        source.to_string(),
+        format!("MAST forest for {auth_root} is not in transaction inputs")
+    );
+
+    Ok(())
+}
+
 // TRANSACTION INPUTS DATA STORE
 // ================================================================================================
 
@@ -287,6 +325,12 @@ impl DataStore for TransactionInputsDataStore {
         &self,
         procedure_root: ProcedureRoot,
     ) -> impl FutureMaybeSend<Result<Option<LoadedMastForest>, DataStoreError>> {
-        async move { Ok(self.mast_store.get(&procedure_root.as_word())) }
+        async move {
+            self.mast_store.get(&procedure_root.as_word()).map(Some).ok_or_else(|| {
+                DataStoreError::other(format!(
+                    "MAST forest for {procedure_root} is not in transaction inputs"
+                ))
+            })
+        }
     }
 }

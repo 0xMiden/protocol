@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use anyhow::Context;
 use assert_matches::assert_matches;
 use miden_crypto::rand::EidosRandomCoin;
-use miden_processor::{ExecutionError, Word};
+use miden_processor::{ProcessorError, Word};
 use miden_protocol::Hasher;
 use miden_protocol::account::auth::AuthScheme;
 use miden_protocol::account::component::AccountComponentMetadata;
@@ -269,7 +269,7 @@ async fn native_account_commitment_from_tx_script_is_rejected(
 
     assert_transaction_executor_error!(
         result,
-        matches ExecutionError::EventError { error: ref event_err, .. }
+        matches ProcessorError::Event { source: ref event_err, .. }
             if matches!(
                 event_err.downcast_ref::<TransactionKernelError>(),
                 Some(TransactionKernelError::UnknownAccountProcedure(_))
@@ -341,33 +341,14 @@ async fn test_account_validate_id() -> anyhow::Result<()> {
             (Ok(_), Some(err)) => {
                 anyhow::bail!("expected error {err} but validation was successful")
             },
-            (
-                Err(ExecutionError::OperationError {
-                    err:
-                        miden_processor::operation::OperationError::FailedAssertion {
-                            err_code,
-                            err_msg,
-                        },
-                    ..
-                }),
-                Some(err),
-            ) => {
-                if err_code != err.code() {
-                    anyhow::bail!(
-                        "actual error \"{}\" (code: {err_code}) did not match expected error {err}",
-                        err_msg.as_ref().map(AsRef::as_ref).unwrap_or("<no message>")
-                    );
+            (Err(actual), Some(err)) => {
+                if !err.matches_execution_error(&actual) {
+                    anyhow::bail!("actual error {actual} did not match expected error {err}");
                 }
             },
             (Err(err), None) => {
                 return Err(anyhow::anyhow!(
                     "validation is supposed to succeed but error occurred: {}",
-                    PrintDiagnostic::new(&err)
-                ));
-            },
-            (Err(err), Some(_)) => {
-                return Err(anyhow::anyhow!(
-                    "unexpected different error than expected: {}",
                     PrintDiagnostic::new(&err)
                 ));
             },
@@ -426,33 +407,14 @@ async fn test_account_validate_structure_ignores_version() -> anyhow::Result<()>
             (Ok(_), Some(err)) => {
                 anyhow::bail!("expected error {err} but validation was successful")
             },
-            (
-                Err(ExecutionError::OperationError {
-                    err:
-                        miden_processor::operation::OperationError::FailedAssertion {
-                            err_code,
-                            err_msg,
-                        },
-                    ..
-                }),
-                Some(err),
-            ) => {
-                if err_code != err.code() {
-                    anyhow::bail!(
-                        "actual error \"{}\" (code: {err_code}) did not match expected error {err}",
-                        err_msg.as_ref().map(AsRef::as_ref).unwrap_or("<no message>")
-                    );
+            (Err(actual), Some(err)) => {
+                if !err.matches_execution_error(&actual) {
+                    anyhow::bail!("actual error {actual} did not match expected error {err}");
                 }
             },
             (Err(err), None) => {
                 return Err(anyhow::anyhow!(
                     "validation is supposed to succeed but error occurred: {}",
-                    PrintDiagnostic::new(&err)
-                ));
-            },
-            (Err(err), Some(_)) => {
-                return Err(anyhow::anyhow!(
-                    "unexpected different error than expected: {}",
                     PrintDiagnostic::new(&err)
                 ));
             },
@@ -1466,7 +1428,7 @@ async fn test_account_upgrade_rejects_missing_code() -> anyhow::Result<()> {
 
     assert_transaction_executor_error!(
         result,
-        matches ExecutionError::EventError { error: ref event_err, .. }
+        matches ProcessorError::Event { source: ref event_err, .. }
             if matches!(
                 event_err.downcast_ref::<TransactionKernelError>(),
                 Some(TransactionKernelError::AccountCodeUpgradeMissing(new_code_commitment))
@@ -1494,7 +1456,7 @@ async fn test_account_upgrade_rejects_invalid_code() -> anyhow::Result<()> {
 
     assert_transaction_executor_error!(
         result,
-        matches ExecutionError::EventError { error: ref event_err, .. }
+        matches ProcessorError::Event { source: ref event_err, .. }
             if matches!(
                 event_err.downcast_ref::<TransactionKernelError>(),
                 Some(TransactionKernelError::AccountCodeUpgradeInvalid { new_code_commitment, .. })
@@ -1527,7 +1489,7 @@ async fn test_account_upgrade_rejects_code_not_matching_commitment() -> anyhow::
 
     assert_transaction_executor_error!(
         result,
-        matches ExecutionError::EventError { error: ref event_err, .. }
+        matches ProcessorError::Event { source: ref event_err, .. }
             if matches!(
                 event_err.downcast_ref::<TransactionKernelError>(),
                 Some(TransactionKernelError::AccountCodeUpgradeCommitmentMismatch {
@@ -1667,7 +1629,7 @@ async fn test_native_account_upgrade_from_tx_script_is_rejected() -> anyhow::Res
     // while resolving the caller's procedure index.
     assert_transaction_executor_error!(
         execution_result,
-        matches ExecutionError::EventError { error: ref event_err, .. }
+        matches ProcessorError::Event { source: ref event_err, .. }
             if matches!(
                 event_err.downcast_ref::<TransactionKernelError>(),
                 Some(TransactionKernelError::UnknownAccountProcedure(_))

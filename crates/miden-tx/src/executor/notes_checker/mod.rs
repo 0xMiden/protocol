@@ -1,7 +1,7 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use miden_processor::ExecutionError;
+use miden_processor::{PackageSourceDebugContext, Processor, ProcessorError};
 use miden_protocol::account::AccountId;
 use miden_protocol::block::BlockNumber;
 use miden_protocol::note::Note;
@@ -14,7 +14,7 @@ use miden_protocol::transaction::{
 };
 use miden_standards::note::{NoteConsumptionStatus, StandardNote};
 
-use super::{ProgramExecutor, TransactionExecutor};
+use super::TransactionExecutor;
 use crate::auth::TransactionAuthenticator;
 use crate::errors::TransactionCheckerError;
 use crate::executor::map_execution_error;
@@ -45,18 +45,17 @@ use fee::{fee_error, is_insufficient_fee_balance};
 /// The check is performed using the [NoteConsumptionChecker::check_notes_consumability] procedure.
 /// Essentially runs the transaction to make sure that provided input notes could be consumed by the
 /// account.
-pub struct NoteConsumptionChecker<'a, STORE, AUTH, EXEC: ProgramExecutor> {
-    tx_executor: &'a TransactionExecutor<'a, 'a, STORE, AUTH, EXEC>,
+pub struct NoteConsumptionChecker<'a, STORE, AUTH> {
+    tx_executor: &'a TransactionExecutor<'a, 'a, STORE, AUTH>,
 }
 
-impl<'a, STORE, AUTH, EXEC> NoteConsumptionChecker<'a, STORE, AUTH, EXEC>
+impl<'a, STORE, AUTH> NoteConsumptionChecker<'a, STORE, AUTH>
 where
     STORE: DataStore + Sync,
     AUTH: TransactionAuthenticator + Sync,
-    EXEC: ProgramExecutor,
 {
     /// Creates a new [`NoteConsumptionChecker`] instance with the given transaction executor.
-    pub fn new(tx_executor: &'a TransactionExecutor<'a, 'a, STORE, AUTH, EXEC>) -> Self {
+    pub fn new(tx_executor: &'a TransactionExecutor<'a, 'a, STORE, AUTH>) -> Self {
         NoteConsumptionChecker { tx_executor }
     }
 
@@ -436,17 +435,20 @@ where
 
         let program = TransactionKernel::main();
         let kernel_debug_info = TransactionKernel::main_debug_info();
-        let executor =
-            EXEC::new(stack_inputs, advice_inputs, self.tx_executor.exec_options.clone())
-                .map_err(ExecutionError::advice_error_no_context)
-                .map_err(map_execution_error)
-                .map_err(TransactionCheckerError::PrologueExecution)?;
-        let result = executor
-            .with_debug_info(kernel_debug_info.as_deref().cloned().unwrap_or_default())
-            .with_entrypoint_source_node(TransactionKernel::main_entrypoint_source_node())
-            .execute(&program, &mut host)
-            .await
-            .map_err(map_execution_error);
+        let debug_info = kernel_debug_info.as_deref().cloned().unwrap_or_default();
+        let executor = Processor::new(&program)
+            .with_stack_inputs(stack_inputs)
+            .with_advice(advice_inputs)
+            .with_options(self.tx_executor.exec_options.clone())
+            .with_source_context(Some(PackageSourceDebugContext::new_optional(
+                &debug_info,
+                TransactionKernel::main_entrypoint_source_node(),
+            )))
+            .execute()
+            .prepare()
+            .map_err(map_execution_error)
+            .map_err(TransactionCheckerError::PrologueExecution)?;
+        let result = executor.run(&mut host).await.map_err(map_execution_error);
 
         let (tx_progress, lazy_loaded_data) = host.into_notes_checker_parts();
 
@@ -519,11 +521,16 @@ where
                     // exceeding the cycle limit. In this case, the note's interval has a
                     // start but no end, and the total cycles consumed equals the max allowed.
                     let failed_note_cycle_count = match &error {
-                        TransactionExecutorError::TransactionProgramExecutionFailed(
-                            ExecutionError::CycleLimitExceeded(max_cycles),
-                        ) => last_note_interval
-                            .start()
-                            .map(|start| *max_cycles as usize - usize::from(start)),
+                        TransactionExecutorError::TransactionProgramExecutionFailed(err) => {
+                            match err.kind() {
+                                ProcessorError::CycleLimitExceeded(max_cycles) => {
+                                    last_note_interval
+                                        .start()
+                                        .map(|start| *max_cycles as usize - usize::from(start))
+                                },
+                                _ => None,
+                            }
+                        },
                         _ => None,
                     };
 
