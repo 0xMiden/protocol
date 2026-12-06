@@ -1,6 +1,4 @@
 use std::collections::BTreeMap;
-use std::fs::File;
-use std::io::Write;
 use std::path::Path;
 
 use anyhow::{Context, Result};
@@ -36,11 +34,6 @@ async fn main() -> Result<()> {
         Some(other) => anyhow::bail!("unknown argument `{other}`; expected `update-generated`"),
     };
 
-    // create a template file for benchmark results
-    let path = Path::new("bin/bench-transaction/bench-tx.json");
-    let mut file = File::create(path).context("failed to create file")?;
-    file.write_all(b"{}").context("failed to write to file")?;
-
     let mut benchmark_results = Vec::new();
     let mut measured_cycles = BTreeMap::new();
     for &bench in ExecutionBenchmark::all() {
@@ -49,7 +42,7 @@ async fn main() -> Result<()> {
         benchmark_results.push((bench, printer));
     }
 
-    // store benchmark results in the JSON file
+    let path = Path::new("bin/bench-transaction/bench-tx.json");
     write_bench_results_to_json(path, benchmark_results)?;
 
     if update_cost_tables {

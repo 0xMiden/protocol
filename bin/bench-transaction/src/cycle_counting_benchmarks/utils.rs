@@ -1,11 +1,11 @@
-use std::fs::{read_to_string, write};
+use std::fs::write;
 use std::path::Path;
 
 use anyhow::Context;
 use miden_processor::trace::TraceLenSummary;
 use miden_protocol::transaction::TransactionMeasurements;
 use serde::Serialize;
-use serde_json::{Value, from_str, to_string_pretty};
+use serde_json::Map;
 
 use super::ExecutionBenchmark;
 use crate::note_labels::NoteLabels;
@@ -133,22 +133,17 @@ pub fn write_bench_results_to_json(
     path: &Path,
     tx_benchmarks: Vec<(ExecutionBenchmark, MeasurementsPrinter)>,
 ) -> anyhow::Result<()> {
-    // convert benchmark file internals to the JSON Value
-    let benchmark_file = read_to_string(path).context("failed to read benchmark file")?;
-    let mut benchmark_json: Value =
-        from_str(&benchmark_file).context("failed to convert benchmark contents to json")?;
+    let mut benchmark_json = Map::new();
 
-    // fill benchmarks JSON with results of each benchmark
     for (bench_type, tx_progress) in tx_benchmarks {
         let tx_benchmark_json = serde_json::to_value(tx_progress)
             .context("failed to convert tx measurements to json")?;
 
-        benchmark_json[bench_type.to_string()] = tx_benchmark_json;
+        benchmark_json.insert(bench_type.to_string(), tx_benchmark_json);
     }
 
-    // write the benchmarks JSON to the results file
-    let mut serialized =
-        to_string_pretty(&benchmark_json).expect("failed to convert json to String");
+    let mut serialized = serde_json::to_string_pretty(&benchmark_json)
+        .context("failed to serialize benchmark results")?;
     serialized.push('\n');
     write(path, serialized).context("failed to write benchmark results to file")?;
 
