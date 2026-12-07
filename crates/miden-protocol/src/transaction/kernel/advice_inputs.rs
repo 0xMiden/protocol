@@ -8,7 +8,13 @@ use crate::block::code_tree::PartialCodeTree;
 use crate::crypto::SequentialCommit;
 use crate::crypto::merkle::InnerNodeInfo;
 use crate::protocol_config::ProtocolConfig;
-use crate::transaction::{AccountInputs, InputNote, PartialBlockchain, TransactionInputs};
+use crate::transaction::{
+    AccountInputs,
+    InputNote,
+    PartialBlockchain,
+    PrecompileHandling,
+    TransactionInputs,
+};
 use crate::vm::AdviceInputs;
 use crate::{EMPTY_WORD, Felt, Word, ZERO};
 
@@ -25,10 +31,10 @@ impl TransactionAdviceInputs {
     ///
     /// The created advice inputs will be populated with the data required for executing a
     /// transaction with the specified transaction inputs.
-    pub fn new(tx_inputs: &TransactionInputs) -> Self {
+    pub fn new(tx_inputs: &TransactionInputs, precompile_handling: PrecompileHandling) -> Self {
         let mut inputs = TransactionAdviceInputs::default();
 
-        inputs.build_stack(tx_inputs);
+        inputs.build_stack(tx_inputs, precompile_handling);
         inputs.add_protocol_config(tx_inputs.protocol_config());
         inputs.add_partial_blockchain(tx_inputs.blockchain());
         inputs.add_input_notes(tx_inputs);
@@ -158,6 +164,7 @@ impl TransactionAdviceInputs {
     /// The following data is pushed to the advice stack (words shown in memory-order):
     ///
     /// [
+    ///     precompile_handling,
     ///     [version, block_num, timestamp, 0],
     ///     PREV_BLOCK_COMMITMENT,
     ///     CHAIN_COMMITMENT,
@@ -180,7 +187,13 @@ impl TransactionAdviceInputs {
     ///     TX_SCRIPT_ARGS,
     ///     AUTH_ARGS,
     /// ]
-    fn build_stack(&mut self, tx_inputs: &TransactionInputs) {
+    fn build_stack(
+        &mut self,
+        tx_inputs: &TransactionInputs,
+        precompile_handling: PrecompileHandling,
+    ) {
+        self.extend_stack([Felt::from(precompile_handling as u8)]);
+
         // --- block header data (keep in sync with kernel's process_block_data) --
         self.extend_stack(tx_inputs.block_header().to_elements());
 

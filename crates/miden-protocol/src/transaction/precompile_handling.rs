@@ -9,6 +9,7 @@ pub enum PrecompileHandling {
     ///
     /// The resulting VM proof alone does not recursively attest to that work. An execution with
     /// no precompile obligations still produces a complete proof.
+    #[default]
     Deferred = 0,
 
     /// Recursively verifies a precompile proof under the authenticated protocol security policy,
@@ -17,6 +18,5 @@ pub enum PrecompileHandling {
     ///
     /// Execution fails if the proof does not meet the minimum security. Raising precompile work
     /// limits can exceed the security supported by the VM's fixed proof parameters.
-    #[default]
     Recursive = 1,
 }

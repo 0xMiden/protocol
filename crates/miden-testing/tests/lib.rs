@@ -34,11 +34,25 @@ use miden_protocol::vm::{HashFunction, PrecompileStatus, VerificationOutcome};
 use miden_protocol::{MIN_PROOF_SECURITY_LEVEL, PROTOCOL_PROOF_HASH, Word};
 use miden_standards::code_builder::CodeBuilder;
 use miden_testing::{Auth, MockChain, assert_transaction_executor_error};
-use miden_tx::{ExecutionOptions, LocalTransactionProver, Prover, TransactionProverError};
+use miden_tx::{
+    ExecutionOptions,
+    LocalTransactionProver,
+    PrecompileHandling,
+    Prover,
+    TransactionProverError,
+};
 use rstest::rstest;
 
 // HELPER FUNCTIONS
 // ================================================================================================
+
+pub async fn prove_and_verify_transaction_deferred(
+    executed_transaction: ExecutedTransaction,
+) -> Result<(), TransactionVerifierError> {
+    let (_, outcome) = prove_and_verify_transaction(executed_transaction).await?;
+    assert!(!outcome.is_complete());
+    Ok(())
+}
 
 /// Proves `executed_transaction` locally, round-trips it and verifies it.
 pub async fn prove_and_verify_transaction_complete(
@@ -66,7 +80,7 @@ pub async fn prove_and_verify_transaction(
     let proven_tx_header = TransactionHeader::from(&proven_transaction);
 
     assert_eq!(proven_transaction.proof().vm().proof.hash_fn(), PROTOCOL_PROOF_HASH);
-    assert!(matches!(proven_transaction.proof().precompile(), PrecompileStatus::Empty));
+    assert!(!matches!(proven_transaction.proof().precompile(), PrecompileStatus::Proven(_)));
 
     assert_eq!(proven_transaction.id(), executed_transaction_id);
     assert_eq!(proven_tx_header, executed_tx_header);
@@ -84,48 +98,38 @@ pub async fn prove_and_verify_transaction(
     let verifier = TransactionVerifier::new(miden_protocol::MIN_PROOF_SECURITY_LEVEL);
 
     let outcome = verifier.verify(&proven_transaction)?;
-    assert!(outcome.is_complete());
-    assert!(outcome.outstanding_precompile_root().is_none());
 
     Ok((proven_transaction, outcome))
 }
 
-/// The epilogue settles both script and authentication precompile work. Falcon and nonce-only
-/// authentication exercise the empty-root path. The complete proof must also pass batch admission.
+/// The local prover leaves precompile claims for the batch prover, so a transaction that
+/// authenticates with ECDSA verifies while its precompile obligation is still outstanding. Falcon
+/// is the control: it verifies in-circuit and uses no precompile, so its proof is complete.
+///
+/// Both must also pass `ProposedBatch::new`, which verifies the proof of every transaction it
+/// batches.
 #[rstest]
 #[case::ecdsa(Auth::basic_ecdsa(), false)]
-#[case::falcon(Auth::basic_falcon(), false)]
-#[case::no_precompiles(Auth::IncrNonce, false)]
-#[case::script_precompile(Auth::IncrNonce, true)]
-#[case::script_and_auth_precompiles(Auth::basic_ecdsa(), true)]
+#[case::falcon(Auth::basic_falcon(), true)]
 #[tokio::test]
-async fn prove_and_verify_settles_precompile_claims(
+async fn prove_and_verify_defers_precompile_claims(
     #[case] auth: Auth,
-    #[case] script_precompile: bool,
+    #[case] is_complete: bool,
 ) -> anyhow::Result<()> {
     let mut builder = MockChain::builder();
     let account = builder.add_existing_wallet(auth)?;
     let note = builder.add_p2any_note(account.id(), NoteType::Public, [])?;
     let mock_chain = builder.build()?;
 
-    let mut transaction =
-        mock_chain.build_transaction(account.id()).authenticated_input_note(note.id());
-    if script_precompile {
-        transaction = transaction.tx_script(CodeBuilder::default().compile_tx_script(
-            "use miden::core::precompiles::u256
-             @transaction_script
-             pub proc main
-                 exec.u256::push_one_digest
-                 dupw exec.u256::add
-                 exec.u256::push_two_digest
-                 exec.u256::assert_eq
-             end",
-        )?);
-    }
-    let executed = transaction.build()?.execute().await?;
+    let executed = mock_chain
+        .build_transaction(account.id())
+        .authenticated_input_note(note.id())
+        .build()?
+        .execute()
+        .await?;
 
     let (proven_transaction, outcome) = prove_and_verify_transaction(executed).await?;
-    assert!(outcome.is_complete());
+    assert_eq!(outcome.is_complete(), is_complete);
 
     let transactions = vec![Arc::new(proven_transaction)];
     let (batch_reference_block, partial_blockchain, unauthenticated_note_proofs) = mock_chain
@@ -140,6 +144,44 @@ async fn prove_and_verify_settles_precompile_claims(
     )?;
     assert_eq!(batch.transactions().len(), 1);
 
+    Ok(())
+}
+
+/// A single recursive proof covers the script's claims and any claims added during authentication.
+#[rstest]
+#[case::script_only(Auth::IncrNonce)]
+#[case::script_and_auth(Auth::basic_ecdsa())]
+#[tokio::test]
+async fn prove_and_verify_settles_precompile_claims(#[case] auth: Auth) -> anyhow::Result<()> {
+    let mut builder = MockChain::builder();
+    let account = builder.add_existing_wallet(auth)?;
+    let chain = builder.build()?;
+    let script = CodeBuilder::default().compile_tx_script(
+        "use miden::core::precompiles::u256
+         @transaction_script
+         pub proc main
+             exec.u256::push_one_digest
+             dupw exec.u256::add
+             exec.u256::push_two_digest
+             exec.u256::assert_eq
+         end",
+    )?;
+    let executed = chain
+        .build_transaction(account.id())
+        .tx_script(script)
+        .build()?
+        .execute()
+        .await?;
+    let proven = LocalTransactionProver::default()
+        .with_precompile_handling(PrecompileHandling::Recursive)
+        .prove(executed)?;
+
+    assert!(matches!(proven.proof().precompile(), PrecompileStatus::Empty));
+    assert!(
+        TransactionVerifier::new(MIN_PROOF_SECURITY_LEVEL)
+            .verify(&proven)?
+            .is_complete()
+    );
     Ok(())
 }
 

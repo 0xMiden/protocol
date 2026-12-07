@@ -6,22 +6,21 @@ use miden_protocol::batch::ProposedBatch;
 use miden_protocol::transaction::TransactionVerifier;
 use miden_protocol::vm::PrecompileStatus;
 use miden_protocol::{CoreLibrary, MIN_PROOF_SECURITY_LEVEL, Word};
-use miden_standards::code_builder::CodeBuilder;
 use miden_testing::{Auth, MockChain};
+use miden_tx::PrecompileHandling::{Deferred, Recursive};
 use miden_tx::{LocalTransactionProver, PrecompileHandling, TransactionExecutor};
 use rstest::rstest;
 
+/// Proving defaults to deferred handling even when execution already settled locally.
 #[rstest]
-#[case::deferred(PrecompileHandling::Deferred, Some(PrecompileHandling::Deferred), true)]
-#[case::deferred_to_default_recursive(PrecompileHandling::Deferred, None, true)]
-#[case::recursive_to_deferred(
-    PrecompileHandling::Recursive,
-    Some(PrecompileHandling::Deferred),
-    true
-)]
-#[case::no_work(PrecompileHandling::Deferred, Some(PrecompileHandling::Deferred), false)]
+#[case::deferred(Deferred, None, true)]
+#[case::deferred_to_recursive(Deferred, Some(Recursive), true)]
+#[case::recursive_to_deferred(Recursive, None, true)]
+#[case::recursive_replay(Recursive, Some(Recursive), true)]
+#[case::no_work(Deferred, None, false)]
+#[case::no_work_recursive(Recursive, Some(Recursive), false)]
 #[tokio::test]
-async fn host_precompile_modes_preserve_effects_and_acceptance_policy(
+async fn precompile_modes_preserve_effects_and_acceptance_policy(
     #[case] execution_mode: PrecompileHandling,
     #[case] proving_mode: Option<PrecompileHandling>,
     #[case] has_work: bool,
@@ -32,9 +31,11 @@ async fn host_precompile_modes_preserve_effects_and_acceptance_policy(
     let chain = builder.build()?;
     let transaction = chain.build_transaction(account.id()).build()?;
 
-    let mut executor = TransactionExecutor::new(&transaction)
-        .with_precompile_handling(execution_mode)
-        .with_program_executor::<miden_tx::DefaultProgramExecutor>();
+    let mut executor = TransactionExecutor::new(&transaction);
+    if execution_mode == Recursive {
+        executor = executor.with_precompile_handling(Recursive);
+    }
+    let mut executor = executor.with_program_executor::<miden_tx::DefaultProgramExecutor>();
     if let Some(authenticator) = transaction.authenticator() {
         executor = executor.with_authenticator(authenticator);
     }
@@ -54,10 +55,11 @@ async fn host_precompile_modes_preserve_effects_and_acceptance_policy(
         Some(mode) => prover.with_precompile_handling(mode),
         None => prover,
     };
+    let mode = proving_mode.unwrap_or(Deferred);
     let proven = prover.prove(executed)?;
     assert_eq!(proven.id(), expected_id);
     let outcome = TransactionVerifier::new(MIN_PROOF_SECURITY_LEVEL).verify(&proven)?;
-    let deferred = has_work && proving_mode == Some(PrecompileHandling::Deferred);
+    let deferred = has_work && mode == Deferred;
     assert_eq!(proven.precompile_witness().is_some(), deferred);
     if deferred {
         assert!(matches!(proven.proof().precompile(), PrecompileStatus::Deferred(_)));
@@ -86,32 +88,5 @@ async fn host_precompile_modes_preserve_effects_and_acceptance_policy(
         MIN_PROOF_SECURITY_LEVEL,
     )?;
     assert_eq!(batch.transactions().len(), 1);
-    Ok(())
-}
-
-#[tokio::test]
-async fn transaction_scripts_cannot_request_the_host_precompile_mode() -> anyhow::Result<()> {
-    let mut builder = MockChain::builder();
-    let account = builder.add_existing_wallet(Auth::IncrNonce)?;
-    let chain = builder.build()?;
-    let script = CodeBuilder::default().compile_tx_script(
-        "const MODE_REQUEST = event(\"miden::protocol::epilogue::precompile_handling\")
-         @transaction_script
-         pub proc main
-             emit.MODE_REQUEST
-         end",
-    )?;
-    let error = chain
-        .build_transaction(account.id())
-        .tx_script(script)
-        .build()?
-        .execute()
-        .await
-        .expect_err("an untrusted script queried the host mode");
-    assert!(
-        error.to_string().contains(
-            "precompile handling requests must originate in the transaction kernel context"
-        )
-    );
     Ok(())
 }

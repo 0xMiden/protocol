@@ -35,10 +35,8 @@ pub use mast_store::TransactionMastStore;
 
 /// Local Transaction prover is a stateless component which is responsible for proving transactions.
 ///
-/// By default the transaction epilogue recursively verifies its precompile proof, and the resulting
-/// transaction proof carries no outstanding precompile work. [`PrecompileHandling::Deferred`]
-/// leaves that work in a portable witness for subsequent settlement; strict protocol transaction
-/// verification and batch admission reject such incomplete proofs.
+/// By default, the batch prover proves outstanding precompile claims across transactions.
+/// Use [`Self::with_precompile_handling`] to settle them in the transaction epilogue instead.
 ///
 /// Each `prove()` call creates a fresh [`TransactionMastStore`] loaded with only the current
 /// transaction's account code, ensuring no state accumulates across calls. This is important
@@ -82,11 +80,10 @@ impl LocalTransactionProver {
 
     /// Selects how the transaction epilogue handles precompile work during proving.
     ///
-    /// The default is [`PrecompileHandling::Recursive`], independently of the mode used for the
-    /// initial transaction execution. [`PrecompileHandling::Deferred`] produces a VM proof with
-    /// an outstanding precompile witness when work exists. That witness can disclose precompile
-    /// inputs, and the resulting proof is rejected by strict transaction verification and batch
-    /// admission until the work is settled in a recursive proving run.
+    /// The default is [`PrecompileHandling::Deferred`], independently of the executor's mode.
+    /// Any outstanding claims travel with the transaction proof in a witness that can expose
+    /// precompile inputs to recipients. [`PrecompileHandling::Recursive`] keeps this witness
+    /// out of the proof by verifying the claims in the transaction epilogue.
     #[must_use]
     pub fn with_precompile_handling(mut self, precompile_handling: PrecompileHandling) -> Self {
         self.precompile_handling = precompile_handling;
@@ -167,7 +164,8 @@ impl LocalTransactionProver {
         tx_witness: impl Into<TransactionWitness>,
     ) -> Result<ProvenTransaction, TransactionProverError> {
         let (tx_inputs, final_account, expiration_block_num) = tx_witness.into().into_parts();
-        let (stack_inputs, advice_inputs) = TransactionKernel::prepare_inputs(&tx_inputs);
+        let (stack_inputs, advice_inputs) =
+            TransactionKernel::prepare_inputs(&tx_inputs, self.precompile_handling);
 
         // Create a per-call MAST store to avoid accumulating forests across prove
         // calls. Using the shared self.mast_store would grow monotonically (each
@@ -206,8 +204,7 @@ impl LocalTransactionProver {
             account_procedure_index_map,
             tx_args.ies_seal_seed().cloned(),
         )
-        .map_err(|err| TransactionProverError::TransactionHostCreationFailed(Box::new(err)))?
-        .with_precompile_handling(self.precompile_handling);
+        .map_err(|err| TransactionProverError::TransactionHostCreationFailed(Box::new(err)))?;
 
         let program = TransactionKernel::main();
         // Keep only the witness. Final advice is not needed for proving.

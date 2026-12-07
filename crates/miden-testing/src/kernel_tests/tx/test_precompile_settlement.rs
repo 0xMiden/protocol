@@ -6,32 +6,39 @@ use miden_processor::ProcessorError;
 use miden_processor::operation::OperationError;
 use miden_protocol::errors::tx_kernel::{
     ERR_EPILOGUE_INSUFFICIENT_PRECOMPILE_PROOF_SECURITY,
-    ERR_EPILOGUE_INVALID_PRECOMPILE_HANDLING,
+    ERR_EPILOGUE_PRECOMPILE_VERIFIER_ROOT_MISMATCH,
+    ERR_EPILOGUE_SECURITY_ESTIMATOR_ROOT_MISMATCH,
+    ERR_PROLOGUE_INVALID_PRECOMPILE_HANDLING,
 };
-use miden_protocol::transaction::memory::MINIMUM_PROOF_SECURITY_BITS_PTR;
+use miden_protocol::transaction::memory::{
+    MINIMUM_PROOF_SECURITY_BITS_PTR,
+    PRECOMPILE_HANDLING_PTR,
+    PRECOMPILE_VERIFIER_ROOT_PTR,
+    PROOF_SECURITY_ESTIMATOR_ROOT_PTR,
+};
 use miden_protocol::vm::AdviceInputs;
 use miden_protocol::{CoreLibrary, Felt, Word};
 
 use super::ExecutionOutputExt;
-use crate::{Auth, MockChain, assert_execution_error};
+use crate::{MockTransaction, TestTransactionBuilder, assert_execution_error};
 
 // Unused root-context memory, outside the authenticated configuration and account sections.
 const SETTLED_ROOT_PTR: u32 = 2300;
+const MODE_KEY: Word = Word::new([Felt::ONE; 4]);
 
-/// The host's deferred response leaves the same root and witness available for later proving.
-/// Non-boolean responses must fail before any proof request or clearing.
+// Supply the first advice element directly so malformed modes also reach the prologue.
+fn transaction(mode: Felt) -> anyhow::Result<MockTransaction> {
+    TestTransactionBuilder::with_existing_mock_account()
+        .add_advice_map_entry(MODE_KEY, vec![mode])
+        .build()
+}
+
+/// The prologue validates the mode before the epilogue decides whether to clear the witness.
 #[tokio::test]
-async fn epilogue_validates_precompile_handling_and_preserves_deferred_work() -> anyhow::Result<()>
-{
-    let mut builder = MockChain::builder();
-    let account = builder.add_existing_wallet(Auth::IncrNonce)?;
-    let chain = builder.build()?;
-    let transaction = chain.build_transaction(account.id()).build()?;
+async fn precompile_handling_is_validated_and_preserves_deferred_work() -> anyhow::Result<()> {
     let code = settlement_program(1, "exec.epilogue::finalize_transaction");
-
-    let output = transaction
-        .execute_code_with_precompile_handling_response(&code, Felt::ZERO)
-        .await?;
+    let output = transaction(Felt::ZERO)?.execute_code(&code).await?;
+    assert_eq!(output.get_kernel_mem_element(PRECOMPILE_HANDLING_PTR), Felt::ZERO);
     let deferred_root = output.get_kernel_mem_word(SETTLED_ROOT_PTR);
     assert_ne!(deferred_root, Word::empty());
     assert_eq!(output.precompile_root, deferred_root);
@@ -42,23 +49,33 @@ async fn epilogue_validates_precompile_handling_and_preserves_deferred_work() ->
     )));
 
     assert_execution_error!(
-        transaction
-            .execute_code_with_precompile_handling_response(&code, Felt::from(2u32))
-            .await,
-        ERR_EPILOGUE_INVALID_PRECOMPILE_HANDLING,
+        transaction(Felt::from(2u32))?.execute_code(&code).await,
+        ERR_PROLOGUE_INVALID_PRECOMPILE_HANDLING,
     );
-    // Responses outside the u32 range fail at the preceding `u32assert` with the same code.
     assert_execution_error!(
-        transaction
-            .execute_code_with_precompile_handling_response(
-                &code,
-                Felt::new(1u64 << 32).unwrap(),
-            )
-            .await,
+        transaction(Felt::new(1u64 << 32).unwrap())?.execute_code(&code).await,
         matches ProcessorError::Operation(OperationError::U32AssertionFailed { err_code, .. })
-            if err_code == ERR_EPILOGUE_INVALID_PRECOMPILE_HANDLING.code()
+            if err_code == ERR_PROLOGUE_INVALID_PRECOMPILE_HANDLING.code()
     );
 
+    Ok(())
+}
+
+/// Replacing a validated root must fail before the epilogue asks the host for a proof.
+#[tokio::test]
+async fn epilogue_rejects_unsupported_verifier_and_estimator_roots() -> anyhow::Result<()> {
+    let tx = transaction(Felt::ONE)?;
+    for (pointer, expected_error) in [
+        (PRECOMPILE_VERIFIER_ROOT_PTR, ERR_EPILOGUE_PRECOMPILE_VERIFIER_ROOT_MISMATCH),
+        (PROOF_SECURITY_ESTIMATOR_ROOT_PTR, ERR_EPILOGUE_SECURITY_ESTIMATOR_ROOT_MISMATCH),
+    ] {
+        let tail =
+            format!("padw mem_storew_le.{pointer} dropw exec.epilogue::finalize_transaction");
+        assert_execution_error!(
+            tx.execute_code(&settlement_program(1, &tail)).await,
+            expected_error
+        );
+    }
     Ok(())
 }
 
@@ -66,15 +83,13 @@ async fn epilogue_validates_precompile_handling_and_preserves_deferred_work() ->
 /// supplies a proof under the requested key without checking its statement or security policy.
 #[tokio::test]
 async fn cached_precompile_proof_must_match_root_and_security_policy() -> anyhow::Result<()> {
-    let mut builder = MockChain::builder();
-    let account = builder.add_existing_wallet(Auth::IncrNonce)?;
-    let chain = builder.build()?;
-    let mut transaction = chain.build_transaction(account.id()).build()?;
+    let mut transaction = transaction(Felt::ONE)?;
     let initial_args = transaction.tx_args().clone();
 
     let output = transaction
         .execute_code(&settlement_program(1, "exec.epilogue::finalize_transaction"))
         .await?;
+    assert_eq!(output.get_kernel_mem_element(PRECOMPILE_HANDLING_PTR), Felt::ONE);
     let settled_root = output.get_kernel_mem_word(SETTLED_ROOT_PTR);
     assert_ne!(settled_root, Word::empty());
     assert_eq!(output.precompile_root, Word::empty());
@@ -95,6 +110,14 @@ async fn cached_precompile_proof_must_match_root_and_security_policy() -> anyhow
     let other_root = other.precompile_root;
     assert_ne!(other_root, settled_root);
     assert_ne!(other_root, Word::empty());
+
+    let mut args = initial_args.clone();
+    args.extend_advice_inputs(cached.clone());
+    transaction.set_tx_args(args);
+    let output = transaction
+        .execute_code(&settlement_program(1, "exec.epilogue::finalize_transaction"))
+        .await?;
+    assert_eq!(output.precompile_root, Word::empty());
 
     enum Rejection {
         DifferentRoot,
@@ -166,6 +189,7 @@ fn settlement_program(repetitions: u32, tail: &str) -> String {
          use miden::core::precompiles::u256
          use miden::core::sys
          begin
+             adv_push drop push.{MODE_KEY} adv.push_mapval dropw
              exec.prologue::prepare_transaction
              repeat.{repetitions}
                  exec.u256::push_one_digest

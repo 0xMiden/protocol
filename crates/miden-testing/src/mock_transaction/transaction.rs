@@ -141,7 +141,7 @@ impl MockTransaction {
     ///
     /// - If the provided `code` is not a valid program.
     pub(crate) async fn execute_code(&self, code: &str) -> Result<ExecutionOutput, ExecError> {
-        self.execute_code_inner(code, true, None, None, None, None).await
+        self.execute_code_inner(code, true, None, None, None).await
     }
 
     /// Same as [`MockTransaction::execute_code`], except that the host does _not_ handle lazy
@@ -150,7 +150,7 @@ impl MockTransaction {
         &self,
         code: &str,
     ) -> Result<ExecutionOutput, ExecError> {
-        self.execute_code_inner(code, false, None, None, None, None).await
+        self.execute_code_inner(code, false, None, None, None).await
     }
 
     /// Same as [`MockTransaction::execute_code`], but overrides the host response to an input-note
@@ -160,7 +160,7 @@ impl MockTransaction {
         code: &str,
         response: [Felt; 2],
     ) -> Result<ExecutionOutput, ExecError> {
-        self.execute_code_inner(code, true, Some(response), None, None, None).await
+        self.execute_code_inner(code, true, Some(response), None, None).await
     }
 
     /// Same as [`MockTransaction::execute_code`], but overrides the host-advised account
@@ -171,18 +171,7 @@ impl MockTransaction {
         patch_response: Option<Felt>,
         delta_response: Option<Felt>,
     ) -> Result<ExecutionOutput, ExecError> {
-        self.execute_code_inner(code, true, None, patch_response, delta_response, None)
-            .await
-    }
-
-    /// Executes code with a host-supplied precompile handling response, including malformed values
-    /// for testing the epilogue's advice validation.
-    pub(crate) async fn execute_code_with_precompile_handling_response(
-        &self,
-        code: &str,
-        response: Felt,
-    ) -> Result<ExecutionOutput, ExecError> {
-        self.execute_code_inner(code, true, None, None, None, Some(response)).await
+        self.execute_code_inner(code, true, None, patch_response, delta_response).await
     }
 
     async fn execute_code_inner(
@@ -192,7 +181,6 @@ impl MockTransaction {
         input_note_index_response: Option<[Felt; 2]>,
         patch_commitment_body_block_count_response: Option<Felt>,
         delta_commitment_body_block_count_response: Option<Felt>,
-        precompile_handling_response: Option<Felt>,
     ) -> Result<ExecutionOutput, ExecError> {
         use alloc::borrow::ToOwned;
 
@@ -233,7 +221,8 @@ impl MockTransaction {
         tx_inputs
             .add_asset_witnesses(account.id(), asset_witnesses)
             .expect("asset witnesses should fit the native account's vault");
-        let (stack_inputs, advice_inputs) = TransactionKernel::prepare_inputs(&tx_inputs);
+        let (stack_inputs, advice_inputs) =
+            TransactionKernel::prepare_inputs(&tx_inputs, Default::default());
 
         // Virtual file name should be unique.
         let virtual_source_file = self.source_manager.load(
@@ -293,7 +282,6 @@ impl MockTransaction {
             patch_commitment_body_block_count_response,
             delta_commitment_body_block_count_response,
         );
-        mock_host.set_precompile_handling_response(precompile_handling_response);
 
         CodeExecutor::new(mock_host)
             .stack_inputs(stack_inputs)

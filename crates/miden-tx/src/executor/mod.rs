@@ -146,10 +146,9 @@ where
 
     /// Selects whether the epilogue leaves precompile work deferred or verifies it recursively.
     ///
-    /// The default is [`PrecompileHandling::Recursive`]. This configures execution only; a prover
-    /// chooses its own handling when it re-executes the transaction. Deferred execution avoids
-    /// generating a precompile proof, but its cycle measurements do not include recursive
-    /// verification performed by a subsequent recursive proving run.
+    /// The default is [`PrecompileHandling::Deferred`]. This setting applies only to execution.
+    /// The prover chooses its own mode, so deferred execution excludes any cycles the prover
+    /// later spends on recursive verification.
     #[must_use]
     pub fn with_precompile_handling(mut self, precompile_handling: PrecompileHandling) -> Self {
         self.precompile_handling = precompile_handling;
@@ -362,7 +361,8 @@ where
         (TransactionExecutorHost<'store, 'auth, STORE, AUTH>, StackInputs, AdviceInputs),
         TransactionExecutorError,
     > {
-        let (stack_inputs, tx_advice_inputs) = TransactionKernel::prepare_inputs(tx_inputs);
+        let (stack_inputs, tx_advice_inputs) =
+            TransactionKernel::prepare_inputs(tx_inputs, self.precompile_handling);
         let input_notes = tx_inputs.input_notes();
 
         let script_mast_store = ScriptMastForestStore::new(
@@ -392,8 +392,7 @@ where
             self.source_manager.clone(),
             tx_inputs.tx_args().ies_seal_seed().cloned(),
         )
-        .map_err(|err| TransactionExecutorError::TransactionHostCreationFailed(Box::new(err)))?
-        .with_precompile_handling(self.precompile_handling);
+        .map_err(|err| TransactionExecutorError::TransactionHostCreationFailed(Box::new(err)))?;
 
         let advice_inputs = tx_advice_inputs.into_advice_inputs();
 

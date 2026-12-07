@@ -27,7 +27,8 @@ use {EMPTY_SMT_ROOT, MAX_ASSETS_PER_NOTE, MAX_INPUT_NOTES_PER_TX, MAX_NOTE_STORA
     from miden::tx_kernel_core::constants
 use miden::tx_kernel_core::memory
 use {BLOCK_METADATA_PTR, INPUT_VAULT_ROOT_PTR, KERNEL_PROCEDURES_PTR, PARTIAL_BLOCKCHAIN_PTR,
-     PROTOCOL_CONFIG_SECTION_OFFSET, PROOF_VERIFICATION_CONFIG_PTR, MINIMUM_PROOF_SECURITY_BITS_PTR}
+     PRECOMPILE_HANDLING_PTR, PROTOCOL_CONFIG_SECTION_OFFSET, PROOF_VERIFICATION_CONFIG_PTR,
+     MINIMUM_PROOF_SECURITY_BITS_PTR}
     from miden::tx_kernel_core::memory
 use miden::tx_kernel_core::note
 
@@ -50,6 +51,9 @@ const ERR_PROLOGUE_GLOBAL_INPUTS_PROVIDED_DO_NOT_MATCH_BLOCK_NUMBER_COMMITMENT =
     "the provided global inputs do not match the block number commitment"
 
 const ERR_PROLOGUE_VERIFICATION_BASE_FEE_MUST_BE_U32 = "verification base fee must fit into a u32"
+
+const ERR_PROLOGUE_INVALID_PRECOMPILE_HANDLING =
+    "precompile handling must be 0 (deferred) or 1 (recursive)"
 
 const ERR_PROLOGUE_PROTOCOL_CONFIG_COMMITMENT_MISMATCH =
     "provided protocol config does not match the reference block's protocol config commitment"
@@ -154,7 +158,8 @@ end
 #! Inputs:
 #!   Operand stack: []
 #!   Advice map: {
-#!     PROTOCOL_CONFIG_COMMITMENT: [PROTOCOL_CONFIG_ELEMENTS]
+#!     PROTOCOL_CONFIG_COMMITMENT: [PROTOCOL_CONFIG_ELEMENTS],
+#!     PROOF_VERIFICATION_COMMITMENT: [PROOF_VERIFICATION_CONFIG_ELEMENTS]
 #!   }
 #! Outputs:
 #!   Operand stack: []
@@ -164,10 +169,13 @@ end
 #! - PROTOCOL_CONFIG_COMMITMENT is the commitment to the chain's protocol config.
 #! - [PROTOCOL_CONFIG_ELEMENTS] is the protocol config as a sequence of field elements, see
 #!   `ProtocolConfig::to_elements`.
+#! - PROOF_VERIFICATION_COMMITMENT commits to the verifier roots and security policy.
+#! - PROOF_VERIFICATION_CONFIG_ELEMENTS is the preimage checked by process_proof_verification_config.
 #!
 #! Panics if:
 #! - the provided protocol config does not match the commitment in the reference block header.
 #! - the fee asset ID is not a fungible asset ID.
+#! - process_proof_verification_config fails to authenticate the proof verification config.
 proc process_protocol_config()
     # move the protocol config elements from the advice map to the advice stack
     exec.memory::get_protocol_config_commitment
@@ -195,6 +203,8 @@ proc process_protocol_config()
     exec.memory::get_fee_asset_id exec.asset::id_into_composition
     eq.COMPOSITION_FUNGIBLE assert.err=ERR_PROLOGUE_FEE_ASSET_MUST_BE_FUNGIBLE
     # OS => []
+
+    exec.process_proof_verification_config
 end
 
 #! Authenticates and stores the proof verification config committed by the protocol config.
@@ -209,12 +219,21 @@ end
 #!   Operand stack: []
 #!   Advice stack: []
 #!
-#! Panics if the preimage has a noncanonical length, does not match its authenticated commitment,
-#! or contains an invalid security policy. The epilogue separately authenticates the linked
-#! precompile verifier and security estimator against these roots before settling any obligation.
+#! Where:
+#! - PROOF_VERIFICATION_COMMITMENT is the commitment stored in the protocol config.
+#! - VM_VERIFIER_ROOT and PRECOMPILE_VERIFIER_ROOT identify the accepted proof verifiers.
+#! - SECURITY_ESTIMATOR_ROOT identifies the procedure that estimates proof security.
+#! - minimum_bits is the minimum accepted proof security in bits.
+#!
+#! Panics if:
+#! - the config has the wrong length or does not match its commitment.
+#! - minimum_bits is outside 1..=255 or the padding is nonzero.
 proc process_proof_verification_config()
     exec.memory::get_proof_verification_config_commitment
     adv.push_mapvaln
+    # OS => [PROOF_VERIFICATION_COMMITMENT]
+    # AS => [num_elements, PROOF_VERIFICATION_CONFIG_ELEMENTS]
+
     adv_push eq.16 assert.err=ERR_PROLOGUE_PROOF_VERIFICATION_CONFIG_INVALID_LENGTH
     # OS => [PROOF_VERIFICATION_COMMITMENT]
     # AS => [PROOF_VERIFICATION_CONFIG_ELEMENTS]
@@ -1397,6 +1416,7 @@ end
 #!     account_id_suffix, account_id_prefix, block_num,
 #!   ]
 #!   Advice stack: [
+#!     precompile_handling,
 #!     BLOCK_HEADER_ELEMENTS,
 #!     [account_version, account_nonce, account_id_suffix, account_id_prefix]
 #!     ACCOUNT_VAULT_ROOT,
@@ -1428,6 +1448,7 @@ end
 #! - INITIAL_ACCOUNT_COMMITMENT is the account state prior to the transaction, EMPTY_WORD for new
 #!   accounts.
 #! - INPUT_NOTES_COMMITMENT, see `transaction::api::get_input_notes_commitment`.
+#! - precompile_handling selects deferred (0) or recursive (1) settlement.
 #! - BLOCK_HEADER_ELEMENTS is the reference block header, see process_block_data.
 #! - PARTIAL_BLOCKCHAIN_COMMITMENT is the sequential hash of the reference MMR.
 #! - PROTOCOL_CONFIG_ELEMENTS is the chain's protocol config, see process_protocol_config.
@@ -1450,6 +1471,7 @@ end
 #!   format see prologue::process_input_note.
 #!
 #! Panics if:
+#! - precompile_handling is neither 0 nor 1.
 #! - data provided by the advice provider does not match global inputs.
 #! - the account data is invalid.
 #! - any of the input notes do note exist in the note db.
@@ -1457,9 +1479,15 @@ pub proc prepare_transaction(block_commitment: Commitment, initial_account_commi
     exec.process_global_inputs
     # => [block_num]
 
+    adv_push u32assert.err=ERR_PROLOGUE_INVALID_PRECOMPILE_HANDLING
+    # => [precompile_handling, block_num]
+
+    dup u32lte.1 assert.err=ERR_PROLOGUE_INVALID_PRECOMPILE_HANDLING
+    mem_store.PRECOMPILE_HANDLING_PTR
+    # => [block_num]
+
     exec.process_block_data
     exec.process_protocol_config
-    exec.process_proof_verification_config
     exec.process_kernel_data
     exec.process_chain_data
     exec.process_account_data

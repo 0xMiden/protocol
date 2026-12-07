@@ -198,6 +198,9 @@ pub const TX_SCRIPT_ARGS: MemoryAddress = 1632;
 /// The memory address at which the key of the auth procedure arguments is stored.
 pub const AUTH_ARGS_PTR: MemoryAddress = 1636;
 
+/// The [`PrecompileHandling`](crate::transaction::PrecompileHandling) flag for this execution.
+pub const PRECOMPILE_HANDLING_PTR: MemoryAddress = 1640;
+
 // BLOCK DATA
 // ------------------------------------------------------------------------------------------------
 

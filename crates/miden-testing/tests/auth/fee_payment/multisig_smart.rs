@@ -21,7 +21,7 @@ use miden_tx::TransactionExecutorError;
 use miden_tx::auth::{BasicAuthenticator, SigningInputs, TransactionAuthenticator};
 
 use super::super::multisig::{MultisigAuthArgsExt, setup_keys_and_authenticators_with_scheme};
-use super::{VERIFICATION_BASE_FEE, assert_single_fee_note, execute_deferred_fee_transaction};
+use super::{VERIFICATION_BASE_FEE, assert_single_fee_note};
 
 // CONSTANTS
 // ================================================================================================
@@ -128,7 +128,7 @@ async fn execute_signed(
         builder = builder.add_signature(public_key, msg, signature);
     }
 
-    Ok(execute_deferred_fee_transaction(builder.build()?).await)
+    Ok(builder.build()?.execute().await)
 }
 
 // TESTS
@@ -251,7 +251,7 @@ async fn multisig_smart_delayed_execution_pays_fees_within_the_proposed_max_fee(
             authenticators[signer_idx].get_signature(public_key, &proposal_signing).await?;
         propose_builder = propose_builder.add_signature(public_key, target_commitment, signature);
     }
-    let propose_tx = execute_deferred_fee_transaction(propose_builder.build()?).await?;
+    let propose_tx = propose_builder.build()?.execute().await?;
     assert_single_fee_note(&propose_tx)?;
     mock_chain.add_pending_executed_transaction(&propose_tx)?;
     mock_chain.prove_next_block()?;
@@ -262,13 +262,14 @@ async fn multisig_smart_delayed_execution_pays_fees_within_the_proposed_max_fee(
     let exec_signing = SigningInputs::TransactionSummary(exec_summary);
     let public_key = public_keys[0].to_commitment();
     let signature = authenticators[0].get_signature(public_key, &exec_signing).await?;
-    let transaction = mock_chain
+    let executed = mock_chain
         .build_transaction(account_id)
         .tx_script(execute_script)
         .multisig_auth_args(signed_exec_auth_args)
         .add_signature(public_key, target_commitment, signature)
-        .build()?;
-    let executed = execute_deferred_fee_transaction(transaction).await?;
+        .build()?
+        .execute()
+        .await?;
 
     let paid_fee = assert_single_fee_note(&executed)?;
     assert!(paid_fee.amount() <= signed_exec_auth_args.max_fee());
