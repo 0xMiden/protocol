@@ -26,7 +26,14 @@ pub use effects::TransactionEffects;
 pub use executed_tx::{ExecutedTransaction, TransactionMeasurements};
 pub use fee::{TransactionFee, TransactionFeeError};
 pub use ies_seal_seed::IesSealSeed;
-pub use inputs::{AccountInputs, InputNote, InputNotes, ToInputNoteCommitments, TransactionInputs};
+pub use inputs::{
+    AccountInputs,
+    InputNote,
+    InputNotes,
+    PrecompileProofAdvice,
+    ToInputNoteCommitments,
+    TransactionInputs,
+};
 pub use kernel::{TransactionAdviceInputs, TransactionEventId, TransactionKernel, memory};
 pub use logs::{
     LogTopic,

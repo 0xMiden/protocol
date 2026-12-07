@@ -4,6 +4,7 @@ use miden_core::program::proof_request_key;
 use miden_core_lib::PVM_PROOF_REQUEST_EVENT_NAME;
 use miden_processor::ProcessorState;
 use miden_processor::advice::AdviceMutation;
+use miden_protocol::transaction::PrecompileProofAdvice;
 use miden_protocol::vm::{AdviceInputs, EventName};
 use miden_protocol::{CoreLibrary, Word};
 
@@ -17,12 +18,12 @@ pub(crate) fn is_proof_request(process: &ProcessorState) -> bool {
 
 /// Supplies an untrusted PVM proof package for the root selected by the epilogue.
 ///
-/// Preloaded packages are reused. Execution retains newly generated packages, including their
-/// Merkle nodes, so proving can replay them. A prover given inputs directly may also generate a
-/// missing package. The epilogue verifies the supplied proof and its security before clearing.
+/// The epilogue requests one proof for the final root covering all transaction precompiles.
+/// Execution saves a generated package and its Merkle nodes for replay. The prover reuses the
+/// package when available or generates it on demand. The epilogue verifies it before clearing.
 pub(crate) fn handle_proof_request(
     process: &ProcessorState,
-    save_generated: Option<&mut AdviceInputs>,
+    save_generated: Option<&mut Option<PrecompileProofAdvice>>,
 ) -> Result<Vec<AdviceMutation>, TransactionKernelError> {
     if !process.ctx().is_root() {
         return Err(TransactionKernelError::other(
@@ -45,14 +46,12 @@ pub(crate) fn handle_proof_request(
     }
 
     let advice = generate_proof_package(process, verifier_root, root)?;
-    if let Some(saved) = save_generated {
-        saved.extend(advice.clone());
-    }
     let (_, map, store) = advice.into_parts();
-    Ok(vec![
-        AdviceMutation::extend_map(map),
-        AdviceMutation::extend_merkle_store(store.inner_nodes()),
-    ])
+    let merkle_nodes = AdviceMutation::extend_merkle_store(store.inner_nodes());
+    if let Some(saved) = save_generated {
+        *saved = Some(PrecompileProofAdvice::new(map.clone(), store));
+    }
+    Ok(vec![AdviceMutation::extend_map(map), merkle_nodes])
 }
 
 #[cfg(feature = "std")]

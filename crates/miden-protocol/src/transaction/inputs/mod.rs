@@ -10,11 +10,12 @@ use crate::account::{AccountId, PartialAccount, StorageMapWitness};
 use crate::asset::AssetWitness;
 use crate::block::code_tree::{CodeWitness, PartialCodeTree};
 use crate::block::{BlockHeader, BlockNumber};
+use crate::crypto::merkle::store::MerkleStore;
 use crate::errors::TransactionInputError;
 use crate::note::{Note, NoteInclusionProof, NoteScript, NoteScriptRoot};
 use crate::protocol_config::ProtocolConfig;
 use crate::transaction::{TransactionArgs, TransactionScript};
-use crate::vm::AdviceInputs;
+use crate::vm::{AdviceInputs, AdviceMap};
 
 #[cfg(test)]
 mod tests;
@@ -24,6 +25,28 @@ pub use account::AccountInputs;
 
 mod notes;
 pub use notes::{InputNote, InputNotes, ToInputNoteCommitments};
+
+// PRECOMPILE PROOF ADVICE
+// ================================================================================================
+
+/// The proof stream and Merkle nodes needed to replay recursive precompile verification.
+///
+/// The epilogue verifies the proof against the deferred root whenever it settles precompiles.
+/// A proof package contributes no elements to the initial advice stack.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrecompileProofAdvice(AdviceInputs);
+
+impl PrecompileProofAdvice {
+    /// Packages the verifier's advice map and Merkle store for replay.
+    pub fn new(map: AdviceMap, store: MerkleStore) -> Self {
+        Self(AdviceInputs::new(Default::default(), map, store))
+    }
+
+    /// Returns the advice supplied to the recursive verifier.
+    pub fn advice(&self) -> &AdviceInputs {
+        &self.0
+    }
+}
 
 // TRANSACTION INPUTS
 // ================================================================================================
@@ -48,6 +71,8 @@ pub struct TransactionInputs {
     note_scripts: BTreeMap<NoteScriptRoot, NoteScript>,
     /// Signatures the authenticator generated during execution.
     signatures: Vec<BoundSignature>,
+    /// Proof generated when the epilogue settled outstanding precompile work.
+    precompile_proof: Option<PrecompileProofAdvice>,
     /// See [`Self::code_tree`].
     code_tree: PartialCodeTree,
 }
@@ -84,6 +109,7 @@ impl TransactionInputs {
         #[builder(default)] foreign_accounts: Vec<AccountInputs>,
         #[builder(default)] note_scripts: Vec<NoteScript>,
         #[builder(default)] signatures: Vec<BoundSignature>,
+        precompile_proof: Option<PrecompileProofAdvice>,
     ) -> Result<Self, TransactionInputError> {
         Self::validate(&block_header, &protocol_config, &blockchain, &input_notes)?;
 
@@ -108,6 +134,7 @@ impl TransactionInputs {
             foreign_accounts: BTreeMap::new(),
             note_scripts,
             signatures: Vec::new(),
+            precompile_proof,
             code_tree,
         };
         for foreign_account in foreign_accounts {
@@ -323,9 +350,9 @@ impl TransactionInputs {
         Ok(())
     }
 
-    /// Retains advice loaded during execution so it is available when the transaction is replayed.
-    pub fn extend_advice_inputs(&mut self, advice_inputs: AdviceInputs) {
-        self.tx_args.extend_advice_inputs(advice_inputs);
+    /// Retains the proof generated during execution so the prover can reuse it on replay.
+    pub fn set_precompile_proof(&mut self, proof: PrecompileProofAdvice) {
+        self.precompile_proof = Some(proof);
     }
 
     /// Updates the transaction arguments of the inputs.
@@ -401,6 +428,11 @@ impl TransactionInputs {
     /// Returns the signatures generated during execution.
     pub fn signatures(&self) -> &[BoundSignature] {
         &self.signatures
+    }
+
+    /// Returns the cached verifier advice, if a precompile proof was generated during execution.
+    pub fn precompile_proof(&self) -> Option<&PrecompileProofAdvice> {
+        self.precompile_proof.as_ref()
     }
 
     /// Returns the code tree of the reference block, which tracks the procedure roots whose

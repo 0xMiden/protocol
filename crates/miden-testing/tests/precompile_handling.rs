@@ -2,13 +2,25 @@ use std::iter;
 use std::sync::Arc;
 
 use miden_core::program::proof_request_key;
+use miden_objects::prost::Message;
+use miden_objects::{BuildUnchecked, DecodeMessage, proto};
 use miden_protocol::batch::ProposedBatch;
-use miden_protocol::transaction::TransactionVerifier;
+use miden_protocol::transaction::{
+    PrecompileProofAdvice,
+    TransactionKernel,
+    TransactionVerifier,
+    TransactionWitness,
+};
 use miden_protocol::vm::PrecompileStatus;
-use miden_protocol::{CoreLibrary, MIN_PROOF_SECURITY_LEVEL, Word};
+use miden_protocol::{CoreLibrary, Felt, MIN_PROOF_SECURITY_LEVEL, Word};
 use miden_testing::{Auth, MockChain};
 use miden_tx::PrecompileHandling::{Deferred, Recursive};
-use miden_tx::{LocalTransactionProver, PrecompileHandling, TransactionExecutor};
+use miden_tx::{
+    LocalTransactionProver,
+    PrecompileHandling,
+    TransactionExecutor,
+    TransactionProverError,
+};
 use rstest::rstest;
 
 /// Proving defaults to deferred handling even when execution already settled locally.
@@ -29,7 +41,11 @@ async fn precompile_modes_preserve_effects_and_acceptance_policy(
     let auth = if has_work { Auth::basic_ecdsa() } else { Auth::IncrNonce };
     let account = builder.add_existing_wallet(auth)?;
     let chain = builder.build()?;
-    let transaction = chain.build_transaction(account.id()).build()?;
+    let user_key = Word::from([1u32, 2, 3, 4]);
+    let transaction = chain
+        .build_transaction(account.id())
+        .add_advice_map_entry(user_key, vec![Felt::ONE])
+        .build()?;
 
     let mut executor = TransactionExecutor::new(&transaction);
     if execution_mode == Recursive {
@@ -48,7 +64,17 @@ async fn precompile_modes_preserve_effects_and_acceptance_policy(
         )
         .await?;
     let expected_id = executed.id();
-    let saved_advice = executed.tx_args().advice_inputs().clone();
+    assert_eq!(executed.tx_args().advice_inputs(), transaction.tx_args().advice_inputs());
+    assert_eq!(
+        executed.tx_inputs().precompile_proof().is_some(),
+        has_work && execution_mode == Recursive,
+    );
+    let witness = TransactionWitness::from(executed);
+    let encoded = proto::transaction::TransactionWitness::from(&witness).encode_to_vec();
+    let decoded = proto::transaction::TransactionWitness::decode(encoded.as_slice())?
+        .decode_fields()?
+        .build_unchecked()?;
+    assert_eq!(decoded, witness);
 
     let prover = LocalTransactionProver::default();
     let prover = match proving_mode {
@@ -56,7 +82,13 @@ async fn precompile_modes_preserve_effects_and_acceptance_policy(
         None => prover,
     };
     let mode = proving_mode.unwrap_or(Deferred);
-    let proven = prover.prove(executed)?;
+    let (_, replay_advice) = TransactionKernel::prepare_inputs(decoded.tx_inputs(), mode);
+    let replay_map = replay_advice.as_advice_inputs().map();
+    assert_eq!(
+        replay_map.get(&user_key),
+        transaction.tx_args().advice_inputs().map().get(&user_key)
+    );
+    let proven = prover.prove(decoded)?;
     assert_eq!(proven.id(), expected_id);
     let outcome = TransactionVerifier::new(MIN_PROOF_SECURITY_LEVEL).verify(&proven)?;
     let deferred = has_work && mode == Deferred;
@@ -67,11 +99,10 @@ async fn precompile_modes_preserve_effects_and_acceptance_policy(
         assert_ne!(root, Word::empty());
         assert_eq!(outcome.outstanding_precompile_root(), Some(root));
         let key = proof_request_key(CoreLibrary::default().pvm_recursive_verifier_root(), root);
-        assert_eq!(
-            saved_advice.map().contains_key(&key),
-            execution_mode == PrecompileHandling::Recursive,
-            "only recursive execution should have generated a cached precompile proof",
-        );
+        assert!(!replay_map.contains_key(&key));
+        if execution_mode == Recursive {
+            assert_recursive_replay_uses_cached_proof(witness, key);
+        }
     } else {
         assert!(matches!(proven.proof().precompile(), PrecompileStatus::Empty));
         assert_eq!(proven.proof().vm().precompile_root, Word::empty());
@@ -89,4 +120,20 @@ async fn precompile_modes_preserve_effects_and_acceptance_policy(
     )?;
     assert_eq!(batch.transactions().len(), 1);
     Ok(())
+}
+
+/// Corrupt the cached proof. Regenerating it during replay would make the transaction succeed.
+fn assert_recursive_replay_uses_cached_proof(witness: TransactionWitness, key: Word) {
+    let (mut inputs, account, expiration) = witness.into_parts();
+    let (_, mut map, store) = inputs.precompile_proof().unwrap().advice().clone().into_parts();
+    let mut stream = map.get(&key).expect("missing cached proof stream").to_vec();
+    stream[0] += Felt::ONE;
+    map.insert(key, stream);
+    inputs.set_precompile_proof(PrecompileProofAdvice::new(map, store));
+    let corrupt = TransactionWitness::new_unchecked(inputs, account, expiration);
+    let prover = LocalTransactionProver::default().with_precompile_handling(Recursive);
+    assert!(matches!(
+        prover.prove(corrupt),
+        Err(TransactionProverError::TransactionProgramExecutionFailed(_))
+    ));
 }
