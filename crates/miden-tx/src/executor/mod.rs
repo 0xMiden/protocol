@@ -1,15 +1,10 @@
 use alloc::boxed::Box;
 use alloc::collections::BTreeSet;
 use alloc::sync::Arc;
+use core::marker::PhantomData;
 
 use miden_processor::advice::AdviceInputs;
-use miden_processor::{
-    ExecutionError,
-    PackageSourceDebugContext,
-    Processor,
-    ProcessorError,
-    StackInputs,
-};
+use miden_processor::{ExecutionError, PackageSourceDebugContext, ProcessorError, StackInputs};
 pub use miden_processor::{ExecutionOptions, MastForestStore};
 use miden_protocol::account::AccountId;
 use miden_protocol::assembly::DefaultSourceManager;
@@ -53,6 +48,9 @@ pub use notes_checker::{
     SuccessfulNote,
 };
 
+mod program_executor;
+pub use program_executor::{DefaultProgramExecutor, ProgramExecutor};
+
 // TRANSACTION EXECUTOR
 // ================================================================================================
 
@@ -65,11 +63,18 @@ pub use notes_checker::{
 /// The transaction executor uses dynamic dispatch with trait objects for the [DataStore] and
 /// [TransactionAuthenticator], allowing it to be used with different backend implementations.
 /// At the moment of execution, the [DataStore] is expected to provide all required MAST nodes.
-pub struct TransactionExecutor<'store, 'auth, STORE: 'store, AUTH: 'auth> {
+pub struct TransactionExecutor<
+    'store,
+    'auth,
+    STORE: 'store,
+    AUTH: 'auth,
+    EXEC: ProgramExecutor = DefaultProgramExecutor,
+> {
     data_store: &'store STORE,
     authenticator: Option<&'auth AUTH>,
     source_manager: Arc<dyn SourceManagerSync>,
     exec_options: ExecutionOptions,
+    _executor: PhantomData<EXEC>,
 }
 
 impl<'store, 'auth, STORE, AUTH> TransactionExecutor<'store, 'auth, STORE, AUTH>
@@ -85,7 +90,8 @@ where
     /// The created executor will not have the authenticator or source manager set, and tracing and
     /// debug mode will be turned off.
     ///
-    /// The executor uses [`Processor`] for program execution.
+    /// The executor uses [`DefaultProgramExecutor`] for program execution. Use
+    /// [`with_program_executor`](Self::with_program_executor) to supply another engine.
     pub fn new(data_store: &'store STORE) -> Self {
         const _: () = assert!(MIN_TX_EXECUTION_CYCLES <= MAX_TX_EXECUTION_CYCLES);
         Self {
@@ -98,15 +104,32 @@ where
                 ExecutionOptions::DEFAULT_CORE_TRACE_FRAGMENT_SIZE,
             )
             .expect("Must not fail while max cycles is more than min trace length"),
+            _executor: PhantomData,
         }
     }
 }
 
-impl<'store, 'auth, STORE, AUTH> TransactionExecutor<'store, 'auth, STORE, AUTH>
+impl<'store, 'auth, STORE, AUTH, EXEC> TransactionExecutor<'store, 'auth, STORE, AUTH, EXEC>
 where
     STORE: DataStore + 'store + Sync,
     AUTH: TransactionAuthenticator + 'auth + Sync,
+    EXEC: ProgramExecutor,
 {
+    /// Replaces the program executor while preserving the transaction executor configuration.
+    ///
+    /// The selected engine runs transaction programs, view scripts, and note consumption checks.
+    pub fn with_program_executor<EXEC2: ProgramExecutor>(
+        self,
+    ) -> TransactionExecutor<'store, 'auth, STORE, AUTH, EXEC2> {
+        TransactionExecutor {
+            data_store: self.data_store,
+            authenticator: self.authenticator,
+            source_manager: self.source_manager,
+            exec_options: self.exec_options,
+            _executor: PhantomData,
+        }
+    }
+
     /// Adds the specified [TransactionAuthenticator] to the executor and returns the resulting
     /// executor.
     ///
@@ -185,18 +208,20 @@ where
         let program = TransactionKernel::main();
         let kernel_debug_info = TransactionKernel::main_debug_info();
         let debug_info = kernel_debug_info.as_deref().cloned().unwrap_or_default();
-        let output = Processor::new(&program)
-            .with_stack_inputs(stack_inputs)
-            .with_advice(advice_inputs)
-            .with_options(self.exec_options.clone())
-            .with_source_context(Some(PackageSourceDebugContext::new_optional(
+        let output = EXEC::execute(
+            &program,
+            stack_inputs,
+            advice_inputs,
+            self.exec_options.clone(),
+            Some(PackageSourceDebugContext::new_optional(
                 &debug_info,
                 TransactionKernel::main_entrypoint_source_node(),
-            )))
-            .execute()
-            .run(&mut host)
-            .await
-            .map_err(map_execution_error)?;
+            )),
+            &mut host,
+        )
+        .map_err(map_execution_error)?
+        .await
+        .map_err(map_execution_error)?;
         let stack_outputs = output.stack;
         let advice_provider = output.advice;
 
@@ -236,18 +261,20 @@ where
         let program = TransactionKernel::tx_script_main();
         let kernel_debug_info = TransactionKernel::tx_script_main_debug_info();
         let debug_info = kernel_debug_info.as_deref().cloned().unwrap_or_default();
-        let output = Processor::new(&program)
-            .with_stack_inputs(stack_inputs)
-            .with_advice(advice_inputs)
-            .with_options(self.exec_options.clone())
-            .with_source_context(Some(PackageSourceDebugContext::new_optional(
+        let output = EXEC::execute(
+            &program,
+            stack_inputs,
+            advice_inputs,
+            self.exec_options.clone(),
+            Some(PackageSourceDebugContext::new_optional(
                 &debug_info,
                 TransactionKernel::tx_script_main_entrypoint_source_node(),
-            )))
-            .execute()
-            .run(&mut host)
-            .await
-            .map_err(TransactionExecutorError::TransactionProgramExecutionFailed)?;
+            )),
+            &mut host,
+        )
+        .map_err(TransactionExecutorError::TransactionProgramExecutionFailed)?
+        .await
+        .map_err(TransactionExecutorError::TransactionProgramExecutionFailed)?;
         let stack_outputs = output.stack;
 
         Ok(*stack_outputs)

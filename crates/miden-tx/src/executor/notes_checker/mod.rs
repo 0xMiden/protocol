@@ -1,7 +1,7 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use miden_processor::{PackageSourceDebugContext, Processor, ProcessorError};
+use miden_processor::{PackageSourceDebugContext, ProcessorError};
 use miden_protocol::account::AccountId;
 use miden_protocol::block::BlockNumber;
 use miden_protocol::note::Note;
@@ -14,7 +14,7 @@ use miden_protocol::transaction::{
 };
 use miden_standards::note::{NoteConsumptionStatus, StandardNote};
 
-use super::TransactionExecutor;
+use super::{ProgramExecutor, TransactionExecutor};
 use crate::auth::TransactionAuthenticator;
 use crate::errors::TransactionCheckerError;
 use crate::executor::map_execution_error;
@@ -45,17 +45,18 @@ use fee::{fee_error, is_insufficient_fee_balance};
 /// The check is performed using the [NoteConsumptionChecker::check_notes_consumability] procedure.
 /// Essentially runs the transaction to make sure that provided input notes could be consumed by the
 /// account.
-pub struct NoteConsumptionChecker<'a, STORE, AUTH> {
-    tx_executor: &'a TransactionExecutor<'a, 'a, STORE, AUTH>,
+pub struct NoteConsumptionChecker<'a, STORE, AUTH, EXEC: ProgramExecutor> {
+    tx_executor: &'a TransactionExecutor<'a, 'a, STORE, AUTH, EXEC>,
 }
 
-impl<'a, STORE, AUTH> NoteConsumptionChecker<'a, STORE, AUTH>
+impl<'a, STORE, AUTH, EXEC> NoteConsumptionChecker<'a, STORE, AUTH, EXEC>
 where
     STORE: DataStore + Sync,
     AUTH: TransactionAuthenticator + Sync,
+    EXEC: ProgramExecutor,
 {
     /// Creates a new [`NoteConsumptionChecker`] instance with the given transaction executor.
-    pub fn new(tx_executor: &'a TransactionExecutor<'a, 'a, STORE, AUTH>) -> Self {
+    pub fn new(tx_executor: &'a TransactionExecutor<'a, 'a, STORE, AUTH, EXEC>) -> Self {
         NoteConsumptionChecker { tx_executor }
     }
 
@@ -436,19 +437,20 @@ where
         let program = TransactionKernel::main();
         let kernel_debug_info = TransactionKernel::main_debug_info();
         let debug_info = kernel_debug_info.as_deref().cloned().unwrap_or_default();
-        let executor = Processor::new(&program)
-            .with_stack_inputs(stack_inputs)
-            .with_advice(advice_inputs)
-            .with_options(self.tx_executor.exec_options.clone())
-            .with_source_context(Some(PackageSourceDebugContext::new_optional(
+        let executor = EXEC::execute(
+            &program,
+            stack_inputs,
+            advice_inputs,
+            self.tx_executor.exec_options.clone(),
+            Some(PackageSourceDebugContext::new_optional(
                 &debug_info,
                 TransactionKernel::main_entrypoint_source_node(),
-            )))
-            .execute()
-            .prepare()
-            .map_err(map_execution_error)
-            .map_err(TransactionCheckerError::PrologueExecution)?;
-        let result = executor.run(&mut host).await.map_err(map_execution_error);
+            )),
+            &mut host,
+        )
+        .map_err(map_execution_error)
+        .map_err(TransactionCheckerError::PrologueExecution)?;
+        let result = executor.await.map_err(map_execution_error);
 
         let (tx_progress, lazy_loaded_data) = host.into_notes_checker_parts();
 

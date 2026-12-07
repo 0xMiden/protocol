@@ -6,7 +6,20 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use anyhow::Context;
-use miden_processor::{FutureMaybeSend, LoadedMastForest, MastForestStore, ProcessorError};
+use miden_processor::advice::AdviceInputs;
+use miden_processor::{
+    ExecutionError,
+    ExecutionOptions,
+    ExecutionOutput,
+    FutureMaybeSend,
+    Host,
+    LoadedMastForest,
+    MastForestStore,
+    PackageSourceDebugContext,
+    ProcessorError,
+    Program,
+    StackInputs,
+};
 use miden_protocol::Word;
 use miden_protocol::account::{
     AccountBuilder,
@@ -36,12 +49,15 @@ use miden_standards::account::policies::{
     TokenPolicyManager,
 };
 use miden_standards::note::P2idNote;
-use miden_standards::tx_script::SendNotesTransactionScript;
+use miden_standards::tx_script::{ExpirationTransactionScript, SendNotesTransactionScript};
 use miden_tx::auth::UnreachableAuth;
 use miden_tx::{
     DataStore,
     DataStoreError,
     LocalTransactionProver,
+    NoteCheckerError,
+    NoteConsumptionChecker,
+    ProgramExecutor,
     TransactionExecutor,
     TransactionExecutorError,
     TransactionMastStore,
@@ -206,6 +222,79 @@ async fn mast_loading_preserves_data_store_errors() -> anyhow::Result<()> {
         source.to_string(),
         format!("MAST forest for {auth_root} is not in transaction inputs")
     );
+
+    Ok(())
+}
+
+/// A selected executor must receive every execution path, including the note checker.
+#[tokio::test]
+async fn custom_program_executor_dispatch() -> anyhow::Result<()> {
+    struct RejectingExecutor;
+
+    impl ProgramExecutor for RejectingExecutor {
+        fn execute<'a, H: Host + Send + 'a>(
+            _program: &'a Program,
+            _stack_inputs: StackInputs,
+            _advice_inputs: AdviceInputs,
+            _options: ExecutionOptions,
+            source_context: Option<PackageSourceDebugContext<'a>>,
+            _host: &'a mut H,
+        ) -> Result<
+            impl FutureMaybeSend<Result<ExecutionOutput, ExecutionError>> + 'a,
+            ExecutionError,
+        > {
+            assert!(source_context.is_some(), "custom executors need the package source context");
+            Ok(async { Err(ProcessorError::Internal("custom executor selected").into()) })
+        }
+    }
+
+    let mock_tx = TestTransactionBuilder::with_existing_mock_account().build()?;
+    let account_id = mock_tx.account().id();
+    let block_ref = mock_tx.tx_inputs().ref_block();
+    let executor = TransactionExecutor::<'_, '_, _, UnreachableAuth>::new(&mock_tx)
+        .with_program_executor::<RejectingExecutor>();
+
+    let transaction_error = executor
+        .execute_transaction(
+            account_id,
+            block_ref,
+            mock_tx.tx_inputs().input_notes().clone(),
+            mock_tx.tx_args().clone(),
+        )
+        .await
+        .unwrap_err();
+
+    let script = ExpirationTransactionScript::new(core::num::NonZeroU16::MIN);
+    let view_error = executor
+        .execute_tx_view_script(account_id, block_ref, script.into(), AdviceInputs::default())
+        .await
+        .unwrap_err();
+
+    let note = P2idNote::builder()
+        .sender(account_id)
+        .target(account_id)
+        .serial_number(Word::from([1u32; 4]))
+        .asset(FungibleAsset::mock(1))
+        .build()?;
+    let checker_error = NoteConsumptionChecker::new(&executor)
+        .check_notes_consumability(
+            account_id,
+            block_ref,
+            vec![note.into()],
+            mock_tx.tx_args().clone(),
+        )
+        .await
+        .unwrap_err();
+    let NoteCheckerError::PrologueExecution(checker_error) = checker_error else {
+        panic!("expected a prologue execution error, got {checker_error}");
+    };
+
+    for error in [transaction_error, view_error, checker_error] {
+        let TransactionExecutorError::TransactionProgramExecutionFailed(error) = error else {
+            panic!("expected a VM execution error, got {error}");
+        };
+        assert!(matches!(error.kind(), ProcessorError::Internal("custom executor selected")));
+    }
 
     Ok(())
 }

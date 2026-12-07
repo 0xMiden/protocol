@@ -9,6 +9,7 @@ extern crate std;
 mod executor;
 pub use executor::{
     DataStore,
+    DefaultProgramExecutor,
     ExecutionOptions,
     FailedNote,
     FeeError,
@@ -17,6 +18,7 @@ pub use executor::{
     NoteConsumptionChecker,
     NoteConsumptionInfo,
     NoteFailure,
+    ProgramExecutor,
     SponsorshipRejectionError,
     SuccessfulNote,
     TransactionExecutor,
