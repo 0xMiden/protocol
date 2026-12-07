@@ -345,8 +345,8 @@ impl ProposedBatch {
     /// Creates a new [`ProposedBatch`] from the provided parts, verifying every transaction's
     /// execution proof against the transaction kernel.
     ///
-    /// Each transaction must have settled its precompile work in its own kernel proof. Proofs
-    /// carrying deferred work or a separate precompile proof are rejected.
+    /// Verification checks each deferred witness against its transaction proof. The batch prover
+    /// proves these witnesses together, skipping transactions with no outstanding work.
     ///
     /// # Errors
     ///

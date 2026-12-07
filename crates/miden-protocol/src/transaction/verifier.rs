@@ -1,6 +1,7 @@
 use miden_verifier::{
     ExecutionClaim,
     ExecutionProof,
+    PrecompileStatus,
     VerificationError,
     VerificationOutcome,
     Verifier,
@@ -34,15 +35,15 @@ impl TransactionVerifier {
     /// Verifies the provided [`ProvenTransaction`] against the transaction kernel and returns its
     /// verification outcome.
     ///
-    /// A successful verification requires no outstanding precompile work and always returns a
-    /// complete outcome. Proofs produced with deferred host handling must be re-executed and
-    /// proved with recursive settlement before protocol acceptance.
+    /// A verified transaction may still have an outstanding precompile obligation. Callers must
+    /// check [`VerificationOutcome::is_complete`] before treating it as fully settled.
     ///
     /// # Errors
     /// Returns an error if:
-    /// - The transaction proof carries deferred precompile work or a separate precompile proof.
+    /// - The transaction proof carries a separate precompile proof.
     /// - The VM proof does not use the protocol's Eidos transcript hash.
     /// - Transaction verification fails.
+    /// - A deferred precompile witness is invalid or does not match the VM proof.
     /// - The security level of the verified proof is insufficient.
     pub fn verify(
         &self,
@@ -92,7 +93,7 @@ impl TransactionVerifier {
 
 /// Checks the transaction proof lifecycle and protocol transcript hash.
 fn validate_proof_shape(proof: &ExecutionProof) -> Result<(), TransactionVerifierError> {
-    if proof.has_precompiles() {
+    if matches!(proof.precompile(), PrecompileStatus::Proven(_)) {
         return Err(TransactionVerifierError::TransactionProofContainsPrecompiles);
     }
 
@@ -122,14 +123,13 @@ mod tests {
     };
 
     #[test]
-    fn proof_shape_requires_eidos_and_no_precompile_work() {
+    fn proof_shape_requires_eidos_and_rejects_separate_precompile_proofs() {
         assert_matches!(validate_proof_shape(&dummy_execution_proof()), Ok(()));
-        for proof in [dummy_deferred_execution_proof(), dummy_precompile_execution_proof()] {
-            assert_matches!(
-                validate_proof_shape(&proof),
-                Err(TransactionVerifierError::TransactionProofContainsPrecompiles)
-            );
-        }
+        assert_matches!(validate_proof_shape(&dummy_deferred_execution_proof()), Ok(()));
+        assert_matches!(
+            validate_proof_shape(&dummy_precompile_execution_proof()),
+            Err(TransactionVerifierError::TransactionProofContainsPrecompiles)
+        );
 
         let (compatibility, mut vm, precompile) = dummy_execution_proof().into_parts();
         vm.proof = StarkProof::new(Vec::new(), HashFunction::Blake3_256);

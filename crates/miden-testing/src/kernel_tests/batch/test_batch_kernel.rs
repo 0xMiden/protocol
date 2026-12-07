@@ -5,15 +5,17 @@ use std::iter;
 
 use anyhow::Context;
 use assert_matches::assert_matches;
+use miden_core::deferred::PrecompileLimits;
 use miden_protocol::batch::ProposedBatch;
 use miden_protocol::block::BlockNumber;
-use miden_protocol::errors::{ProposedBatchError, TransactionVerifierError};
+use miden_protocol::errors::{ProposedBatchError, ProvenBatchError, TransactionVerifierError};
 use miden_protocol::note::NoteType;
 use miden_protocol::transaction::ProvenTransaction;
 use miden_protocol::vm::{ExecutionProof, PrecompileStatus};
 use miden_protocol::{MIN_PROOF_SECURITY_LEVEL, PROTOCOL_PROOF_HASH, Word};
-use miden_tx::LocalTransactionProver;
+use miden_tx::{LocalTransactionProver, PrecompileHandling, Prover};
 use miden_tx_batch::{BatchExecutor, LocalBatchProver};
+use miden_verifier::VerificationError;
 
 use super::proposed_batch::{TestSetup, mock_note, mock_output_note, setup_chain};
 use super::proven_tx_builder::MockProvenTxBuilder;
@@ -60,24 +62,21 @@ pub(super) fn two_tx_batch(setup: &mut TestSetup) -> anyhow::Result<ProposedBatc
     )?)
 }
 
-/// Executes and proves one transaction per given auth scheme, including in-kernel settlement of
-/// the signature checks' precompile claims.
-///
-/// Returns the chain together with the proven transactions, in the order of the auth schemes.
+/// Proves one transaction per account, selecting settlement independently at proving time.
 async fn proven_transactions(
-    auth_schemes: Vec<Auth>,
+    cases: Vec<(Auth, PrecompileHandling)>,
 ) -> anyhow::Result<(MockChain, Vec<Arc<ProvenTransaction>>)> {
     let mut builder = MockChain::builder();
-    let mut accounts_with_notes = Vec::with_capacity(auth_schemes.len());
-    for auth in auth_schemes {
+    let mut accounts_with_notes = Vec::with_capacity(cases.len());
+    for (auth, handling) in cases {
         let account = builder.add_existing_wallet(auth)?;
         let note = builder.add_p2any_note(account.id(), NoteType::Public, [])?;
-        accounts_with_notes.push((account, note));
+        accounts_with_notes.push((account, note, handling));
     }
     let chain = builder.build()?;
 
     let mut transactions = Vec::with_capacity(accounts_with_notes.len());
-    for (account, note) in accounts_with_notes {
+    for (account, note, handling) in accounts_with_notes {
         let executed = chain
             .build_transaction(account.id())
             .authenticated_input_note(note.id())
@@ -85,6 +84,7 @@ async fn proven_transactions(
             .execute()
             .await?;
         let proven = LocalTransactionProver::default()
+            .with_precompile_handling(handling)
             .prove(executed)
             .context("failed to prove transaction")?;
         transactions.push(Arc::new(proven));
@@ -149,47 +149,73 @@ fn batch_executor_then_prover_produces_proven_batch() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// A batch accepts complete transaction proofs with and without precompile checks. Each transaction
-/// has already settled its own claims, so the batch proof carries no separate precompile work.
+/// Only transactions with outstanding claims contribute to the aggregate proof. Reuse the
+/// transaction proofs for a second batch in which all claims have already been settled.
 #[tokio::test]
-async fn prove_batch_with_settled_transaction_precompiles() -> anyhow::Result<()> {
-    let schemes = vec![Auth::basic_ecdsa(), Auth::basic_ecdsa(), Auth::IncrNonce];
-    let (chain, transactions) = proven_transactions(schemes).await?;
-    let (ecdsa, no_claim) = (&transactions[..2], &transactions[2]);
+async fn prove_batch_with_mixed_precompile_settlement() -> anyhow::Result<()> {
+    use PrecompileHandling::{Deferred, Recursive};
 
-    // All transactions belong to different accounts, so their order in a batch is free.
+    let (chain, transactions) = proven_transactions(vec![
+        (Auth::basic_ecdsa(), Deferred),
+        (Auth::basic_ecdsa(), Recursive),
+        (Auth::IncrNonce, Deferred),
+        (Auth::basic_ecdsa(), Deferred),
+    ])
+    .await?;
+    let [first, local, no_claim, last] = transactions.as_slice() else {
+        unreachable!()
+    };
+    assert_matches!(local.proof().precompile(), PrecompileStatus::Empty);
+    assert_matches!(no_claim.proof().precompile(), PrecompileStatus::Empty);
+    let first_witness = first.precompile_witness().context("missing first deferred witness")?;
+    let last_witness = last.precompile_witness().context("missing last deferred witness")?;
+    assert_ne!(first_witness, last_witness);
+
+    // Reverse the deferred transactions to check that collection follows batch order.
     let shapes = [
         (
-            "ecdsa, no claim, ecdsa",
-            vec![ecdsa[0].clone(), no_claim.clone(), ecdsa[1].clone()],
+            "mixed settlement",
+            vec![last.clone(), local.clone(), no_claim.clone(), first.clone()],
+            vec![last_witness.clone(), first_witness.clone()],
         ),
-        ("no claim", vec![no_claim.clone()]),
+        ("no outstanding claims", vec![local.clone(), no_claim.clone()], vec![]),
     ];
 
-    for (shape, transactions) in shapes {
-        for transaction in &transactions {
-            assert!(matches!(transaction.proof().precompile(), PrecompileStatus::Empty), "{shape}");
-        }
+    // The batch prover currently discards the aggregate proof. A prover that admits no
+    // precompile work makes the attempt to generate that proof observable.
+    let restricted = LocalBatchProver::new(
+        Prover::new().with_verification_precompile_limits(PrecompileLimits::new(0)),
+    );
+    for (shape, transactions, expected_witnesses) in shapes {
         let batch = propose_batch(&chain, transactions).context(shape)?;
-        let executed = BatchExecutor::new().execute(batch).context(shape)?;
+        let executed = BatchExecutor::new().execute(batch.clone()).context(shape)?;
+        assert_eq!(executed.precompile_witnesses(), expected_witnesses.as_slice(), "{shape}");
         let proven = LocalBatchProver::default().prove(executed).context(shape)?;
-        assert!(matches!(proven.proof().precompile(), PrecompileStatus::Empty), "{shape}");
+        assert_matches!(proven.proof().precompile(), PrecompileStatus::Empty);
+
+        let result = restricted.prove(BatchExecutor::new().execute(batch)?);
+        if expected_witnesses.is_empty() {
+            result.context(shape)?;
+        } else {
+            assert_matches!(result, Err(ProvenBatchError::PrecompileProvingFailed(_)));
+        }
     }
 
     Ok(())
 }
 
-/// Batch admission rejects both deferred work and a separate precompile proof, even when the
-/// carried VM proof is otherwise valid.
+/// Batch admission checks deferred witnesses against the root in the transaction's VM proof.
 #[tokio::test]
-async fn propose_batch_rejects_external_precompile_work() -> anyhow::Result<()> {
-    let (chain, transactions) = proven_transactions(vec![Auth::IncrNonce]).await?;
+async fn propose_batch_rejects_invalid_precompile_work() -> anyhow::Result<()> {
+    let (chain, transactions) = proven_transactions(vec![
+        (Auth::basic_ecdsa(), PrecompileHandling::Deferred),
+        (Auth::basic_ecdsa(), PrecompileHandling::Deferred),
+    ])
+    .await?;
     let original = transactions[0].as_ref();
-    for external_proof in [
-        miden_protocol::testing::dummy_deferred_execution_proof(),
-        miden_protocol::testing::dummy_precompile_execution_proof(),
-    ] {
-        let (_, _, precompile) = external_proof.into_parts();
+    let foreign_witness =
+        transactions[1].precompile_witness().context("missing foreign witness")?;
+    let reject = |precompile| -> anyhow::Result<TransactionVerifierError> {
         let tampered = ProvenTransaction::new(
             original.account_update().clone(),
             original.input_notes().iter().cloned(),
@@ -206,25 +232,33 @@ async fn propose_batch_rejects_external_precompile_work() -> anyhow::Result<()> 
             original.code_patch().clone(),
         )?;
 
-        let (reference_block, partial_blockchain, unauthenticated_note_proofs) =
-            chain.get_batch_inputs(core::iter::once(tampered.ref_block_num()), iter::empty())?;
-        let error = ProposedBatch::new(
-            vec![Arc::new(tampered)],
-            reference_block,
-            partial_blockchain,
-            unauthenticated_note_proofs,
-            MIN_PROOF_SECURITY_LEVEL,
-        )
-        .expect_err("batch accepted external precompile work");
+        let error = propose_batch(&chain, vec![Arc::new(tampered)])
+            .expect_err("batch accepted invalid precompile work")
+            .downcast::<ProposedBatchError>()?;
+        let ProposedBatchError::TransactionVerificationFailed { source, .. } = error else {
+            panic!("unexpected batch error: {error}");
+        };
+        Ok(source)
+    };
 
-        assert_matches!(
-            error,
-            ProposedBatchError::TransactionVerificationFailed {
-                source: TransactionVerifierError::TransactionProofContainsPrecompiles,
-                ..
-            }
-        );
-    }
+    assert_matches!(
+        reject(PrecompileStatus::Deferred(foreign_witness.clone()))?,
+        TransactionVerifierError::TransactionVerificationFailed(
+            VerificationError::DeferredWitnessRootMismatch
+        )
+    );
+    assert_matches!(
+        reject(PrecompileStatus::Empty)?,
+        TransactionVerifierError::TransactionVerificationFailed(
+            VerificationError::MissingPrecompileProof
+        )
+    );
+    let (_, _, separate_proof) =
+        miden_protocol::testing::dummy_precompile_execution_proof().into_parts();
+    assert_matches!(
+        reject(separate_proof)?,
+        TransactionVerifierError::TransactionProofContainsPrecompiles
+    );
 
     Ok(())
 }

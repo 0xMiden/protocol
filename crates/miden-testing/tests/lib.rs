@@ -143,11 +143,12 @@ async fn prove_and_verify_settles_precompile_claims(
     Ok(())
 }
 
-/// Transaction proof lifecycle checks reject deferred work before attempting STARK verification.
+/// Deferred transaction proofs are validated by the VM verifier rather than rejected by their
+/// lifecycle state alone.
 #[tokio::test]
-async fn transaction_verifier_rejects_deferred_precompile_proofs() -> anyhow::Result<()> {
+async fn transaction_verifier_delegates_deferred_proof_validation() -> anyhow::Result<()> {
     let mut builder = MockChain::builder();
-    let account = builder.add_existing_wallet(Auth::IncrNonce)?;
+    let account = builder.add_existing_wallet(Auth::basic_ecdsa())?;
     let note = builder.add_p2any_note(account.id(), NoteType::Public, [])?;
     let mock_chain = builder.build()?;
 
@@ -162,7 +163,7 @@ async fn transaction_verifier_rejects_deferred_precompile_proofs() -> anyhow::Re
     let err = TransactionVerifier::new(0).verify(&proven).unwrap_err();
     assert_matches::assert_matches!(
         err,
-        TransactionVerifierError::TransactionProofContainsPrecompiles
+        TransactionVerifierError::TransactionVerificationFailed(_)
     );
 
     Ok(())
@@ -171,7 +172,7 @@ async fn transaction_verifier_rejects_deferred_precompile_proofs() -> anyhow::Re
 #[tokio::test]
 async fn transaction_verifier_rejects_settled_precompile_proofs() -> anyhow::Result<()> {
     let mut builder = MockChain::builder();
-    let account = builder.add_existing_wallet(Auth::IncrNonce)?;
+    let account = builder.add_existing_wallet(Auth::basic_ecdsa())?;
     let note = builder.add_p2any_note(account.id(), NoteType::Public, [])?;
     let mock_chain = builder.build()?;
 

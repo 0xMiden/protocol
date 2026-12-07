@@ -1,5 +1,7 @@
 use alloc::vec::Vec;
 
+use miden_core::deferred::PrecompileWitness;
+
 use super::{InputNote, ToInputNoteCommitments, TransactionLogDetails};
 use crate::Word;
 use crate::account::{AccountUpdateDetails, validate_new_public_account};
@@ -15,7 +17,7 @@ use crate::transaction::{
     OutputNotes,
     TransactionId,
 };
-use crate::vm::ExecutionProof;
+use crate::vm::{ExecutionProof, PrecompileStatus};
 
 // PROVEN TRANSACTION
 // ================================================================================================
@@ -158,6 +160,17 @@ impl ProvenTransaction {
     /// Returns the proof of the transaction.
     pub fn proof(&self) -> &ExecutionProof {
         &self.proof
+    }
+
+    /// Returns the witness if the prover left precompile work deferred, or `None` otherwise.
+    ///
+    /// The prover chooses how to handle precompiles independently of the initial execution.
+    /// The witness can contain private inputs to the precompiles.
+    pub fn precompile_witness(&self) -> Option<&PrecompileWitness> {
+        match self.proof.precompile() {
+            PrecompileStatus::Deferred(witness) => Some(witness),
+            PrecompileStatus::Empty | PrecompileStatus::Proven(_) => None,
+        }
     }
 
     /// Returns the number of the reference block the transaction was executed against.

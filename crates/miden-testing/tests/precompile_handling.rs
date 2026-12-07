@@ -3,18 +3,14 @@ use std::sync::Arc;
 
 use miden_core::program::proof_request_key;
 use miden_protocol::batch::ProposedBatch;
-use miden_protocol::errors::{ProposedBatchError, TransactionVerifierError};
-use miden_protocol::transaction::{TransactionKernel, TransactionVerifier};
+use miden_protocol::transaction::TransactionVerifier;
 use miden_protocol::vm::PrecompileStatus;
 use miden_protocol::{CoreLibrary, MIN_PROOF_SECURITY_LEVEL, Word};
 use miden_standards::code_builder::CodeBuilder;
 use miden_testing::{Auth, MockChain};
 use miden_tx::{LocalTransactionProver, PrecompileHandling, TransactionExecutor};
-use miden_verifier::{ExecutionClaim, Verifier};
 use rstest::rstest;
 
-/// Execution and proving select their modes independently. Recursive is also the prover's
-/// default when its inputs came from deferred execution; strict protocol acceptance stays closed.
 #[rstest]
 #[case::deferred(PrecompileHandling::Deferred, Some(PrecompileHandling::Deferred), true)]
 #[case::deferred_to_default_recursive(PrecompileHandling::Deferred, None, true)]
@@ -52,13 +48,6 @@ async fn host_precompile_modes_preserve_effects_and_acceptance_policy(
         .await?;
     let expected_id = executed.id();
     let saved_advice = executed.tx_args().advice_inputs().clone();
-    let (stack_inputs, _) = TransactionKernel::prepare_inputs(executed.tx_inputs());
-    let (_, outputs, ..) = executed.clone().into_parts();
-    let claim = ExecutionClaim::from_program_info(
-        TransactionKernel::program_info(),
-        stack_inputs,
-        outputs.to_stack_outputs(),
-    );
 
     let prover = LocalTransactionProver::default();
     let prover = match proving_mode {
@@ -67,10 +56,9 @@ async fn host_precompile_modes_preserve_effects_and_acceptance_policy(
     };
     let proven = prover.prove(executed)?;
     assert_eq!(proven.id(), expected_id);
-    let outcome = Verifier::new()
-        .with_min_conjectured_security_level_per_stark(MIN_PROOF_SECURITY_LEVEL)
-        .verify(&claim, proven.proof())?;
+    let outcome = TransactionVerifier::new(MIN_PROOF_SECURITY_LEVEL).verify(&proven)?;
     let deferred = has_work && proving_mode == Some(PrecompileHandling::Deferred);
+    assert_eq!(proven.precompile_witness().is_some(), deferred);
     if deferred {
         assert!(matches!(proven.proof().precompile(), PrecompileStatus::Deferred(_)));
         let root = proven.proof().vm().precompile_root;
@@ -82,19 +70,10 @@ async fn host_precompile_modes_preserve_effects_and_acceptance_policy(
             execution_mode == PrecompileHandling::Recursive,
             "only recursive execution should have generated a cached precompile proof",
         );
-        assert!(matches!(
-            TransactionVerifier::new(MIN_PROOF_SECURITY_LEVEL).verify(&proven),
-            Err(TransactionVerifierError::TransactionProofContainsPrecompiles)
-        ));
     } else {
         assert!(matches!(proven.proof().precompile(), PrecompileStatus::Empty));
         assert_eq!(proven.proof().vm().precompile_root, Word::empty());
         assert!(outcome.is_complete());
-        assert!(
-            TransactionVerifier::new(MIN_PROOF_SECURITY_LEVEL)
-                .verify(&proven)?
-                .is_complete()
-        );
     }
 
     let (reference_block, partial_blockchain, note_proofs) =
@@ -105,18 +84,8 @@ async fn host_precompile_modes_preserve_effects_and_acceptance_policy(
         partial_blockchain,
         note_proofs,
         MIN_PROOF_SECURITY_LEVEL,
-    );
-    if deferred {
-        assert!(matches!(
-            batch,
-            Err(ProposedBatchError::TransactionVerificationFailed {
-                source: TransactionVerifierError::TransactionProofContainsPrecompiles,
-                ..
-            })
-        ));
-    } else {
-        batch?;
-    }
+    )?;
+    assert_eq!(batch.transactions().len(), 1);
     Ok(())
 }
 

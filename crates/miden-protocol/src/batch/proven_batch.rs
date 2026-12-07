@@ -25,10 +25,9 @@ use crate::{
 };
 
 /// A transaction batch with an execution proof.
-/// Currently, this only carries a skeleton proof which does not attest to anything meaningful.
 ///
-/// Transactions settle their precompile work within their kernel proofs. The skeleton batch
-/// kernel does not yet recursively verify those transaction proofs.
+/// The skeleton batch kernel does not yet verify the transaction proofs or the aggregate
+/// precompile proof. A batch proof alone cannot establish the validity of the batch contents.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProvenBatch {
     id: BatchId,
