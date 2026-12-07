@@ -190,7 +190,7 @@ impl LocalTransactionProver {
         .map_err(|err| TransactionProverError::TransactionHostCreationFailed(Box::new(err)))?;
 
         let program = TransactionKernel::main();
-        // Release the final advice before allocating the execution trace and proving scratch.
+        // Keep only the witness. Final advice is not needed for proving.
         let witness = Processor::new(&program)
             .with_stack_inputs(stack_inputs)
             .with_advice(advice_inputs.into_advice_inputs())
