@@ -1,11 +1,14 @@
 //! Size report of the genesis code registry.
 
+use std::collections::BTreeSet;
 use std::fs::write;
 use std::path::Path;
+use std::sync::Arc;
 
 use anyhow::Context;
 use miden_protocol::transaction::TransactionKernel;
 use miden_protocol::utils::serde::Serializable;
+use miden_protocol::vm::Package;
 use miden_protocol::{CoreLibrary, MastForest, ProtocolLib};
 use miden_standards::StandardsLib;
 use miden_testing::MockChain;
@@ -44,14 +47,12 @@ struct ForestSize {
 
 impl ForestSize {
     fn new(forest: &MastForest) -> Self {
-        let mut procedures: Vec<_> = forest.local_procedure_digests().collect();
-        procedures.sort();
-        procedures.dedup();
+        let procedures: BTreeSet<_> = forest.local_procedure_digests().collect();
 
         Self {
             procedures: procedures.len(),
             nodes: forest.num_nodes(),
-            serialized_bytes: forest.to_bytes().len(),
+            serialized_bytes: forest.get_size_hint(),
             hashless_bytes: forest.hashless_size_hint(),
         }
     }
@@ -64,16 +65,9 @@ impl ForestSize {
 pub fn write_code_registry_size(path: &Path) -> anyhow::Result<()> {
     let chain = MockChain::new();
 
-    let libraries = [
-        ("transaction kernel", TransactionKernel::package()),
-        ("core", CoreLibrary::default().package()),
-        ("protocol", ProtocolLib::default().package()),
-        ("standards", StandardsLib::default().package()),
-    ];
-
     let report = CodeRegistrySize {
         genesis_registry: ForestSize::new(chain.code_registry().mast()),
-        libraries: libraries
+        libraries: genesis_libraries()
             .iter()
             .map(|(name, package)| LibrarySize {
                 name,
@@ -88,4 +82,36 @@ pub fn write_code_registry_size(path: &Path) -> anyhow::Result<()> {
     write(path, serialized).context("failed to write the size report")?;
 
     Ok(())
+}
+
+/// Returns the libraries that the genesis code registry of [`MockChain`] is merged from, in merge
+/// order.
+fn genesis_libraries() -> [(&'static str, Arc<Package>); 4] {
+    [
+        ("transaction kernel", TransactionKernel::package()),
+        ("core", CoreLibrary::default().package()),
+        ("protocol", ProtocolLib::default().package()),
+        ("standards", StandardsLib::default().package()),
+    ]
+}
+
+// TESTS
+// ================================================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The listed libraries are exactly the ones the genesis code registry is merged from, so the
+    /// per-library breakdown cannot drift from the measured registry.
+    #[test]
+    fn genesis_libraries_match_genesis_code_registry() -> anyhow::Result<()> {
+        let libraries = genesis_libraries();
+        let (merged, _) =
+            MastForest::merge(libraries.iter().map(|(_, package)| package.mast_forest().as_ref()))?;
+
+        assert_eq!(&merged, MockChain::new().code_registry().mast().as_ref());
+
+        Ok(())
+    }
 }
