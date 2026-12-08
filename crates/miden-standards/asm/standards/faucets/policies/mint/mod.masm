@@ -1,2 +1,3 @@
 pub mod allow_all
+pub mod note_script_only
 pub mod owner_controlled

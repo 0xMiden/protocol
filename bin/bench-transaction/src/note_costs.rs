@@ -32,7 +32,8 @@ impl PricedNote {
     /// All priced notes, in the order their constants appear in the generated tables.
     ///
     /// TX_FEE is deliberately absent: it is consumed by fee-collecting operators, not by
-    /// network accounts, and has no cost table entry.
+    /// network accounts, and has no cost table entry. `ESCROW` and `MINT_ON_PAYMENT` are absent
+    /// as well: they are consumed by a locally executed account.
     pub const fn all() -> &'static [PricedNote] {
         &[
             PricedNote::Standard(StandardNote::P2ID),
@@ -140,6 +141,12 @@ impl PricedNote {
             },
             PricedNote::Standard(StandardNote::TX_FEE) => {
                 unreachable!("TX_FEE is not priced and never appears in `all()`")
+            },
+            PricedNote::Standard(StandardNote::ESCROW) => {
+                unreachable!("ESCROW is not priced and never appears in `all()`")
+            },
+            PricedNote::Standard(StandardNote::MINT_ON_PAYMENT) => {
+                unreachable!("MINT_ON_PAYMENT is not priced and never appears in `all()`")
             },
             PricedNote::Agglayer(AgglayerNote::CLAIM) => &[
                 ExecutionBenchmark::ConsumeClaimL1WithFee,
