@@ -42,6 +42,10 @@ make update-generated
 
 Freshness is enforced in CI: the `checked_in_note_costs_match_executed_scenarios` snapshot test in `src/note_costs.rs` re-executes every priced scenario during the regular test run and fails when a measured cost drifts more than 5% from its checked-in constant, or when a note's declared `created_notes` do not match what its scenarios actually create. It walks `PricedNote::all` - so all priced notes are covered. Drift within the tolerance (from unrelated changes landing on the base branch) is absorbed without regeneration - fee-wise this is safe, since the fee is logarithmic in cycles and the pricing safety margin dwarfs it. Regenerate only when this test fails, committing both artifacts together; between refreshes `bench-tx.json` may lag the current tree.
 
+### Code Registry Size
+
+[`code-registry-size.json`](code-registry-size.json) records the size of the genesis code registry of `MockChain`, and of each library it is merged from: the transaction kernel and the core, protocol and standards libraries. For each forest it lists the number of distinct procedure roots (the code tree entries), the number of MAST nodes, and the serialized size in bytes, both with the digest of every node and hashless, which omits the digests of internal nodes and is the encoding of code on the wire. It is regenerated together with `bench-tx.json`.
+
 ### Benchmark Groups
 
 Cycle counts and elapsed time are measured separately:
@@ -85,7 +89,7 @@ make bench-tx-cycles
 make bench-tx-time
 ```
 
-`make bench-tx-cycles` updates `bench-tx.json` using a release build. `make bench-tx-time` measures transaction latency using Cargo's bench profile. `make bench-tx` runs both commands in sequence.
+`make bench-tx-cycles` updates `bench-tx.json` and `code-registry-size.json` using a release build. `make bench-tx-time` measures transaction latency using Cargo's bench profile. `make bench-tx` runs both commands in sequence.
 
 To measure execution and proving of a single-note ECDSA P2ID transaction with eight Rayon workers:
 
