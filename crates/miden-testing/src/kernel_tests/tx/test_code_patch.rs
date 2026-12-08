@@ -6,7 +6,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use anyhow::Context;
-use miden_processor::ExecutionError;
+use miden_processor::ProcessorError;
 use miden_processor::advice::AdviceInputs;
 use miden_protocol::account::component::AccountComponentMetadata;
 use miden_protocol::account::{
@@ -219,7 +219,7 @@ async fn absent_script_without_code_is_rejected() -> anyhow::Result<()> {
     let script_root = ProcedureRoot::from(note.script().root());
     assert_transaction_executor_error!(
         result,
-        matches ExecutionError::EventError { error: ref event_err, .. }
+        matches ProcessorError::Event { source: ref event_err, .. }
             if matches!(
                 event_err.downcast_ref::<TransactionKernelError>(),
                 Some(TransactionKernelError::MissingProcedureMast(root)) if *root == script_root
