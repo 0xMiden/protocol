@@ -1,12 +1,6 @@
 use miden_protocol::Word;
 use miden_protocol::account::auth::{BoundSignature, Signature};
-use miden_protocol::transaction::{
-    AccountInputs,
-    InputNote,
-    InputNotes,
-    PrecompileProofAdvice,
-    TransactionInputs,
-};
+use miden_protocol::transaction::{AccountInputs, InputNote, InputNotes, TransactionInputs};
 use miden_protocol::utils::serde::Serializable;
 
 use crate::proto;
@@ -74,15 +68,6 @@ impl From<&AccountInputs> for proto::transaction::AccountInputs {
     }
 }
 
-impl From<&PrecompileProofAdvice> for proto::transaction::PrecompileProofAdvice {
-    fn from(value: &PrecompileProofAdvice) -> Self {
-        Self {
-            advice_map: Some(value.advice().map().into()),
-            merkle_store: Some(value.advice().store().into()),
-        }
-    }
-}
-
 impl From<&TransactionInputs> for proto::transaction::TransactionInputsV1 {
     fn from(value: &TransactionInputs) -> Self {
         Self {
@@ -96,7 +81,12 @@ impl From<&TransactionInputs> for proto::transaction::TransactionInputsV1 {
             note_scripts: value.note_scripts().values().map(Into::into).collect(),
             signatures: value.signatures().iter().map(Into::into).collect(),
             code_tree: Some(value.code_tree().partial_smt().clone().into()),
-            precompile_proof: value.precompile_proof().map(Into::into),
+            precompile_proofs: value.precompile_proofs().advice().map(|advice| {
+                proto::transaction::PrecompileProofAdvice {
+                    advice_map: Some(advice.map().into()),
+                    merkle_store: Some(advice.store().into()),
+                }
+            }),
         }
     }
 }

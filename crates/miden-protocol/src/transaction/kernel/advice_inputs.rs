@@ -107,9 +107,9 @@ impl TransactionAdviceInputs {
         inputs.extend(tx_inputs.tx_args().advice_inputs().clone());
 
         if precompile_handling == PrecompileHandling::Recursive
-            && let Some(proof) = tx_inputs.precompile_proof()
+            && let Some(advice) = tx_inputs.precompile_proofs().advice()
         {
-            inputs.extend(proof.advice().clone());
+            inputs.extend(advice.clone());
         }
 
         inputs

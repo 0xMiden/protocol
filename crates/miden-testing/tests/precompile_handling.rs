@@ -66,7 +66,7 @@ async fn precompile_modes_preserve_effects_and_acceptance_policy(
     let expected_id = executed.id();
     assert_eq!(executed.tx_args().advice_inputs(), transaction.tx_args().advice_inputs());
     assert_eq!(
-        executed.tx_inputs().precompile_proof().is_some(),
+        executed.tx_inputs().precompile_proofs().advice().is_some(),
         has_work && execution_mode == Recursive,
     );
     let witness = TransactionWitness::from(executed);
@@ -125,15 +125,51 @@ async fn precompile_modes_preserve_effects_and_acceptance_policy(
 /// Corrupt the cached proof. Regenerating it during replay would make the transaction succeed.
 fn assert_recursive_replay_uses_cached_proof(witness: TransactionWitness, key: Word) {
     let (mut inputs, account, expiration) = witness.into_parts();
-    let (_, mut map, store) = inputs.precompile_proof().unwrap().advice().clone().into_parts();
+    let (_, mut map, store) = inputs.precompile_proofs().advice().unwrap().clone().into_parts();
     let mut stream = map.get(&key).expect("missing cached proof stream").to_vec();
     stream[0] += Felt::ONE;
     map.insert(key, stream);
-    inputs.set_precompile_proof(PrecompileProofAdvice::new(map, store));
+    inputs.add_precompile_proofs(PrecompileProofAdvice::new(map, store));
     let corrupt = TransactionWitness::new_unchecked(inputs, account, expiration);
     let prover = LocalTransactionProver::default().with_precompile_handling(Recursive);
     assert!(matches!(
         prover.prove(corrupt),
         Err(TransactionProverError::TransactionProgramExecutionFailed(_))
     ));
+}
+
+/// Distinct proof requests share one cache, including their Merkle nodes, across serialization.
+#[test]
+fn precompile_proof_packages_survive_replay() -> anyhow::Result<()> {
+    use miden_protocol::crypto::merkle::NodeIndex;
+    use miden_protocol::crypto::merkle::store::MerkleStore;
+
+    let mut builder = MockChain::builder();
+    let account = builder.add_existing_wallet(Auth::IncrNonce)?;
+    let chain = builder.build()?;
+    let transaction = chain.build_transaction(account.id()).build()?;
+    let mut inputs = transaction.tx_inputs().clone();
+    let verifier = CoreLibrary::default().pvm_recursive_verifier_root();
+    let mut expected = Vec::new();
+    for value in [Felt::ONE, Felt::from(2u32)] {
+        let mut store = MerkleStore::new();
+        let root = store.merge_roots(Word::new([value; 4]), Word::empty())?;
+        let key = proof_request_key(verifier, root);
+        let map = [(key, vec![value])].into_iter().collect();
+        inputs.add_precompile_proofs(PrecompileProofAdvice::new(map, store));
+        expected.push((key, root, value));
+    }
+
+    let encoded = proto::transaction::TransactionInputs::from(&inputs).encode_to_vec();
+    let decoded = proto::transaction::TransactionInputs::decode(encoded.as_slice())?
+        .decode_fields()?
+        .build_unchecked()?;
+    assert_eq!(decoded.tx_args(), transaction.tx_args());
+    let (_, replay) = TransactionKernel::prepare_inputs(&decoded, Recursive);
+    let advice = replay.as_advice_inputs();
+    for (key, root, value) in expected {
+        assert_eq!(advice.map().get(&key).unwrap().as_ref(), &[value]);
+        assert_eq!(advice.store().get_node(root, NodeIndex::root())?, root);
+    }
+    Ok(())
 }

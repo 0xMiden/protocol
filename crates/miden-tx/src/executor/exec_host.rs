@@ -462,8 +462,8 @@ pub(crate) struct LazyLoadedData {
     /// The signatures the authenticator generated.
     signatures: Vec<BoundSignature>,
 
-    /// Advice for the precompile proof generated during execution.
-    precompile_proof: Option<PrecompileProofAdvice>,
+    /// Advice for precompile proofs generated during execution.
+    precompile_proofs: PrecompileProofAdvice,
 
     /// The asset witnesses, tagged with the ID of the account whose vault they belong to.
     ///
@@ -502,9 +502,7 @@ impl LazyLoadedData {
         for (account_id, witness) in self.storage_map_witnesses {
             tx_inputs.add_storage_map_witnesses(account_id, [witness])?;
         }
-        if let Some(proof) = self.precompile_proof {
-            tx_inputs.set_precompile_proof(proof);
-        }
+        tx_inputs.add_precompile_proofs(self.precompile_proofs);
 
         Ok(())
     }
@@ -565,7 +563,7 @@ where
         let core_lib_event_result = if precompile_proof::is_proof_request(process) {
             precompile_proof::handle_proof_request(
                 process,
-                Some(&mut self.lazy_loaded_data.precompile_proof),
+                Some(&mut self.lazy_loaded_data.precompile_proofs),
             )
             .map(Some)
             .map_err(EventError::from)

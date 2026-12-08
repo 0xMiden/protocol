@@ -29,22 +29,32 @@ pub use notes::{InputNote, InputNotes, ToInputNoteCommitments};
 // PRECOMPILE PROOF ADVICE
 // ================================================================================================
 
-/// The proof stream and Merkle nodes needed to replay recursive precompile verification.
+/// The proof streams and Merkle nodes needed to replay recursive precompile verification.
 ///
-/// The epilogue verifies the proof against the deferred root whenever it settles precompiles.
-/// A proof package contributes no elements to the initial advice stack.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PrecompileProofAdvice(AdviceInputs);
+/// Packages share an advice map and Merkle store and never add elements to the advice stack.
+/// Allocate the store only when a proof is available.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PrecompileProofAdvice(Option<AdviceInputs>);
 
 impl PrecompileProofAdvice {
     /// Packages the verifier's advice map and Merkle store for replay.
     pub fn new(map: AdviceMap, store: MerkleStore) -> Self {
-        Self(AdviceInputs::new(Default::default(), map, store))
+        Self(Some(AdviceInputs::new(Default::default(), map, store)))
     }
 
-    /// Returns the advice supplied to the recursive verifier.
-    pub fn advice(&self) -> &AdviceInputs {
-        &self.0
+    /// Merges proof streams and Merkle nodes. Later entries replace matching request keys.
+    pub fn extend(&mut self, other: Self) {
+        if let Some(advice) = other.0 {
+            match &mut self.0 {
+                Some(current) => current.extend(advice),
+                None => self.0 = Some(advice),
+            }
+        }
+    }
+
+    /// Returns the accumulated advice, if any, for recursive verification.
+    pub fn advice(&self) -> Option<&AdviceInputs> {
+        self.0.as_ref()
     }
 }
 
@@ -71,8 +81,8 @@ pub struct TransactionInputs {
     note_scripts: BTreeMap<NoteScriptRoot, NoteScript>,
     /// Signatures the authenticator generated during execution.
     signatures: Vec<BoundSignature>,
-    /// Proof generated when the epilogue settled outstanding precompile work.
-    precompile_proof: Option<PrecompileProofAdvice>,
+    /// Proof packages retained for recursive replay.
+    precompile_proofs: PrecompileProofAdvice,
     /// See [`Self::code_tree`].
     code_tree: PartialCodeTree,
 }
@@ -109,7 +119,7 @@ impl TransactionInputs {
         #[builder(default)] foreign_accounts: Vec<AccountInputs>,
         #[builder(default)] note_scripts: Vec<NoteScript>,
         #[builder(default)] signatures: Vec<BoundSignature>,
-        precompile_proof: Option<PrecompileProofAdvice>,
+        #[builder(default)] precompile_proofs: PrecompileProofAdvice,
     ) -> Result<Self, TransactionInputError> {
         Self::validate(&block_header, &protocol_config, &blockchain, &input_notes)?;
 
@@ -134,7 +144,7 @@ impl TransactionInputs {
             foreign_accounts: BTreeMap::new(),
             note_scripts,
             signatures: Vec::new(),
-            precompile_proof,
+            precompile_proofs,
             code_tree,
         };
         for foreign_account in foreign_accounts {
@@ -350,9 +360,9 @@ impl TransactionInputs {
         Ok(())
     }
 
-    /// Retains the proof generated during execution so the prover can reuse it on replay.
-    pub fn set_precompile_proof(&mut self, proof: PrecompileProofAdvice) {
-        self.precompile_proof = Some(proof);
+    /// Retains generated proof packages alongside any already supplied for replay.
+    pub fn add_precompile_proofs(&mut self, proofs: PrecompileProofAdvice) {
+        self.precompile_proofs.extend(proofs);
     }
 
     /// Updates the transaction arguments of the inputs.
@@ -430,9 +440,9 @@ impl TransactionInputs {
         &self.signatures
     }
 
-    /// Returns the cached verifier advice, if a precompile proof was generated during execution.
-    pub fn precompile_proof(&self) -> Option<&PrecompileProofAdvice> {
-        self.precompile_proof.as_ref()
+    /// Returns the proof packages retained for replay.
+    pub fn precompile_proofs(&self) -> &PrecompileProofAdvice {
+        &self.precompile_proofs
     }
 
     /// Returns the code tree of the reference block, which tracks the procedure roots whose

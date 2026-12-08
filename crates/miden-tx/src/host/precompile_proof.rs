@@ -23,7 +23,7 @@ pub(crate) fn is_proof_request(process: &ProcessorState) -> bool {
 /// package when available or generates it on demand. The epilogue verifies it before clearing.
 pub(crate) fn handle_proof_request(
     process: &ProcessorState,
-    save_generated: Option<&mut Option<PrecompileProofAdvice>>,
+    save_generated: Option<&mut PrecompileProofAdvice>,
 ) -> Result<Vec<AdviceMutation>, TransactionKernelError> {
     if !process.ctx().is_root() {
         return Err(TransactionKernelError::other(
@@ -49,7 +49,7 @@ pub(crate) fn handle_proof_request(
     let (_, map, store) = advice.into_parts();
     let merkle_nodes = AdviceMutation::extend_merkle_store(store.inner_nodes());
     if let Some(saved) = save_generated {
-        *saved = Some(PrecompileProofAdvice::new(map.clone(), store));
+        saved.extend(PrecompileProofAdvice::new(map.clone(), store));
     }
     Ok(vec![AdviceMutation::extend_map(map), merkle_nodes])
 }

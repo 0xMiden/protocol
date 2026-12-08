@@ -89,7 +89,7 @@ impl crate::BuildUnchecked for TransactionInputsV1 {
             .foreign_accounts(foreign_accounts)
             .note_scripts(note_scripts)
             .signatures(signatures)
-            .maybe_precompile_proof(self.precompile_proof.verify()?)
+            .precompile_proofs(self.precompile_proofs.verify()?.unwrap_or_default())
             .code_tree(code_tree)
             .build()?)
     }
