@@ -10,6 +10,7 @@ use miden_processor::{
     FutureMaybeSend,
     Host,
     LoadedMastForest,
+    MastForestLoadError,
     MastForestStore,
     ProcessorState,
 };
@@ -565,18 +566,20 @@ where
     fn get_mast_forest(
         &self,
         node_digest: &Word,
-    ) -> impl FutureMaybeSend<Option<LoadedMastForest>> {
+    ) -> impl FutureMaybeSend<Result<Option<LoadedMastForest>, MastForestLoadError>> {
         let script_forest = self.base_host.scripts_mast_store().get(node_digest);
         let procedure_root = ProcedureRoot::from_raw(*node_digest);
 
         async move {
             if script_forest.is_some() {
-                return script_forest;
+                return Ok(script_forest);
             }
 
-            // TODO: Propagate the error once the VM host interface allows it. For now, an error
-            // becomes a missing forest.
-            self.base_host.store().get_mast_forest(procedure_root).await.ok().flatten()
+            self.base_host
+                .store()
+                .get_mast_forest(procedure_root)
+                .await
+                .map_err(|error| Box::new(error) as MastForestLoadError)
         }
     }
 

@@ -1547,9 +1547,9 @@ pub enum ProvenBatchError {
     #[error("batch kernel execution failed")]
     BatchKernelExecutionFailed(#[source] ExecutionError),
     #[error("batch kernel proving failed")]
-    BatchKernelProvingFailed(#[source] ExecutionError),
+    BatchKernelProvingFailed(#[source] Box<dyn core::error::Error + Send + Sync>),
     #[error("precompile proving failed")]
-    PrecompileProvingFailed(#[source] ExecutionError),
+    PrecompileProvingFailed(#[source] Box<dyn core::error::Error + Send + Sync>),
     #[error("batch proof contains precompiles")]
     BatchProofContainsPrecompiles,
     #[error("batch kernel produced an invalid output stack")]

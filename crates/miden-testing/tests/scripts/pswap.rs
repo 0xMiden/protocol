@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use miden_processor::ExecutionError;
+use miden_processor::ProcessorError;
 use miden_processor::operation::OperationError;
 use miden_protocol::account::auth::AuthScheme;
 use miden_protocol::account::component::AccountComponentMetadata;
@@ -1899,10 +1899,8 @@ async fn pswap_rejects_parent_depth_that_wraps_the_field() -> anyhow::Result<()>
     // variant explicitly and assert on its error code.
     assert_transaction_executor_error!(
         result,
-        matches ExecutionError::OperationError {
-            err: OperationError::U32AssertionFailed { err_code, .. },
-            ..
-        } if err_code == ERR_PSWAP_PARENT_DEPTH_NOT_U32.code()
+        matches ProcessorError::Operation(OperationError::U32AssertionFailed { err_code, .. })
+            if err_code == ERR_PSWAP_PARENT_DEPTH_NOT_U32.code()
     );
 
     Ok(())
