@@ -48,7 +48,7 @@ mod transfer;
 
 pub use burn::{BurnAllowAll, BurnOwnerOnly, BurnPolicy, BurnPolicyError, MinBurnAmount};
 pub use manager::{TokenPolicyManager, TokenPolicyManagerBuilder};
-pub use mint::{MintAllowAll, MintOwnerOnly, MintPolicy, MintPolicyError};
+pub use mint::{MintAllowAll, MintNoteScriptOnly, MintOwnerOnly, MintPolicy, MintPolicyError};
 pub use transfer::{
     AllowlistManager,
     AllowlistStorage,

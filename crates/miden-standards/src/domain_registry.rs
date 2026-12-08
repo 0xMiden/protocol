@@ -22,6 +22,23 @@ miden_crypto::eidos_domain_registry! {
                 schema: "param0 = 8 Felts; param1 = param2 = 0; \
                     transaction summary commitment followed by an empty word",
             }
+            pub MINT_ON_PAYMENT_SENDER_COMMITMENT_DOMAIN: MintOnPaymentSenderCommitmentDomain {
+                local_id: 0x8001,
+                version: DomainVersion::numbered(1),
+                encoding: FeltSequence,
+                description: "MINT_ON_PAYMENT note sender commitments.",
+                schema: "param0 = 8 Felts; param1 = param2 = 0; \
+                    note serial number followed by [sender_id_suffix, sender_id_prefix, 0, 0]",
+            }
+            pub MINT_ON_PAYMENT_ASSET_VALUE_DOMAIN: MintOnPaymentAssetValueDomain {
+                local_id: 0x8002,
+                version: DomainVersion::numbered(1),
+                encoding: FeltSequence,
+                description: "Values of the assets minted by MINT_ON_PAYMENT notes.",
+                schema: "param0 = 12 Felts; param1 = param2 = 0; \
+                    terms commitment, payment assets commitment, sender commitment; \
+                    zero-pad the final block",
+            }
         }
     }
 }
