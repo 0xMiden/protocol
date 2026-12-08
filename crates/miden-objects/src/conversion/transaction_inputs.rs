@@ -81,6 +81,12 @@ impl From<&TransactionInputs> for proto::transaction::TransactionInputsV1 {
             note_scripts: value.note_scripts().values().map(Into::into).collect(),
             signatures: value.signatures().iter().map(Into::into).collect(),
             code_tree: Some(value.code_tree().partial_smt().clone().into()),
+            precompile_proofs: value.precompile_proofs().advice().map(|advice| {
+                proto::transaction::PrecompileProofAdvice {
+                    advice_map: Some(advice.map().into()),
+                    merkle_store: Some(advice.store().into()),
+                }
+            }),
         }
     }
 }

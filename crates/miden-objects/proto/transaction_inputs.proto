@@ -30,6 +30,12 @@ message AccountInputs {
   account.AccountWitness witness = 2;
 }
 
+// Proof streams keyed by request and their shared Merkle nodes for recursive replay.
+message PrecompileProofAdvice {
+  primitives.AdviceMap advice_map = 1;
+  primitives.MerkleStore merkle_store = 2;
+}
+
 message TransactionInputs {
   oneof version {
     TransactionInputsV1 v1 = 1;
@@ -47,4 +53,5 @@ message TransactionInputsV1 {
   repeated note.NoteScript note_scripts = 8;
   repeated BoundSignature signatures = 9;
   primitives.PartialSmt code_tree = 10;
+  optional PrecompileProofAdvice precompile_proofs = 11;
 }

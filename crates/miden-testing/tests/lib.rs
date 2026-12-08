@@ -3,6 +3,7 @@ extern crate alloc;
 mod agglayer;
 mod auth;
 mod oracle;
+mod precompile_handling;
 mod scripts;
 mod standards;
 mod wallet;
@@ -12,7 +13,9 @@ use std::sync::Arc;
 
 use miden_objects::prost::Message;
 use miden_objects::{BuildUnchecked, DecodeMessage, proto};
+use miden_processor::ProcessorError;
 use miden_processor::advice::AdviceError;
+use miden_processor::operation::OperationError;
 use miden_protocol::account::AccountId;
 use miden_protocol::asset::FungibleAsset;
 use miden_protocol::batch::ProposedBatch;
@@ -30,8 +33,14 @@ use miden_protocol::transaction::{ExecutedTransaction, ProvenTransaction, Transa
 use miden_protocol::vm::{HashFunction, PrecompileStatus, VerificationOutcome};
 use miden_protocol::{MIN_PROOF_SECURITY_LEVEL, PROTOCOL_PROOF_HASH, Word};
 use miden_standards::code_builder::CodeBuilder;
-use miden_testing::{Auth, MockChain};
-use miden_tx::{ExecutionOptions, LocalTransactionProver, Prover, TransactionProverError};
+use miden_testing::{Auth, MockChain, assert_transaction_executor_error};
+use miden_tx::{
+    ExecutionOptions,
+    LocalTransactionProver,
+    PrecompileHandling,
+    Prover,
+    TransactionProverError,
+};
 use rstest::rstest;
 
 // HELPER FUNCTIONS
@@ -138,6 +147,44 @@ async fn prove_and_verify_defers_precompile_claims(
     Ok(())
 }
 
+/// A single recursive proof covers the script's claims and any claims added during authentication.
+#[rstest]
+#[case::script_only(Auth::IncrNonce)]
+#[case::script_and_auth(Auth::basic_ecdsa())]
+#[tokio::test]
+async fn prove_and_verify_settles_precompile_claims(#[case] auth: Auth) -> anyhow::Result<()> {
+    let mut builder = MockChain::builder();
+    let account = builder.add_existing_wallet(auth)?;
+    let chain = builder.build()?;
+    let script = CodeBuilder::default().compile_tx_script(
+        "use miden::core::precompiles::u256
+         @transaction_script
+         pub proc main
+             exec.u256::push_one_digest
+             dupw exec.u256::add
+             exec.u256::push_two_digest
+             exec.u256::assert_eq
+         end",
+    )?;
+    let executed = chain
+        .build_transaction(account.id())
+        .tx_script(script)
+        .build()?
+        .execute()
+        .await?;
+    let proven = LocalTransactionProver::default()
+        .with_precompile_handling(PrecompileHandling::Recursive)
+        .prove(executed)?;
+
+    assert!(matches!(proven.proof().precompile(), PrecompileStatus::Empty));
+    assert!(
+        TransactionVerifier::new(MIN_PROOF_SECURITY_LEVEL)
+            .verify(&proven)?
+            .is_complete()
+    );
+    Ok(())
+}
+
 /// Deferred transaction proofs are validated by the VM verifier rather than rejected by their
 /// lifecycle state alone.
 #[tokio::test]
@@ -188,6 +235,42 @@ async fn transaction_verifier_rejects_settled_precompile_proofs() -> anyhow::Res
     Ok(())
 }
 
+/// Authentication code cannot discard precompile obligations, even when the current root is TRUE.
+#[tokio::test]
+async fn authentication_code_cannot_clear_precompile_work() -> anyhow::Result<()> {
+    use miden_protocol::account::{AccountBuilder, AccountComponent, AccountComponentMetadata};
+    use miden_standards::account::wallets::BasicWallet;
+
+    let mut builder = MockChain::builder();
+    let code = CodeBuilder::default().compile_component_code(
+        "mock::clear_precompiles_auth",
+        "use miden::protocol::native_account
+         @auth_script
+         pub proc auth
+             exec.native_account::incr_nonce drop
+             padw clear_deferred dropw
+             dropw dropw dropw dropw
+         end",
+    )?;
+    let component = AccountComponent::new(
+        code,
+        vec![],
+        AccountComponentMetadata::mock("mock::clear_precompiles_auth"),
+    )?;
+    let account = AccountBuilder::new([42; 32])
+        .with_component(component)
+        .with_component(BasicWallet)
+        .build_existing()?;
+    builder.add_account(account.clone())?;
+    let chain = builder.build()?;
+    let result = chain.build_transaction(account).build()?.execute().await;
+    assert_transaction_executor_error!(
+        result,
+        matches ProcessorError::Operation(OperationError::ClearDeferredOutsideRootContext { .. })
+    );
+    Ok(())
+}
+
 /// The prover's [`ExecutionOptions`] reach the VM: an advice size limit far below what the kernel
 /// needs makes proving fail while the initial advice inputs are loaded.
 #[tokio::test]
@@ -211,7 +294,7 @@ async fn custom_execution_options_reach_the_vm() -> anyhow::Result<()> {
     assert_matches::assert_matches!(
         error,
         TransactionProverError::TransactionProgramExecutionFailed(error)
-            if matches!(error.kind(), miden_processor::ProcessorError::Advice(AdviceError::SizeBudgetExceeded { .. }))
+            if matches!(error.kind(), ProcessorError::Advice(AdviceError::SizeBudgetExceeded { .. }))
     );
 
     Ok(())

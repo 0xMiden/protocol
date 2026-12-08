@@ -12,6 +12,7 @@ mod logs;
 mod ordered_transactions;
 mod outputs;
 mod partial_blockchain;
+mod precompile_handling;
 mod proven_tx;
 mod script;
 mod transaction_id;
@@ -25,7 +26,14 @@ pub use effects::TransactionEffects;
 pub use executed_tx::{ExecutedTransaction, TransactionMeasurements};
 pub use fee::{TransactionFee, TransactionFeeError};
 pub use ies_seal_seed::IesSealSeed;
-pub use inputs::{AccountInputs, InputNote, InputNotes, ToInputNoteCommitments, TransactionInputs};
+pub use inputs::{
+    AccountInputs,
+    InputNote,
+    InputNotes,
+    PrecompileProofAdvice,
+    ToInputNoteCommitments,
+    TransactionInputs,
+};
 pub use kernel::{TransactionAdviceInputs, TransactionEventId, TransactionKernel, memory};
 pub use logs::{
     LogTopic,
@@ -47,6 +55,7 @@ pub use outputs::{
     TransactionOutputs,
 };
 pub use partial_blockchain::PartialBlockchain;
+pub use precompile_handling::PrecompileHandling;
 pub use proven_tx::{InputNoteCommitment, ProvenTransaction, TxAccountUpdate};
 pub use script::{TRANSACTION_SCRIPT_ATTRIBUTE, TransactionScript, TransactionScriptRoot};
 pub use transaction_id::TransactionId;

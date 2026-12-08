@@ -51,6 +51,16 @@ impl Verify for BoundSignature {
     }
 }
 
+pub use proto::transaction::DecodedPrecompileProofAdvice as PrecompileProofAdvice;
+
+impl Verify for PrecompileProofAdvice {
+    type Verified = miden_protocol::transaction::PrecompileProofAdvice;
+    type Error = VerificationError;
+    fn verify(self) -> Result<Self::Verified, Self::Error> {
+        Ok(Self::Verified::new(self.advice_map.verify()?, self.merkle_store.verify()?))
+    }
+}
+
 pub use proto::transaction::DecodedTransactionInputsV1 as TransactionInputsV1;
 
 /// Checks input consistency and note inclusion against supplied headers, without authenticating the
@@ -79,6 +89,7 @@ impl crate::BuildUnchecked for TransactionInputsV1 {
             .foreign_accounts(foreign_accounts)
             .note_scripts(note_scripts)
             .signatures(signatures)
+            .precompile_proofs(self.precompile_proofs.verify()?.unwrap_or_default())
             .code_tree(code_tree)
             .build()?)
     }

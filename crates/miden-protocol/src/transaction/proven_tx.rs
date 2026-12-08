@@ -162,11 +162,10 @@ impl ProvenTransaction {
         &self.proof
     }
 
-    /// Returns a singleton precompile witness over the transaction's outstanding precompile claims,
-    /// or `None` if the transaction has no outstanding claims.
+    /// Returns the witness if the prover left precompile work deferred, or `None` otherwise.
     ///
-    /// A batch collects these witnesses in transaction order and settles their claims with a
-    /// single precompile proof.
+    /// The prover chooses how to handle precompiles independently of the initial execution.
+    /// The witness can contain private inputs to the precompiles.
     pub fn precompile_witness(&self) -> Option<&PrecompileWitness> {
         match self.proof.precompile() {
             PrecompileStatus::Deferred(witness) => Some(witness),

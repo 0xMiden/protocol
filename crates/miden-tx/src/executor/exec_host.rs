@@ -42,6 +42,7 @@ use miden_protocol::transaction::{
     IesSealSeed,
     InputNote,
     InputNotes,
+    PrecompileProofAdvice,
     RawOutputNote,
     TransactionAdviceInputs,
     TransactionInputs,
@@ -61,6 +62,7 @@ use crate::host::{
     TransactionProgress,
     TransactionProgressEvent,
     TxSummaryOrSignature,
+    precompile_proof,
 };
 use crate::{AccountProcedureIndexMap, DataStore};
 
@@ -460,6 +462,9 @@ pub(crate) struct LazyLoadedData {
     /// The signatures the authenticator generated.
     signatures: Vec<BoundSignature>,
 
+    /// Advice for precompile proofs generated during execution.
+    precompile_proofs: PrecompileProofAdvice,
+
     /// The asset witnesses, tagged with the ID of the account whose vault they belong to.
     ///
     /// They are fetched against the initial vault roots, so they fit the initial partial accounts.
@@ -497,6 +502,7 @@ impl LazyLoadedData {
         for (account_id, witness) in self.storage_map_witnesses {
             tx_inputs.add_storage_map_witnesses(account_id, [witness])?;
         }
+        tx_inputs.add_precompile_proofs(self.precompile_proofs);
 
         Ok(())
     }
@@ -554,7 +560,16 @@ where
         &mut self,
         process: &ProcessorState,
     ) -> impl FutureMaybeSend<Result<Vec<AdviceMutation>, EventError>> {
-        let core_lib_event_result = self.base_host.handle_core_lib_events(process);
+        let core_lib_event_result = if precompile_proof::is_proof_request(process) {
+            precompile_proof::handle_proof_request(
+                process,
+                Some(&mut self.lazy_loaded_data.precompile_proofs),
+            )
+            .map(Some)
+            .map_err(EventError::from)
+        } else {
+            self.base_host.handle_core_lib_events(process)
+        };
 
         // If the event was handled by a core lib handler (Ok(Some)), we will return the result from
         // within the async block below. So, we only need to extract th tx event if the event was

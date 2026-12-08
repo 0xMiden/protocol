@@ -47,6 +47,7 @@ pub use inputs::{
     AccountInputs,
     AuthSignature,
     BoundSignature,
+    PrecompileProofAdvice,
     TransactionInputs,
     TransactionInputsV1,
 };

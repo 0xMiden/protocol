@@ -26,6 +26,7 @@ use miden_protocol::vm::StackOutputs;
 use miden_protocol::{Felt, MAX_TX_EXECUTION_CYCLES, MIN_TX_EXECUTION_CYCLES};
 
 use super::TransactionExecutorError;
+use crate::PrecompileHandling;
 use crate::auth::TransactionAuthenticator;
 use crate::errors::TransactionKernelError;
 use crate::host::{AccountProcedureIndexMap, ScriptMastForestStore};
@@ -74,6 +75,7 @@ pub struct TransactionExecutor<
     authenticator: Option<&'auth AUTH>,
     source_manager: Arc<dyn SourceManagerSync>,
     exec_options: ExecutionOptions,
+    precompile_handling: PrecompileHandling,
     _executor: PhantomData<EXEC>,
 }
 
@@ -104,6 +106,7 @@ where
                 ExecutionOptions::DEFAULT_CORE_TRACE_FRAGMENT_SIZE,
             )
             .expect("Must not fail while max cycles is more than min trace length"),
+            precompile_handling: PrecompileHandling::default(),
             _executor: PhantomData,
         }
     }
@@ -126,6 +129,7 @@ where
             authenticator: self.authenticator,
             source_manager: self.source_manager,
             exec_options: self.exec_options,
+            precompile_handling: self.precompile_handling,
             _executor: PhantomData,
         }
     }
@@ -137,6 +141,17 @@ where
     #[must_use]
     pub fn with_authenticator(mut self, authenticator: &'auth AUTH) -> Self {
         self.authenticator = Some(authenticator);
+        self
+    }
+
+    /// Selects whether the epilogue leaves precompile work deferred or verifies it recursively.
+    ///
+    /// The default is [`PrecompileHandling::Deferred`]. This setting applies only to execution.
+    /// The prover chooses its own mode, so deferred execution excludes any cycles the prover
+    /// later spends on recursive verification.
+    #[must_use]
+    pub fn with_precompile_handling(mut self, precompile_handling: PrecompileHandling) -> Self {
+        self.precompile_handling = precompile_handling;
         self
     }
 
@@ -346,7 +361,8 @@ where
         (TransactionExecutorHost<'store, 'auth, STORE, AUTH>, StackInputs, AdviceInputs),
         TransactionExecutorError,
     > {
-        let (stack_inputs, tx_advice_inputs) = TransactionKernel::prepare_inputs(tx_inputs);
+        let (stack_inputs, tx_advice_inputs) =
+            TransactionKernel::prepare_inputs(tx_inputs, self.precompile_handling);
         let input_notes = tx_inputs.input_notes();
 
         let script_mast_store = ScriptMastForestStore::new(

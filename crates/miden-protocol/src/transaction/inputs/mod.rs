@@ -10,10 +10,12 @@ use crate::account::{AccountId, PartialAccount, StorageMapWitness};
 use crate::asset::AssetWitness;
 use crate::block::code_tree::{CodeWitness, PartialCodeTree};
 use crate::block::{BlockHeader, BlockNumber};
+use crate::crypto::merkle::store::MerkleStore;
 use crate::errors::TransactionInputError;
 use crate::note::{Note, NoteInclusionProof, NoteScript, NoteScriptRoot};
 use crate::protocol_config::ProtocolConfig;
 use crate::transaction::{TransactionArgs, TransactionScript};
+use crate::vm::{AdviceInputs, AdviceMap};
 
 #[cfg(test)]
 mod tests;
@@ -23,6 +25,38 @@ pub use account::AccountInputs;
 
 mod notes;
 pub use notes::{InputNote, InputNotes, ToInputNoteCommitments};
+
+// PRECOMPILE PROOF ADVICE
+// ================================================================================================
+
+/// The proof streams and Merkle nodes needed to replay recursive precompile verification.
+///
+/// Packages share an advice map and Merkle store and never add elements to the advice stack.
+/// Allocate the store only when a proof is available.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PrecompileProofAdvice(Option<AdviceInputs>);
+
+impl PrecompileProofAdvice {
+    /// Packages the verifier's advice map and Merkle store for replay.
+    pub fn new(map: AdviceMap, store: MerkleStore) -> Self {
+        Self(Some(AdviceInputs::new(Default::default(), map, store)))
+    }
+
+    /// Merges proof streams and Merkle nodes. Later entries replace matching request keys.
+    pub fn extend(&mut self, other: Self) {
+        if let Some(advice) = other.0 {
+            match &mut self.0 {
+                Some(current) => current.extend(advice),
+                None => self.0 = Some(advice),
+            }
+        }
+    }
+
+    /// Returns the accumulated advice, if any, for recursive verification.
+    pub fn advice(&self) -> Option<&AdviceInputs> {
+        self.0.as_ref()
+    }
+}
 
 // TRANSACTION INPUTS
 // ================================================================================================
@@ -47,6 +81,8 @@ pub struct TransactionInputs {
     note_scripts: BTreeMap<NoteScriptRoot, NoteScript>,
     /// Signatures the authenticator generated during execution.
     signatures: Vec<BoundSignature>,
+    /// Proof packages retained for recursive replay.
+    precompile_proofs: PrecompileProofAdvice,
     /// See [`Self::code_tree`].
     code_tree: PartialCodeTree,
 }
@@ -83,6 +119,7 @@ impl TransactionInputs {
         #[builder(default)] foreign_accounts: Vec<AccountInputs>,
         #[builder(default)] note_scripts: Vec<NoteScript>,
         #[builder(default)] signatures: Vec<BoundSignature>,
+        #[builder(default)] precompile_proofs: PrecompileProofAdvice,
     ) -> Result<Self, TransactionInputError> {
         Self::validate(&block_header, &protocol_config, &blockchain, &input_notes)?;
 
@@ -107,6 +144,7 @@ impl TransactionInputs {
             foreign_accounts: BTreeMap::new(),
             note_scripts,
             signatures: Vec::new(),
+            precompile_proofs,
             code_tree,
         };
         for foreign_account in foreign_accounts {
@@ -322,6 +360,11 @@ impl TransactionInputs {
         Ok(())
     }
 
+    /// Retains generated proof packages alongside any already supplied for replay.
+    pub fn add_precompile_proofs(&mut self, proofs: PrecompileProofAdvice) {
+        self.precompile_proofs.extend(proofs);
+    }
+
     /// Updates the transaction arguments of the inputs.
     #[cfg(feature = "testing")]
     pub fn set_tx_args(&mut self, tx_args: TransactionArgs) {
@@ -395,6 +438,11 @@ impl TransactionInputs {
     /// Returns the signatures generated during execution.
     pub fn signatures(&self) -> &[BoundSignature] {
         &self.signatures
+    }
+
+    /// Returns the proof packages retained for replay.
+    pub fn precompile_proofs(&self) -> &PrecompileProofAdvice {
+        &self.precompile_proofs
     }
 
     /// Returns the code tree of the reference block, which tracks the procedure roots whose

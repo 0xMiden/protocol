@@ -221,7 +221,8 @@ impl MockTransaction {
         tx_inputs
             .add_asset_witnesses(account.id(), asset_witnesses)
             .expect("asset witnesses should fit the native account's vault");
-        let (stack_inputs, advice_inputs) = TransactionKernel::prepare_inputs(&tx_inputs);
+        let (stack_inputs, advice_inputs) =
+            TransactionKernel::prepare_inputs(&tx_inputs, Default::default());
 
         // Virtual file name should be unique.
         let virtual_source_file = self.source_manager.load(

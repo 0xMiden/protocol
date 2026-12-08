@@ -8,10 +8,12 @@ use miden::tx_kernel_core::note
 use miden::tx_kernel_core::tx
 
 use miden::core::crypto::hashes::eidos
+use miden::core::stark::security
+use miden::core::sys::pvm
 use miden::core::word
 use {ASSET_SIZE} from miden::tx_kernel_core::asset
 use {NOTE_MEM_SIZE} from miden::tx_kernel_core::constants
-use {OUTPUT_NOTE_SECTION_OFFSET, OUTPUT_VAULT_ROOT_PTR} from miden::tx_kernel_core::memory
+use {OUTPUT_NOTE_SECTION_OFFSET, OUTPUT_VAULT_ROOT_PTR, PRECOMPILE_HANDLING_PTR} from miden::tx_kernel_core::memory
 
 # ERRORS
 # =================================================================================================
@@ -29,6 +31,15 @@ const ERR_EPILOGUE_NONCE_CANNOT_BE_0 = "nonce cannot be 0 after an account-creat
 
 const ERR_EPILOGUE_OUTPUT_NOTE_NOT_SEALED =
     "every output note must be sealed before the transaction ends"
+
+const ERR_EPILOGUE_PRECOMPILE_VERIFIER_ROOT_MISMATCH =
+    "linked precompile verifier does not match the protocol config"
+
+const ERR_EPILOGUE_SECURITY_ESTIMATOR_ROOT_MISMATCH =
+    "linked proof security estimator does not match the protocol config"
+
+const ERR_EPILOGUE_INSUFFICIENT_PRECOMPILE_PROOF_SECURITY =
+    "precompile proof security is below the protocol's required minimum"
 
 # CONSTANTS
 # =================================================================================================
@@ -289,6 +300,60 @@ proc apply_code_upgrade()
     # => []
 end
 
+# PRECOMPILE SETTLEMENT
+# =================================================================================================
+
+#! Settles the transaction's deferred work. Must be called from the root context.
+#!
+#! Inputs:  []
+#! Outputs: []
+#!
+#! Panics if:
+#! - the linked verifier or security estimator differs from the protocol config.
+#! - the proof does not verify the outstanding claims or falls below the required security level.
+proc settle_precompiles()
+    adv.push_deferred_root padw adv_loadw
+    # => [ROOT]
+
+    dupw exec.word::eqz
+    # => [is_empty, ROOT]
+
+    if.false
+        exec.memory::get_precompile_verifier_root
+        procref.pvm::verify_proof
+        # => [LINKED_VERIFIER_ROOT, PRECOMPILE_VERIFIER_ROOT, ROOT]
+
+        assert_eqw.err=ERR_EPILOGUE_PRECOMPILE_VERIFIER_ROOT_MISMATCH
+        # => [ROOT]
+
+        exec.memory::get_proof_security_estimator_root
+        procref.security::compute_conjectured_security_level
+        # => [LINKED_ESTIMATOR_ROOT, SECURITY_ESTIMATOR_ROOT, ROOT]
+
+        assert_eqw.err=ERR_EPILOGUE_SECURITY_ESTIMATOR_ROOT_MISMATCH
+        # => [ROOT]
+
+        adv.export_deferred_witness
+        exec.pvm::request_proof
+        # => [ROOT]
+
+        dupw exec.pvm::verify_proof
+        # => [security_descriptor(12), ROOT]
+
+        exec.security::compute_conjectured_security_level
+        exec.memory::get_minimum_proof_security_bits
+        # => [minimum_bits, security_bits, ROOT]
+
+        u32gte assert.err=ERR_EPILOGUE_INSUFFICIENT_PRECOMPILE_PROOF_SECURITY
+        # => [ROOT]
+    end
+
+    # The host supplies the root hint. Even for an empty hint, clear the same root so the VM
+    # accounts for exactly the claims checked above.
+    clear_deferred dropw
+    # => []
+end
+
 # TRANSACTION EPILOGUE PROCEDURE
 # =================================================================================================
 
@@ -300,6 +365,7 @@ end
 #!   expiration block number.
 #! - computes the account delta commitment and the final account commitment, and the merged
 #!   hash of both.
+#! - verifies and clears outstanding precompile claims if recursive handling is enabled.
 #!
 #! Inputs:  []
 #! Outputs: [
@@ -321,6 +387,7 @@ end
 #!
 #! Panics if:
 #! - any output note is not sealed after the authentication procedure returns.
+#! - recursive handling is enabled and settle_precompiles fails.
 #! - the assets that were in input notes or in the account vault at the beginning of
 #!   transaction execution are not in output notes or in the account vault at the end of the
 #!   transaction.
@@ -435,6 +502,15 @@ pub proc finalize_transaction() -> (Commitment, Commitment, Commitment, Commitme
     # => [FINAL_ACCOUNT_COMMITMENT, ACCOUNT_PATCH_COMMITMENT]
 
     exec.eidos::hash_double_word
+    # => [ACCOUNT_UPDATE_COMMITMENT]
+
+    # Settle after authentication so its precompile claims are included. No user code runs after this.
+    mem_load.PRECOMPILE_HANDLING_PTR
+    # => [precompile_handling, ACCOUNT_UPDATE_COMMITMENT]
+
+    if.true
+        exec.settle_precompiles
+    end
     # => [ACCOUNT_UPDATE_COMMITMENT]
 
     # ------ Build output stack ------

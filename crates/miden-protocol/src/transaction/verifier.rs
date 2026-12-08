@@ -36,11 +36,11 @@ impl TransactionVerifier {
     /// verification outcome.
     ///
     /// A verified transaction may still have an outstanding precompile obligation. Callers must
-    /// inspect the returned [`VerificationOutcome`] and handle that obligation if present.
+    /// check [`VerificationOutcome::is_complete`] before treating it as fully settled.
     ///
     /// # Errors
     /// Returns an error if:
-    /// - The transaction proof contains settled precompile work.
+    /// - The transaction proof carries a separate precompile proof.
     /// - The VM proof does not use the protocol's Eidos transcript hash.
     /// - Transaction verification fails.
     /// - A deferred precompile witness is invalid or does not match the VM proof.
@@ -123,7 +123,7 @@ mod tests {
     };
 
     #[test]
-    fn proof_shape_requires_eidos_and_rejects_settled_precompiles() {
+    fn proof_shape_requires_eidos_and_rejects_separate_precompile_proofs() {
         assert_matches!(validate_proof_shape(&dummy_execution_proof()), Ok(()));
         assert_matches!(validate_proof_shape(&dummy_deferred_execution_proof()), Ok(()));
         assert_matches!(
@@ -140,6 +140,24 @@ mod tests {
                 actual: HashFunction::Blake3_256,
                 expected: PROTOCOL_PROOF_HASH,
             })
+        );
+    }
+
+    #[test]
+    fn empty_precompile_status_requires_the_authenticated_final_root_to_be_true() {
+        let (compatibility, mut vm, precompile) = dummy_execution_proof().into_parts();
+        vm.precompile_root = crate::Word::from([1, 0, 0, 0u32]);
+        let proof = ExecutionProof::from_parts(compatibility, vm, precompile);
+        assert_matches!(validate_proof_shape(&proof), Ok(()));
+
+        let claim = ExecutionClaim::from_program_info(
+            TransactionKernel::program_info(),
+            Default::default(),
+            Default::default(),
+        );
+        assert_matches!(
+            Verifier::new().verify(&claim, &proof),
+            Err(VerificationError::MissingPrecompileProof)
         );
     }
 }

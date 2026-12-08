@@ -27,6 +27,8 @@ Most procedures in the Miden protocol library are implemented as wrappers around
 
 The procedures maintain the same security and context restrictions as the underlying kernel procedures. When invoking these procedures, ensure that the calling context matches the requirements.
 
+Account code and scripts use the core library's precompile procedures. The transaction prover selects [precompile settlement](transaction.md#precompile-settlement), so scripts need no separate settlement call.
+
 ## Account ID Procedures (`miden::protocol::account_id`)
 
 Account ID procedures can be used to validate and compare account IDs.

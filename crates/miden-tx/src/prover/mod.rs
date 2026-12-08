@@ -21,6 +21,7 @@ pub use miden_prover::Prover;
 use miden_prover::{ExecutionProof, Word};
 
 use super::TransactionProverError;
+use crate::PrecompileHandling;
 use crate::host::{AccountProcedureIndexMap, ScriptMastForestStore};
 
 mod prover_host;
@@ -34,8 +35,8 @@ pub use mast_store::TransactionMastStore;
 
 /// Local Transaction prover is a stateless component which is responsible for proving transactions.
 ///
-/// The produced proof covers the VM execution only. Precompile claims are left deferred, because a
-/// batch settles the claims of all its transactions with a single precompile proof.
+/// By default, the batch prover proves outstanding precompile claims across transactions.
+/// Use [`Self::with_precompile_handling`] to settle them in the transaction epilogue instead.
 ///
 /// Each `prove()` call creates a fresh [`TransactionMastStore`] loaded with only the current
 /// transaction's account code, ensuring no state accumulates across calls. This is important
@@ -44,6 +45,7 @@ pub use mast_store::TransactionMastStore;
 pub struct LocalTransactionProver {
     prover: Prover,
     execution_options: ExecutionOptions,
+    precompile_handling: PrecompileHandling,
 }
 
 impl Default for LocalTransactionProver {
@@ -60,6 +62,7 @@ impl LocalTransactionProver {
         Self {
             prover: prover.with_hash_fn(PROTOCOL_PROOF_HASH),
             execution_options: ExecutionOptions::default(),
+            precompile_handling: PrecompileHandling::default(),
         }
     }
 
@@ -72,6 +75,18 @@ impl LocalTransactionProver {
     #[must_use]
     pub fn with_execution_options(mut self, execution_options: ExecutionOptions) -> Self {
         self.execution_options = execution_options;
+        self
+    }
+
+    /// Selects how the transaction epilogue handles precompile work during proving.
+    ///
+    /// The default is [`PrecompileHandling::Deferred`], independently of the executor's mode.
+    /// Any outstanding claims travel with the transaction proof in a witness that can expose
+    /// precompile inputs to recipients. [`PrecompileHandling::Recursive`] keeps this witness
+    /// out of the proof by verifying the claims in the transaction epilogue.
+    #[must_use]
+    pub fn with_precompile_handling(mut self, precompile_handling: PrecompileHandling) -> Self {
+        self.precompile_handling = precompile_handling;
         self
     }
 
@@ -139,6 +154,7 @@ impl LocalTransactionProver {
     ///
     /// Returns an error if:
     /// - The execution of the transaction fails.
+    /// - Recursive handling was selected but the epilogue leaves outstanding precompile work.
     /// - The output notes of the execution are invalid.
     /// - The stack outputs of the execution do not match the outputs built from the witness and the
     ///   execution.
@@ -148,7 +164,8 @@ impl LocalTransactionProver {
         tx_witness: impl Into<TransactionWitness>,
     ) -> Result<ProvenTransaction, TransactionProverError> {
         let (tx_inputs, final_account, expiration_block_num) = tx_witness.into().into_parts();
-        let (stack_inputs, advice_inputs) = TransactionKernel::prepare_inputs(&tx_inputs);
+        let (stack_inputs, advice_inputs) =
+            TransactionKernel::prepare_inputs(&tx_inputs, self.precompile_handling);
 
         // Create a per-call MAST store to avoid accumulating forests across prove
         // calls. Using the shared self.mast_store would grow monotonically (each
@@ -199,6 +216,10 @@ impl LocalTransactionProver {
             .run_sync(&mut host)
             .map_err(TransactionProverError::TransactionProgramExecutionFailed)?
             .witness;
+
+        if self.precompile_handling == PrecompileHandling::Recursive && witness.has_precompiles() {
+            return Err(TransactionProverError::TransactionProofContainsPrecompiles);
+        }
 
         let (account_patch, input_notes, output_notes, logs) = host.into_parts();
         let output_notes = RawOutputNotes::new(output_notes)

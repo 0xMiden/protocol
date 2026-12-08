@@ -1,0 +1,2 @@
+[BREAKING] `TransactionKernel::prepare_inputs` and `TransactionAdviceInputs::new` now take a `PrecompileHandling` argument and place it first on the advice stack.
+The transaction executor and prover still defer precompile work by default. Select `PrecompileHandling::Recursive` to verify it in the transaction epilogue. Fee estimates exclude recursive verification (see [#4312](https://github.com/0xMiden/protocol/issues/4312)).

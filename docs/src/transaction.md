@@ -19,7 +19,7 @@ Compared to most blockchains, where a `Transaction` typically involves more than
 
 Currently the protocol allows a `Transaction` to consume up to `1024` input notes and produce up to `1024` output notes. In aggregate, a `Transaction` can therefore process up to `2048` note-based requests, such as deposits into or withdrawals from a pool.
 
-A simple transaction currently takes about 1-2 seconds on a MacBook Pro. It takes around `90K` cycles to create the proof, as of now the signature verification step is the dominant cost.
+In the [transaction benchmarks](https://github.com/0xMiden/protocol/blob/next/bin/bench-transaction/bench-tx.json), consuming one P2ID note takes about 44,000 VM cycles with Falcon authentication and 15,000 with deferred ECDSA authentication. The Falcon authentication procedure accounts for about 35,000 of those 44,000 cycles. The ECDSA figure excludes the batch prover's work.
 
 ## Transaction lifecycle
 
@@ -57,6 +57,16 @@ A `Transaction` requires several inputs:
    - Additionally, the sum of all input assets must be equal to the sum of all output assets (if the account is not a faucet).
 
 The proof together with the corresponding data needed for verification and updates of the global state can then be submitted and processed by the network.
+
+### Precompile settlement
+
+By default, the transaction prover leaves precompile claims for the batch prover (`PrecompileHandling::Deferred`). The transaction proof carries a witness for any outstanding claims. This witness can expose inputs to anyone who receives the proof, including the public key and signature used for [ECDSA authentication](account/code.md#signature-schemes-and-privacy).
+
+To keep that witness out of the transaction proof, call `with_precompile_handling(PrecompileHandling::Recursive)` on `LocalTransactionProver`. If the transaction has outstanding claims after authentication, the epilogue verifies one proof covering them all. The executor and prover choose independently, so setting the mode on `TransactionExecutor` alone does not change what the prover shares.
+
+A batch can include both kinds of transactions. The batch prover aggregates only outstanding claims. To check whether a transaction is already fully settled, check `VerificationOutcome::is_complete()` after `TransactionVerifier::verify` succeeds.
+
+Standard authentication procedures estimate the [transaction fee](fees.md) before settlement, so the estimate excludes recursive verification. [Issue #4312](https://github.com/0xMiden/protocol/issues/4312) tracks how to account for local proving in transaction fees and network note prices.
 
 ### Foreign procedure invocation (FPI) and expiration
 

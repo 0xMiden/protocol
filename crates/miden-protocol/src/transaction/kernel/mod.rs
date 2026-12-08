@@ -12,6 +12,7 @@ use crate::crypto::SequentialCommit;
 use crate::errors::TransactionOutputError;
 use crate::protocol::ProtocolLib;
 use crate::transaction::{
+    PrecompileHandling,
     RawOutputNote,
     RawOutputNotes,
     TransactionInputs,
@@ -183,7 +184,10 @@ impl TransactionKernel {
 
     /// Transforms the provided [`TransactionInputs`] into stack and advice
     /// inputs needed to execute a transaction kernel for a specific transaction.
-    pub fn prepare_inputs(tx_inputs: &TransactionInputs) -> (StackInputs, TransactionAdviceInputs) {
+    pub fn prepare_inputs(
+        tx_inputs: &TransactionInputs,
+        precompile_handling: PrecompileHandling,
+    ) -> (StackInputs, TransactionAdviceInputs) {
         let account = tx_inputs.account();
 
         let stack_inputs = TransactionKernel::build_input_stack(
@@ -194,7 +198,7 @@ impl TransactionKernel {
             tx_inputs.block_header().block_num(),
         );
 
-        let tx_advice_inputs = TransactionAdviceInputs::new(tx_inputs);
+        let tx_advice_inputs = TransactionAdviceInputs::new(tx_inputs, precompile_handling);
 
         (stack_inputs, tx_advice_inputs)
     }

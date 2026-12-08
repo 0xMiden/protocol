@@ -21,6 +21,8 @@ use miden_protocol::errors::tx_kernel::{
     ERR_ACCOUNT_SEED_AND_COMMITMENT_DIGEST_MISMATCH,
     ERR_PROLOGUE_NOTE_STORAGE_ITEMS_COUNT_MISMATCH,
     ERR_PROLOGUE_NUMBER_OF_NOTE_ASSETS_EXCEEDS_LIMIT,
+    ERR_PROLOGUE_PROOF_VERIFICATION_CONFIG_COMMITMENT_MISMATCH,
+    ERR_PROLOGUE_PROOF_VERIFICATION_CONFIG_INVALID_LENGTH,
 };
 use miden_protocol::note::NoteId;
 use miden_protocol::testing::account_id::{
@@ -79,6 +81,7 @@ use miden_protocol::transaction::memory::{
     PARTIAL_BLOCKCHAIN_PEAKS_PTR,
     PREV_BLOCK_COMMITMENT_PTR,
     PROOF_VERIFICATION_COMMITMENT_PTR,
+    PROOF_VERIFICATION_CONFIG_PTR,
     PROTOCOL_CONFIG_COMMITMENT_PTR,
     TIMESTAMP_IDX,
     TX_COMMITMENT_PTR,
@@ -101,6 +104,44 @@ use crate::executor::CodeExecutor;
 use crate::kernel_tests::tx::ExecutionOutputExt;
 use crate::utils::create_public_p2any_note;
 use crate::{Auth, MockChain, MockTransaction, TestTransactionBuilder, assert_execution_error};
+
+/// Advice cannot change the accepted verifier or policy, or append data after its fixed preimage.
+#[tokio::test]
+async fn proof_verification_config_is_authenticated() -> anyhow::Result<()> {
+    let mut mock_tx = TestTransactionBuilder::with_existing_mock_account().build()?;
+    let config = mock_tx.tx_inputs().protocol_config().proof_verification();
+    let commitment = config.to_commitment();
+    let elements = config.to_elements();
+    let code = "
+        use miden::tx_kernel_core::prologue
+        begin
+            exec.prologue::prepare_transaction
+        end
+    ";
+
+    let output = mock_tx.execute_code(code).await?;
+    for (index, expected) in elements.as_chunks::<4>().0.iter().enumerate() {
+        assert_eq!(
+            output.get_kernel_mem_word(PROOF_VERIFICATION_CONFIG_PTR + index as u32 * 4),
+            Word::new(*expected),
+        );
+    }
+
+    let mut extra_element = elements.clone();
+    extra_element.push(Felt::ZERO);
+    let mut different_root = elements.clone();
+    different_root[0] += Felt::ONE;
+    for (preimage, expected_error) in [
+        (Vec::new(), ERR_PROLOGUE_PROOF_VERIFICATION_CONFIG_INVALID_LENGTH),
+        (elements[..15].to_vec(), ERR_PROLOGUE_PROOF_VERIFICATION_CONFIG_INVALID_LENGTH),
+        (extra_element, ERR_PROLOGUE_PROOF_VERIFICATION_CONFIG_INVALID_LENGTH),
+        (different_root, ERR_PROLOGUE_PROOF_VERIFICATION_CONFIG_COMMITMENT_MISMATCH),
+    ] {
+        mock_tx.set_tx_args(TransactionArgs::new(BTreeMap::from([(commitment, preimage)]).into()));
+        assert_execution_error!(mock_tx.execute_code(code).await, expected_error);
+    }
+    Ok(())
+}
 
 #[tokio::test]
 async fn empty_smt_root_constant_matches_crypto() -> anyhow::Result<()> {
@@ -208,7 +249,8 @@ async fn test_transaction_prologue_rejects_too_many_note_assets() -> anyhow::Res
     // forge one additional asset into it. This bypasses `NoteAssets::new` and exercises the
     // transaction kernel's independent input-note validation.
     let input_notes_commitment = mock_tx.input_notes().commitment();
-    let (_, advice_inputs) = TransactionKernel::prepare_inputs(mock_tx.tx_inputs());
+    let (_, advice_inputs) =
+        TransactionKernel::prepare_inputs(mock_tx.tx_inputs(), Default::default());
     let mut note_data = advice_inputs
         .as_advice_inputs()
         .map()
@@ -253,7 +295,8 @@ async fn test_transaction_prologue_verifies_note_storage_against_commitment() ->
         .build()?;
 
     let input_notes_commitment = mock_tx.input_notes().commitment();
-    let (_, advice_inputs) = TransactionKernel::prepare_inputs(mock_tx.tx_inputs());
+    let (_, advice_inputs) =
+        TransactionKernel::prepare_inputs(mock_tx.tx_inputs(), Default::default());
     let note_data = advice_inputs
         .as_advice_inputs()
         .map()

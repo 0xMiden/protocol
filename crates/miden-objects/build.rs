@@ -66,6 +66,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ".account.AccountIdV1",
             ".transaction.TransactionInputs",
             ".transaction.TransactionInputsV1",
+            ".transaction.PrecompileProofAdvice",
             ".transaction.ProvenBatch",
             ".transaction.ProposedBatch",
             ".transaction.ProvenTransaction",

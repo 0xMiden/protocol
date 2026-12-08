@@ -2,7 +2,8 @@ use alloc::string::ToString;
 use std::borrow::ToOwned;
 
 use anyhow::Context;
-use miden_processor::{Felt, ONE};
+use miden_processor::operation::OperationError;
+use miden_processor::{Felt, ONE, ProcessorError};
 use miden_protocol::account::{
     Account,
     AccountCodePatch,
@@ -115,6 +116,8 @@ async fn test_transaction_epilogue() -> anyhow::Result<()> {
     );
 
     let exec_output = mock_tx.execute_code(&code).await?;
+    assert_eq!(exec_output.precompile_root, Word::empty());
+    assert!(exec_output.precompile_witness.is_none());
 
     // The final account is the initial account with the nonce incremented by one.
     let mut final_account = account.clone();
@@ -178,6 +181,24 @@ async fn test_transaction_epilogue() -> anyhow::Result<()> {
         exec_output.stack.len(),
         16,
         "The stack must be truncated to 16 elements after finalize_transaction"
+    );
+    Ok(())
+}
+
+/// A transaction script runs in a child context, so it cannot bypass epilogue settlement by
+/// clearing the accumulator itself.
+#[tokio::test]
+async fn transaction_script_cannot_clear_deferred_work() -> anyhow::Result<()> {
+    let script = CodeBuilder::with_mock_packages()
+        .compile_tx_script("@transaction_script pub proc main clear_deferred end")?;
+    let result = TestTransactionBuilder::with_existing_mock_account()
+        .tx_script(script)
+        .build()?
+        .execute()
+        .await;
+    assert_transaction_executor_error!(
+        result,
+        matches ProcessorError::Operation(OperationError::ClearDeferredOutsideRootContext { .. })
     );
     Ok(())
 }
