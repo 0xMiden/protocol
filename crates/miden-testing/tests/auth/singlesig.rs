@@ -1,6 +1,6 @@
 use anyhow::Context;
 use assert_matches::assert_matches;
-use miden_processor::ExecutionError;
+use miden_processor::ProcessorError;
 use miden_protocol::account::auth::{AuthScheme, AuthSecretKey, BoundSignature};
 use miden_protocol::account::{
     Account,
@@ -203,12 +203,8 @@ async fn test_singlesig_auth_rejects_rotated_key_signature(
             // without a named err, so we can only assert the failed-assertion shape.
             assert_matches!(
                 result,
-                Err(TransactionExecutorError::TransactionProgramExecutionFailed(
-                    ExecutionError::OperationError {
-                        err: miden_processor::operation::OperationError::FailedAssertion { .. },
-                        ..
-                    }
-                ))
+                Err(TransactionExecutorError::TransactionProgramExecutionFailed(error))
+                    if matches!(error.kind(), ProcessorError::Operation(miden_processor::operation::OperationError::FailedAssertion { .. }))
             );
         },
         _ => unreachable!("only the two rstest cases are parameterized"),

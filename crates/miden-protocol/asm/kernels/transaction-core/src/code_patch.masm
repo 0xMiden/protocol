@@ -4,7 +4,7 @@ use miden::protocol_utils::account_id
 use miden::protocol_utils::mem
 use miden::tx_kernel_core::memory
 use {CREATED_PROCS_LIST_PTR, DEPENDENCIES_LIST_PTR} from miden::tx_kernel_core::memory
-use miden::tx_kernel_core::note
+use miden::tx_kernel_core::output_note
 use {NOTE_TYPE_PUBLIC} from miden::tx_kernel_core::note
 use {MAX_CODE_PATCH_ROOTS, WORD_NUM_ELEMENTS} from miden::tx_kernel_core::constants
 use miden::core::collections::smt
@@ -23,9 +23,6 @@ const ERR_CODE_PATCH_PROC_ROOT_PRESENCE_MISMATCH =
 
 const ERR_CODE_PATCH_TOP_LEVEL_ROOT_MISSING =
     "top-level procedure root must be created by the code patch or present in the code tree"
-
-const ERR_CODE_PATCH_AUTH_NOTE_SCRIPT_ABSENT =
-    "script of a note created by the auth procedure must be registered or known to the host before the auth procedure"
 
 const ERR_CODE_PATCH_DEPENDENCIES_WITHOUT_CREATED_PROCS =
     "code patch without created procedures must not have dependencies"
@@ -63,7 +60,7 @@ const CODE_PATCH_BEFORE_WITNESS_VERIFIED_EVENT = event("miden::protocol::code_pa
 #! procedure roots of the code of a new public account. This procedure asserts that each top-level
 #! root of the code that the transaction created so far is created or present (see
 #! `is_created_or_present`). The lists do not change after this procedure. See
-#! `verify_auth_output_note` for the notes that are created later.
+#! `assert_output_note_in_code_patch` for the notes that are created later.
 #!
 #! The kernel cannot read MAST, so it cannot check that the host provides all referenced
 #! procedures. Instead, the node checks that the code patch is complete, because the transaction
@@ -121,33 +118,17 @@ pub proc load()
     exec.assert_new_account_code_in_code_patch
     # => []
 
-    exec.memory::get_num_output_notes
-    # => [num_output_notes]
-
-    dup neq.0
-    # => [should_loop, num_output_notes]
-
-    while.true
-        sub.1
-        # => [note_idx]
-
-        dup exec.assert_output_note_in_code_patch
-        # => [note_idx]
-
-        dup neq.0
-        # => [should_loop, note_idx]
-    end
-
-    drop
+    exec.assert_output_notes_in_code_patch
     # => []
 end
 
-#! Verifies the script root of an output note that the auth procedure creates if the note is public.
+#! Asserts that the script root of the output note with the provided index is in the code patch if
+#! the note is public.
 #!
 #! The auth procedure cannot create code, because the lists do not change after the load. Thus, the
-#! root must be a created procedure of a note that the transaction created before the load, or
-#! present in the code tree. A present root needs no list entry, because the code patch does not
-#! contain it.
+#! script root of a note that the auth procedure creates must already be in CREATED_PROCS (i.e.
+#! created in this transaction before the load), or present in the code tree. A present root needs
+#! no list entry, because the code patch does not contain it.
 #!
 #! Inputs:  [note_idx]
 #! Outputs: []
@@ -156,20 +137,17 @@ end
 #! - note_idx is the index of the output note.
 #!
 #! Panics if:
-#! - the recipient preimage in the advice map is invalid (see `note::get_recipient_preimage`).
+#! - the recipient preimage in the advice map is invalid (see `output_note::get_script_root`).
 #! - the script root is neither created nor present (see `is_created_or_present`).
-pub proc verify_auth_output_note(note_idx: u16)
-    exec.is_public_output_note
-    # => [is_public, note_ptr]
+pub proc assert_output_note_in_code_patch(note_idx: u16)
+    dup exec.output_note::get_note_type eq.NOTE_TYPE_PUBLIC
+    # => [is_public, note_idx]
 
     if.true
-        exec.get_output_note_script_root
+        exec.output_note::get_script_root
         # => [SCRIPT_ROOT]
 
-        exec.is_created_or_present
-        # => [is_created_or_present]
-
-        assert.err=ERR_CODE_PATCH_AUTH_NOTE_SCRIPT_ABSENT
+        exec.assert_top_level_root_in_code_patch
         # => []
     else
         drop
@@ -285,74 +263,33 @@ proc assert_new_account_code_in_code_patch()
     end
 end
 
-#! Asserts that the script root of the output note with the provided index is in the code patch if
-#! the note is public.
+#! Asserts that the script roots of all public output notes are in the code patch.
 #!
-#! Inputs:  [note_idx]
+#! Inputs:  []
 #! Outputs: []
 #!
-#! Where:
-#! - note_idx is the index of the output note.
-#!
 #! Panics if:
-#! - the recipient preimage in the advice map is invalid (see `note::get_recipient_preimage`).
-#! - the script root is neither created nor present (see `is_created_or_present`).
-proc assert_output_note_in_code_patch(note_idx: u16)
-    exec.is_public_output_note
-    # => [is_public, note_ptr]
+#! - a script root is not in the code patch (see `assert_output_note_in_code_patch`).
+proc assert_output_notes_in_code_patch()
+    exec.memory::get_num_output_notes
+    # => [num_output_notes]
 
-    if.true
-        exec.get_output_note_script_root
-        # => [SCRIPT_ROOT]
+    dup neq.0
+    # => [should_loop, num_output_notes]
 
-        exec.assert_top_level_root_in_code_patch
-        # => []
-    else
-        drop
-        # => []
+    while.true
+        sub.1
+        # => [note_idx]
+
+        dup exec.assert_output_note_in_code_patch
+        # => [note_idx]
+
+        dup neq.0
+        # => [should_loop, note_idx]
     end
-end
 
-#! Returns whether the output note with the provided index is public.
-#!
-#! Inputs:  [note_idx]
-#! Outputs: [is_public, note_ptr]
-#!
-#! Where:
-#! - note_idx is the index of the output note.
-#! - is_public is 1 if the note is public, 0 otherwise.
-#! - note_ptr is the memory address of the output note.
-proc is_public_output_note(note_idx: u16) -> (Bool, ptr<felt>)
-    exec.memory::get_output_note_ptr
-    # => [note_ptr]
-
-    dup exec.memory::get_output_note_metadata
-    # => [METADATA, note_ptr]
-
-    exec.note::metadata_into_note_type eq.NOTE_TYPE_PUBLIC
-    # => [is_public, note_ptr]
-end
-
-#! Returns the script root of the output note from its recipient preimage.
-#!
-#! Inputs:  [note_ptr]
-#! Outputs: [SCRIPT_ROOT]
-#!
-#! Where:
-#! - note_ptr is the memory address of the output note.
-#! - SCRIPT_ROOT is the script root of the note.
-#!
-#! Panics if:
-#! - the recipient preimage in the advice map is invalid (see `note::get_recipient_preimage`).
-proc get_output_note_script_root(note_ptr: ptr<felt>) -> ProcedureRoot
-    exec.memory::get_output_note_recipient
-    # => [RECIPIENT]
-
-    exec.note::get_recipient_preimage
-    # => [SERIAL_NUM, SCRIPT_ROOT, STORAGE_COMMITMENT]
-
-    dropw swapw dropw
-    # => [SCRIPT_ROOT]
+    drop
+    # => []
 end
 
 #! Asserts that a top-level procedure root is created or present.

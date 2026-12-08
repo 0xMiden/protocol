@@ -1,6 +1,5 @@
-use alloc::string::ToString;
+use alloc::boxed::Box;
 
-use miden_processor::ExecutionError;
 use miden_protocol::PROTOCOL_PROOF_HASH;
 use miden_protocol::batch::{ProposedBatch, ProvenBatch};
 use miden_protocol::errors::ProvenBatchError;
@@ -80,15 +79,13 @@ impl LocalBatchProver {
             let _precompile_proof = self
                 .prover
                 .prove_precompiles(precompile_witnesses)
-                .map_err(|error| ExecutionError::ProvingError(error.to_string()))
-                .map_err(ProvenBatchError::PrecompileProvingFailed)?;
+                .map_err(|error| ProvenBatchError::PrecompileProvingFailed(Box::new(error)))?;
         }
 
         let proof = self
             .prover
             .prove_vm_witness(witness)
-            .map_err(|error| ExecutionError::ProvingError(error.to_string()))
-            .map_err(ProvenBatchError::BatchKernelProvingFailed)?;
+            .map_err(|error| ProvenBatchError::BatchKernelProvingFailed(Box::new(error)))?;
 
         Self::build_proven_batch(proposed_batch, proof)
     }

@@ -6,7 +6,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use anyhow::Context;
-use miden_processor::ExecutionError;
+use miden_processor::ProcessorError;
 use miden_processor::advice::AdviceInputs;
 use miden_protocol::account::component::AccountComponentMetadata;
 use miden_protocol::account::{
@@ -23,7 +23,7 @@ use miden_protocol::asset::FungibleAsset;
 use miden_protocol::code::ProcedureRoot;
 use miden_protocol::errors::tx_kernel::{
     ERR_ACCOUNT_PROC_NOT_AUTH_PROC,
-    ERR_CODE_PATCH_AUTH_NOTE_SCRIPT_ABSENT,
+    ERR_CODE_PATCH_TOP_LEVEL_ROOT_MISSING,
 };
 use miden_protocol::note::{Note, NoteType, PartialNote};
 use miden_protocol::testing::account_id::{ACCOUNT_ID_PRIVATE_SENDER, ACCOUNT_ID_SENDER};
@@ -254,7 +254,7 @@ async fn absent_script_without_code_is_rejected() -> anyhow::Result<()> {
     let script_root = ProcedureRoot::from(note.script().root());
     assert_transaction_executor_error!(
         result,
-        matches ExecutionError::EventError { error: ref event_err, .. }
+        matches ProcessorError::Event { source: ref event_err, .. }
             if matches!(
                 event_err.downcast_ref::<TransactionKernelError>(),
                 Some(TransactionKernelError::MissingProcedureMast(root)) if *root == script_root
@@ -338,7 +338,7 @@ async fn auth_note_with_absent_script_is_rejected(#[case] is_expected: bool) -> 
 
     let result = auth_procedure_creating_note_tx(&note, is_expected)?.execute().await;
 
-    assert_transaction_executor_error!(result, ERR_CODE_PATCH_AUTH_NOTE_SCRIPT_ABSENT);
+    assert_transaction_executor_error!(result, ERR_CODE_PATCH_TOP_LEVEL_ROOT_MISSING);
 
     Ok(())
 }

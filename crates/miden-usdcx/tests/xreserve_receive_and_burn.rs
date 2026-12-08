@@ -24,8 +24,8 @@
 mod support;
 
 use anyhow::Result;
-use miden_processor::ExecutionError;
 use miden_processor::operation::OperationError;
+use miden_processor::{ExecutionError, ProcessorError};
 use miden_protocol::account::AccountId;
 use miden_protocol::asset::{Asset, AssetAmount, FungibleAsset};
 use miden_protocol::crypto::rand::EidosRandomCoin;
@@ -221,11 +221,11 @@ async fn burn_rejects_a_malformed_note(
         .build()?
         .execute()
         .await;
-    assert_transaction_executor_error!(
+    assert!(matches!(
         result,
-        matches ref error
+        Err(TransactionExecutorError::TransactionProgramExecutionFailed(ref error))
             if expected.matches_execution_error(error) || is_u32_assertion(error, expected)
-    );
+    ));
     Ok(())
 }
 
@@ -233,11 +233,9 @@ async fn burn_rejects_a_malformed_note(
 /// `U32AssertionFailed`, which [`MasmError::matches_execution_error`] does not match.
 fn is_u32_assertion(error: &ExecutionError, expected: &MasmError) -> bool {
     matches!(
-        error,
-        ExecutionError::OperationError {
-            err: OperationError::U32AssertionFailed { err_code, err_msg, .. },
-            ..
-        } if *err_code == expected.code() && err_msg.as_deref() == Some(expected.message())
+        error.kind(),
+        ProcessorError::Operation(OperationError::U32AssertionFailed { err_code, err_msg, .. })
+            if *err_code == expected.code() && err_msg.as_deref() == Some(expected.message())
     )
 }
 
