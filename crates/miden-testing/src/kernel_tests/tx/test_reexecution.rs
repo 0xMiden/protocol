@@ -1,11 +1,25 @@
 //! Tests that an executed transaction can be proven and re-executed from its inputs alone.
 
 use alloc::collections::BTreeSet;
+use alloc::string::ToString;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use anyhow::Context;
-use miden_processor::{FutureMaybeSend, LoadedMastForest, MastForestStore};
+use miden_processor::advice::AdviceInputs;
+use miden_processor::{
+    ExecutionError,
+    ExecutionOptions,
+    ExecutionOutput,
+    FutureMaybeSend,
+    Host,
+    LoadedMastForest,
+    MastForestStore,
+    PackageSourceDebugContext,
+    ProcessorError,
+    Program,
+    StackInputs,
+};
 use miden_protocol::Word;
 use miden_protocol::account::{
     AccountBuilder,
@@ -35,18 +49,22 @@ use miden_standards::account::policies::{
     TokenPolicyManager,
 };
 use miden_standards::note::P2idNote;
-use miden_standards::tx_script::SendNotesTransactionScript;
+use miden_standards::tx_script::{ExpirationTransactionScript, SendNotesTransactionScript};
 use miden_tx::auth::UnreachableAuth;
 use miden_tx::{
     DataStore,
     DataStoreError,
     LocalTransactionProver,
+    NoteCheckerError,
+    NoteConsumptionChecker,
+    ProgramExecutor,
     TransactionExecutor,
+    TransactionExecutorError,
     TransactionMastStore,
 };
 
 use super::test_ies::{SealingAccount, execute_sealing_transaction, secret_key};
-use crate::{AccountState, Auth, MockChain};
+use crate::{AccountState, Auth, MockChain, TestTransactionBuilder};
 
 /// Tests that a transaction which uses FPI and a signature can be re-executed and proven from its
 /// executed inputs without fetching any data again.
@@ -172,6 +190,115 @@ async fn sealing_transaction_can_be_reexecuted_from_its_inputs() -> anyhow::Resu
     Ok(())
 }
 
+/// A failed account-code lookup must retain the datastore error through the executor host and VM.
+#[tokio::test]
+async fn mast_loading_preserves_data_store_errors() -> anyhow::Result<()> {
+    let mock_tx = TestTransactionBuilder::with_existing_mock_account().build()?;
+    let tx_inputs = mock_tx.tx_inputs().clone();
+    let auth_root = *tx_inputs.account().code().procedures()[0].mast_root();
+    let mut data_store = TransactionInputsDataStore::new(tx_inputs.clone());
+    // Keep the built-in packages, but omit the account's code so authentication must fetch it.
+    data_store.mast_store = TransactionMastStore::new();
+
+    let error = TransactionExecutor::<'_, '_, _, UnreachableAuth>::new(&data_store)
+        .execute_transaction(
+            tx_inputs.account().id(),
+            tx_inputs.ref_block(),
+            tx_inputs.input_notes().clone(),
+            tx_inputs.tx_args().clone(),
+        )
+        .await
+        .unwrap_err();
+    let TransactionExecutorError::TransactionProgramExecutionFailed(error) = error else {
+        panic!("expected a VM execution error, got {error}");
+    };
+    let kind = error.into_kind();
+    let ProcessorError::MastForestLoad { root_digest, source } = kind else {
+        panic!("expected a MAST loading error, got {kind}");
+    };
+    assert_eq!(root_digest, auth_root);
+    let source = source.downcast_ref::<DataStoreError>().expect("original datastore error type");
+    assert_eq!(
+        source.to_string(),
+        format!("MAST forest for {auth_root} is not in transaction inputs")
+    );
+
+    Ok(())
+}
+
+/// A selected executor must receive every execution path, including the note checker.
+#[tokio::test]
+async fn custom_program_executor_dispatch() -> anyhow::Result<()> {
+    struct RejectingExecutor;
+
+    impl ProgramExecutor for RejectingExecutor {
+        fn execute<'a, H: Host + Send + 'a>(
+            _program: &'a Program,
+            _stack_inputs: StackInputs,
+            _advice_inputs: AdviceInputs,
+            _options: ExecutionOptions,
+            source_context: Option<PackageSourceDebugContext<'a>>,
+            _host: &'a mut H,
+        ) -> Result<
+            impl FutureMaybeSend<Result<ExecutionOutput, ExecutionError>> + 'a,
+            ExecutionError,
+        > {
+            assert!(source_context.is_some(), "custom executors need the package source context");
+            Ok(async { Err(ProcessorError::Internal("custom executor selected").into()) })
+        }
+    }
+
+    let mock_tx = TestTransactionBuilder::with_existing_mock_account().build()?;
+    let account_id = mock_tx.account().id();
+    let block_ref = mock_tx.tx_inputs().ref_block();
+    let executor = TransactionExecutor::<'_, '_, _, UnreachableAuth>::new(&mock_tx)
+        .with_program_executor::<RejectingExecutor>();
+
+    let transaction_error = executor
+        .execute_transaction(
+            account_id,
+            block_ref,
+            mock_tx.tx_inputs().input_notes().clone(),
+            mock_tx.tx_args().clone(),
+        )
+        .await
+        .unwrap_err();
+
+    let script = ExpirationTransactionScript::new(core::num::NonZeroU16::MIN);
+    let view_error = executor
+        .execute_tx_view_script(account_id, block_ref, script.into(), AdviceInputs::default())
+        .await
+        .unwrap_err();
+
+    let note = P2idNote::builder()
+        .sender(account_id)
+        .target(account_id)
+        .serial_number(Word::from([1u32; 4]))
+        .asset(FungibleAsset::mock(1))
+        .build()?;
+    let checker_error = NoteConsumptionChecker::new(&executor)
+        .check_notes_consumability(
+            account_id,
+            block_ref,
+            vec![note.into()],
+            mock_tx.tx_args().clone(),
+        )
+        .await
+        .unwrap_err();
+    let NoteCheckerError::PrologueExecution(checker_error) = checker_error else {
+        panic!("expected a prologue execution error, got {checker_error}");
+    };
+
+    for error in [transaction_error, view_error, checker_error] {
+        let TransactionExecutorError::TransactionProgramExecutionFailed(error) = error else {
+            panic!("expected a VM execution error, got {error}");
+        };
+        assert!(matches!(error.kind(), ProcessorError::Internal("custom executor selected")));
+    }
+
+    Ok(())
+}
+
 // TRANSACTION INPUTS DATA STORE
 // ================================================================================================
 
@@ -287,6 +414,12 @@ impl DataStore for TransactionInputsDataStore {
         &self,
         procedure_root: ProcedureRoot,
     ) -> impl FutureMaybeSend<Result<Option<LoadedMastForest>, DataStoreError>> {
-        async move { Ok(self.mast_store.get(&procedure_root.as_word())) }
+        async move {
+            self.mast_store.get(&procedure_root.as_word()).map(Some).ok_or_else(|| {
+                DataStoreError::other(format!(
+                    "MAST forest for {procedure_root} is not in transaction inputs"
+                ))
+            })
+        }
     }
 }

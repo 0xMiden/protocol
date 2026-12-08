@@ -1,7 +1,7 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use miden_processor::ExecutionError;
+use miden_processor::{PackageSourceDebugContext, ProcessorError};
 use miden_protocol::account::AccountId;
 use miden_protocol::block::BlockNumber;
 use miden_protocol::note::Note;
@@ -436,17 +436,21 @@ where
 
         let program = TransactionKernel::main();
         let kernel_debug_info = TransactionKernel::main_debug_info();
-        let executor =
-            EXEC::new(stack_inputs, advice_inputs, self.tx_executor.exec_options.clone())
-                .map_err(ExecutionError::advice_error_no_context)
-                .map_err(map_execution_error)
-                .map_err(TransactionCheckerError::PrologueExecution)?;
-        let result = executor
-            .with_debug_info(kernel_debug_info.as_deref().cloned().unwrap_or_default())
-            .with_entrypoint_source_node(TransactionKernel::main_entrypoint_source_node())
-            .execute(&program, &mut host)
-            .await
-            .map_err(map_execution_error);
+        let debug_info = kernel_debug_info.as_deref().cloned().unwrap_or_default();
+        let executor = EXEC::execute(
+            &program,
+            stack_inputs,
+            advice_inputs,
+            self.tx_executor.exec_options.clone(),
+            Some(PackageSourceDebugContext::new_optional(
+                &debug_info,
+                TransactionKernel::main_entrypoint_source_node(),
+            )),
+            &mut host,
+        )
+        .map_err(map_execution_error)
+        .map_err(TransactionCheckerError::PrologueExecution)?;
+        let result = executor.await.map_err(map_execution_error);
 
         let (tx_progress, lazy_loaded_data) = host.into_notes_checker_parts();
 
@@ -519,11 +523,16 @@ where
                     // exceeding the cycle limit. In this case, the note's interval has a
                     // start but no end, and the total cycles consumed equals the max allowed.
                     let failed_note_cycle_count = match &error {
-                        TransactionExecutorError::TransactionProgramExecutionFailed(
-                            ExecutionError::CycleLimitExceeded(max_cycles),
-                        ) => last_note_interval
-                            .start()
-                            .map(|start| *max_cycles as usize - usize::from(start)),
+                        TransactionExecutorError::TransactionProgramExecutionFailed(err) => {
+                            match err.kind() {
+                                ProcessorError::CycleLimitExceeded(max_cycles) => {
+                                    last_note_interval
+                                        .start()
+                                        .map(|start| *max_cycles as usize - usize::from(start))
+                                },
+                                _ => None,
+                            }
+                        },
                         _ => None,
                     };
 

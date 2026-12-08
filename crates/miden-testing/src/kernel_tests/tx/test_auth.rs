@@ -1,6 +1,5 @@
 use anyhow::Context;
 use assert_matches::assert_matches;
-use miden_processor::ExecutionError;
 use miden_protocol::account::auth::{AuthScheme, AuthSecretKey, Signature};
 use miden_protocol::account::component::AccountComponentMetadata;
 use miden_protocol::account::{Account, AccountBuilder, AccountComponent};
@@ -408,10 +407,10 @@ async fn test_auth_request_with_invalid_encoded_signature_length_is_rejected(
 
     assert_matches!(
         execution_result.unwrap_err(),
-        TransactionExecutorError::TransactionProgramExecutionFailed(ExecutionError::EventError {
-            error,
-            ..
-        }) => {
+        TransactionExecutorError::TransactionProgramExecutionFailed(error) => {
+            let miden_processor::ProcessorError::Event { source: error, .. } = error.into_kind() else {
+                panic!("expected an event error");
+            };
             assert_matches!(
                 *error.downcast().unwrap(),
                 TransactionKernelError::InvalidEncodedSignatureLength { actual, .. } => {

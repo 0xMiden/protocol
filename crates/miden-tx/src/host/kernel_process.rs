@@ -1,4 +1,4 @@
-use miden_processor::{ContextId, ExecutionError, Felt, ProcessorState};
+use miden_processor::{ContextId, Felt, ProcessorState};
 use miden_protocol::account::{AccountId, StorageSlotId, StorageSlotType};
 use miden_protocol::block::BlockNumber;
 use miden_protocol::note::{NoteId, NoteStorage};
@@ -239,10 +239,7 @@ impl<'a> TransactionKernelProcess for ProcessorState<'a> {
             Ok(self
                 .get_mem_word(self.ctx(), note_address + INPUT_NOTE_ID_OFFSET)
                 .map_err(|err| {
-                    TransactionKernelError::other_with_source(
-                        "failed to read note ID",
-                        ExecutionError::MemoryErrorNoCtx(err),
-                    )
+                    TransactionKernelError::other_with_source("failed to read note ID", err)
                 })?
                 .map(NoteId::from_raw))
         }

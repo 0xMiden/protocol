@@ -4,8 +4,8 @@ use alloc::sync::Arc;
 use core::marker::PhantomData;
 
 use miden_processor::advice::AdviceInputs;
-use miden_processor::{ExecutionError, FastProcessor, StackInputs};
-pub use miden_processor::{ExecutionOptions, MastForestStore, ProgramExecutor};
+use miden_processor::{ExecutionError, PackageSourceDebugContext, ProcessorError, StackInputs};
+pub use miden_processor::{ExecutionOptions, MastForestStore};
 use miden_protocol::account::AccountId;
 use miden_protocol::assembly::DefaultSourceManager;
 use miden_protocol::assembly::debuginfo::SourceManagerSync;
@@ -48,6 +48,9 @@ pub use notes_checker::{
     SuccessfulNote,
 };
 
+mod program_executor;
+pub use program_executor::{DefaultProgramExecutor, ProgramExecutor};
+
 // TRANSACTION EXECUTOR
 // ================================================================================================
 
@@ -65,7 +68,7 @@ pub struct TransactionExecutor<
     'auth,
     STORE: 'store,
     AUTH: 'auth,
-    EXEC: ProgramExecutor = FastProcessor,
+    EXEC: ProgramExecutor = DefaultProgramExecutor,
 > {
     data_store: &'store STORE,
     authenticator: Option<&'auth AUTH>,
@@ -87,9 +90,8 @@ where
     /// The created executor will not have the authenticator or source manager set, and tracing and
     /// debug mode will be turned off.
     ///
-    /// By default, the executor uses [`FastProcessor`](miden_processor::FastProcessor) for program
-    /// execution. Use [`with_program_executor`](Self::with_program_executor) to plug in a
-    /// different execution engine.
+    /// The executor uses [`DefaultProgramExecutor`] for program execution. Use
+    /// [`with_program_executor`](Self::with_program_executor) to supply another engine.
     pub fn new(data_store: &'store STORE) -> Self {
         const _: () = assert!(MIN_TX_EXECUTION_CYCLES <= MAX_TX_EXECUTION_CYCLES);
         Self {
@@ -113,14 +115,13 @@ where
     AUTH: TransactionAuthenticator + 'auth + Sync,
     EXEC: ProgramExecutor,
 {
-    /// Replaces the transaction program executor with a different implementation.
+    /// Replaces the program executor while preserving the transaction executor configuration.
     ///
-    /// This allows plugging in alternative execution engines while preserving the rest of the
-    /// transaction executor configuration.
+    /// The selected engine runs transaction programs, view scripts, and note consumption checks.
     pub fn with_program_executor<EXEC2: ProgramExecutor>(
         self,
     ) -> TransactionExecutor<'store, 'auth, STORE, AUTH, EXEC2> {
-        TransactionExecutor::<'store, 'auth, STORE, AUTH, EXEC2> {
+        TransactionExecutor {
             data_store: self.data_store,
             authenticator: self.authenticator,
             source_manager: self.source_manager,
@@ -206,12 +207,21 @@ where
         // sections. This enables package-owned debug info for dynamically loaded scripts.
         let program = TransactionKernel::main();
         let kernel_debug_info = TransactionKernel::main_debug_info();
-        let processor = EXEC::new(stack_inputs, advice_inputs, self.exec_options.clone())
-            .map_err(ExecutionError::advice_error_no_context)
-            .map_err(map_execution_error)?
-            .with_debug_info(kernel_debug_info.as_deref().cloned().unwrap_or_default())
-            .with_entrypoint_source_node(TransactionKernel::main_entrypoint_source_node());
-        let output = processor.execute(&program, &mut host).await.map_err(map_execution_error)?;
+        let debug_info = kernel_debug_info.as_deref().cloned().unwrap_or_default();
+        let output = EXEC::execute(
+            &program,
+            stack_inputs,
+            advice_inputs,
+            self.exec_options.clone(),
+            Some(PackageSourceDebugContext::new_optional(
+                &debug_info,
+                TransactionKernel::main_entrypoint_source_node(),
+            )),
+            &mut host,
+        )
+        .map_err(map_execution_error)?
+        .await
+        .map_err(map_execution_error)?;
         let stack_outputs = output.stack;
         let advice_provider = output.advice;
 
@@ -250,18 +260,21 @@ where
 
         let program = TransactionKernel::tx_script_main();
         let kernel_debug_info = TransactionKernel::tx_script_main_debug_info();
-        let processor =
-            EXEC::new(stack_inputs, advice_inputs, self.exec_options.clone())
-                .map_err(ExecutionError::advice_error_no_context)
-                .map_err(TransactionExecutorError::TransactionProgramExecutionFailed)?
-                .with_debug_info(kernel_debug_info.as_deref().cloned().unwrap_or_default())
-                .with_entrypoint_source_node(
-                    TransactionKernel::tx_script_main_entrypoint_source_node(),
-                );
-        let output = processor
-            .execute(&program, &mut host)
-            .await
-            .map_err(TransactionExecutorError::TransactionProgramExecutionFailed)?;
+        let debug_info = kernel_debug_info.as_deref().cloned().unwrap_or_default();
+        let output = EXEC::execute(
+            &program,
+            stack_inputs,
+            advice_inputs,
+            self.exec_options.clone(),
+            Some(PackageSourceDebugContext::new_optional(
+                &debug_info,
+                TransactionKernel::tx_script_main_entrypoint_source_node(),
+            )),
+            &mut host,
+        )
+        .map_err(TransactionExecutorError::TransactionProgramExecutionFailed)?
+        .await
+        .map_err(TransactionExecutorError::TransactionProgramExecutionFailed)?;
         let stack_outputs = output.stack;
 
         Ok(*stack_outputs)
@@ -484,9 +497,9 @@ fn validate_num_cycles(num_cycles: u32) -> Result<(), TransactionExecutorError> 
 /// - Otherwise, the execution error is wrapped in
 ///   [`TransactionExecutorError::TransactionProgramExecutionFailed`].
 fn map_execution_error(exec_err: ExecutionError) -> TransactionExecutorError {
-    match exec_err {
-        ExecutionError::EventError { ref error, .. } => {
-            match error.downcast_ref::<TransactionKernelError>() {
+    match exec_err.kind() {
+        ProcessorError::Event { source, .. } => {
+            match source.downcast_ref::<TransactionKernelError>() {
                 Some(TransactionKernelError::Unauthorized(summary)) => {
                     TransactionExecutorError::Unauthorized(summary.clone())
                 },
