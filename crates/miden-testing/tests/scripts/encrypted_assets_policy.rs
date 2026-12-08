@@ -2,7 +2,7 @@
 //! [`EncryptedAssetsIssuerKey`] component that installs the issuer key on the faucet.
 
 use anyhow::Context;
-use miden_processor::ExecutionError;
+use miden_processor::ProcessorError;
 use miden_processor::advice::AdviceError;
 use miden_protocol::account::auth::AuthScheme;
 use miden_protocol::account::{Account, AccountBuilder, AccountId, AccountType};
@@ -654,7 +654,7 @@ async fn swap_with_private_payback_cannot_be_filled() -> anyhow::Result<()> {
 
     assert_transaction_executor_error!(
         result,
-        matches ExecutionError::AdviceError { err: AdviceError::MapKeyNotFound { key }, .. }
+        matches ProcessorError::Advice(AdviceError::MapKeyNotFound { key })
             if key == payback_note.recipient().digest()
     );
 

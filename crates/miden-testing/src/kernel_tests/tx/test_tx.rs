@@ -3,7 +3,7 @@ use alloc::sync::Arc;
 
 use anyhow::Context;
 use assert_matches::assert_matches;
-use miden_processor::ExecutionError;
+use miden_processor::ProcessorError;
 use miden_processor::operation::OperationError;
 use miden_protocol::account::auth::{AuthScheme, SignatureKey};
 use miden_protocol::account::component::AccountComponentMetadata;
@@ -295,10 +295,8 @@ async fn tx_get_block_commitment_rejects_invalid_block_numbers() -> anyhow::Resu
     // variant explicitly and assert on its error code.
     assert_execution_error!(
         exec_output,
-        matches ExecutionError::OperationError {
-            err: OperationError::U32AssertionFailed { err_code, .. },
-            ..
-        } if err_code == ERR_TX_BLOCK_NUMBER_NOT_U32.code()
+        matches ProcessorError::Operation(OperationError::U32AssertionFailed { err_code, .. })
+            if err_code == ERR_TX_BLOCK_NUMBER_NOT_U32.code()
     );
 
     Ok(())
@@ -787,13 +785,12 @@ async fn tx_summary_with_wrong_commitment_is_rejected(
 
     assert_matches!(
         error,
-        TransactionExecutorError::TransactionProgramExecutionFailed(
-            ExecutionError::EventError { error: ref event_err, .. }
-        ) if matches!(
+        TransactionExecutorError::TransactionProgramExecutionFailed(ref error)
+        if matches!(error.kind(), ProcessorError::Event { source: event_err, .. } if matches!(
             event_err.downcast_ref::<TransactionKernelError>(),
             Some(TransactionKernelError::TransactionSummaryCommitmentMismatch(inner))
                 if inner.to_string().contains(expected_mismatch)
-        )
+        ))
     );
 
     Ok(())
@@ -871,12 +868,11 @@ async fn tx_summary_with_unauthenticated_block_is_rejected() -> anyhow::Result<(
 
     assert_matches!(
         error,
-        TransactionExecutorError::TransactionProgramExecutionFailed(
-            ExecutionError::EventError { error: ref event_err, .. }
-        ) if matches!(
+        TransactionExecutorError::TransactionProgramExecutionFailed(ref error)
+        if matches!(error.kind(), ProcessorError::Event { source: event_err, .. } if matches!(
             event_err.downcast_ref::<TransactionKernelError>(),
             Some(TransactionKernelError::TransactionSummaryUnknownBlockNumber(_))
-        )
+        ))
     );
 
     Ok(())
@@ -950,15 +946,14 @@ async fn tx_summary_with_forged_expiration_delta_is_rejected() -> anyhow::Result
     // summary claims 777.
     assert_matches!(
         error,
-        TransactionExecutorError::TransactionProgramExecutionFailed(
-            ExecutionError::EventError { error: ref event_err, .. }
-        ) if matches!(
+        TransactionExecutorError::TransactionProgramExecutionFailed(ref error)
+        if matches!(error.kind(), ProcessorError::Event { source: event_err, .. } if matches!(
             event_err.downcast_ref::<TransactionKernelError>(),
             Some(TransactionKernelError::TransactionSummaryExpirationDeltaMismatch {
                 expected,
                 actual,
             }) if *expected == 0 && *actual == 777
-        )
+        ))
     );
 
     Ok(())

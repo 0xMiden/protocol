@@ -7,10 +7,16 @@
 
 use alloc::string::ToString;
 
-use miden_assembly::SourceSpan;
 use miden_processor::advice::AdviceError;
 use miden_processor::operation::OperationError;
-use miden_processor::{ExecutionError, ExecutionOptions, ExecutionOutput, Felt, MemoryError};
+use miden_processor::{
+    ExecutionError,
+    ExecutionOptions,
+    ExecutionOutput,
+    Felt,
+    MemoryError,
+    ProcessorError,
+};
 use miden_tx::TransactionExecutorError;
 
 use crate::executor::CodeExecutor;
@@ -20,11 +26,7 @@ use crate::{ExecError, assert_execution_error, assert_transaction_executor_error
 // ================================================================================================
 
 fn op_error(err: OperationError) -> ExecutionError {
-    ExecutionError::OperationError {
-        label: SourceSpan::default(),
-        source_file: None,
-        err,
-    }
+    ProcessorError::Operation(err).into()
 }
 
 fn failed_assertion(err_code: u64) -> ExecutionError {
@@ -62,11 +64,11 @@ async fn run_masm_with_options(
 // `matches` arm — outer ExecutionError variants
 #[test]
 fn assert_execution_error_matches_outer_variant() {
-    let r = exec_err(ExecutionError::CycleLimitExceeded(42));
-    assert_execution_error!(r, matches ExecutionError::CycleLimitExceeded(_));
+    let r = exec_err(ProcessorError::CycleLimitExceeded(42).into());
+    assert_execution_error!(r, matches ProcessorError::CycleLimitExceeded(_));
 
-    let r = exec_err(ExecutionError::OutputStackOverflow(7));
-    assert_execution_error!(r, matches ExecutionError::OutputStackOverflow(_));
+    let r = exec_err(ProcessorError::OutputStackOverflow(7).into());
+    assert_execution_error!(r, matches ProcessorError::OutputStackOverflow(_));
 }
 
 // `matches` arm — inner OperationError variants
@@ -75,13 +77,13 @@ fn assert_execution_error_matches_inner_operation_variant() {
     let r = exec_err(op_error(OperationError::DivideByZero));
     assert_execution_error!(
         r,
-        matches ExecutionError::OperationError { err: OperationError::DivideByZero, .. }
+        matches ProcessorError::Operation(OperationError::DivideByZero)
     );
 
     let r = exec_err(op_error(OperationError::LogArgumentZero));
     assert_execution_error!(
         r,
-        matches ExecutionError::OperationError { err: OperationError::LogArgumentZero, .. }
+        matches ProcessorError::Operation(OperationError::LogArgumentZero)
     );
 }
 
@@ -91,10 +93,8 @@ fn assert_execution_error_matches_with_guard() {
     let r = exec_err(failed_assertion(0x1234));
     assert_execution_error!(
         r,
-        matches ExecutionError::OperationError {
-            err: OperationError::FailedAssertion { err_code, .. },
-            ..
-        } if err_code == Felt::new_unchecked(0x1234)
+        matches ProcessorError::Operation(OperationError::FailedAssertion { err_code, .. })
+            if err_code == Felt::new_unchecked(0x1234)
     );
 }
 
@@ -102,14 +102,14 @@ fn assert_execution_error_matches_with_guard() {
 #[should_panic(expected = "Execution was unexpectedly successful")]
 fn assert_execution_error_matches_panics_on_ok() {
     let r: Result<(), ExecError> = Ok(());
-    assert_execution_error!(r, matches ExecutionError::CycleLimitExceeded(_));
+    assert_execution_error!(r, matches ProcessorError::CycleLimitExceeded(_));
 }
 
 #[test]
 #[should_panic(expected = "did not match")]
 fn assert_execution_error_matches_panics_on_pattern_mismatch() {
-    let r = exec_err(ExecutionError::CycleLimitExceeded(1));
-    assert_execution_error!(r, matches ExecutionError::OutputStackOverflow(_));
+    let r = exec_err(ProcessorError::CycleLimitExceeded(1).into());
+    assert_execution_error!(r, matches ProcessorError::OutputStackOverflow(_));
 }
 
 #[test]
@@ -118,10 +118,8 @@ fn assert_execution_error_matches_panics_on_guard_mismatch() {
     let r = exec_err(failed_assertion(0x1234));
     assert_execution_error!(
         r,
-        matches ExecutionError::OperationError {
-            err: OperationError::FailedAssertion { err_code, .. },
-            ..
-        } if err_code == Felt::new_unchecked(0xdead)
+        matches ProcessorError::Operation(OperationError::FailedAssertion { err_code, .. })
+            if err_code == Felt::new_unchecked(0xdead)
     );
 }
 
@@ -130,8 +128,8 @@ fn assert_execution_error_matches_panics_on_guard_mismatch() {
 
 #[test]
 fn assert_transaction_executor_error_matches_outer_variant() {
-    let r = tx_err(ExecutionError::CycleLimitExceeded(42));
-    assert_transaction_executor_error!(r, matches ExecutionError::CycleLimitExceeded(_));
+    let r = tx_err(ProcessorError::CycleLimitExceeded(42).into());
+    assert_transaction_executor_error!(r, matches ProcessorError::CycleLimitExceeded(_));
 }
 
 #[test]
@@ -139,7 +137,7 @@ fn assert_transaction_executor_error_matches_inner_operation_variant() {
     let r = tx_err(op_error(OperationError::DivideByZero));
     assert_transaction_executor_error!(
         r,
-        matches ExecutionError::OperationError { err: OperationError::DivideByZero, .. }
+        matches ProcessorError::Operation(OperationError::DivideByZero)
     );
 }
 
@@ -148,18 +146,16 @@ fn assert_transaction_executor_error_matches_with_guard() {
     let r = tx_err(failed_assertion(0xabcd));
     assert_transaction_executor_error!(
         r,
-        matches ExecutionError::OperationError {
-            err: OperationError::FailedAssertion { err_code, .. },
-            ..
-        } if err_code == Felt::new_unchecked(0xabcd)
+        matches ProcessorError::Operation(OperationError::FailedAssertion { err_code, .. })
+            if err_code == Felt::new_unchecked(0xabcd)
     );
 }
 
 #[test]
 #[should_panic(expected = "did not match")]
 fn assert_transaction_executor_error_matches_panics_on_pattern_mismatch() {
-    let r = tx_err(ExecutionError::CycleLimitExceeded(1));
-    assert_transaction_executor_error!(r, matches ExecutionError::OutputStackOverflow(_));
+    let r = tx_err(ProcessorError::CycleLimitExceeded(1).into());
+    assert_transaction_executor_error!(r, matches ProcessorError::OutputStackOverflow(_));
 }
 
 // VM-DRIVEN VARIANT COVERAGE
@@ -171,10 +167,7 @@ async fn divide_by_zero() {
     let r = run_masm("begin push.5 push.0 div end").await;
     assert_execution_error!(
         r,
-        matches ExecutionError::OperationError {
-            err: OperationError::DivideByZero,
-            ..
-        }
+        matches ProcessorError::Operation(OperationError::DivideByZero)
     );
 }
 
@@ -183,10 +176,7 @@ async fn log_argument_zero() {
     let r = run_masm("begin push.0 ilog2 end").await;
     assert_execution_error!(
         r,
-        matches ExecutionError::OperationError {
-            err: OperationError::LogArgumentZero,
-            ..
-        }
+        matches ProcessorError::Operation(OperationError::LogArgumentZero)
     );
 }
 
@@ -195,10 +185,7 @@ async fn not_binary_value() {
     let r = run_masm("begin push.2 push.1 and end").await;
     assert_execution_error!(
         r,
-        matches ExecutionError::OperationError {
-            err: OperationError::NotBinaryValue { .. },
-            ..
-        }
+        matches ProcessorError::Operation(OperationError::NotBinaryValue { .. })
     );
 }
 
@@ -207,10 +194,7 @@ async fn not_binary_value_if() {
     let r = run_masm("begin push.2 if.true push.0 drop else push.0 drop end end").await;
     assert_execution_error!(
         r,
-        matches ExecutionError::OperationError {
-            err: OperationError::NotBinaryValue { .. },
-            ..
-        }
+        matches ProcessorError::Operation(OperationError::NotBinaryValue { .. })
     );
 }
 
@@ -219,10 +203,7 @@ async fn not_binary_value_loop() {
     let r = run_masm("begin push.2 while.true push.0 end end").await;
     assert_execution_error!(
         r,
-        matches ExecutionError::OperationError {
-            err: OperationError::NotBinaryValue { .. },
-            ..
-        }
+        matches ProcessorError::Operation(OperationError::NotBinaryValue { .. })
     );
 }
 
@@ -231,10 +212,7 @@ async fn not_u32_values() {
     let r = run_masm("begin push.4294967296 u32assert end").await;
     assert_execution_error!(
         r,
-        matches ExecutionError::OperationError {
-            err: OperationError::NotU32Values { .. },
-            ..
-        }
+        matches ProcessorError::Operation(OperationError::NotU32Values { .. })
     );
 }
 
@@ -250,11 +228,8 @@ async fn vm_failed_assertion() {
         "expected package debug info to recover the assertion message:\n{diagnostic}"
     );
     assert!(matches!(
-        err.as_execution_error(),
-        ExecutionError::OperationError {
-            err: OperationError::FailedAssertion { .. },
-            ..
-        }
+        err.as_execution_error().kind(),
+        ProcessorError::Operation(OperationError::FailedAssertion { .. })
     ));
 }
 
@@ -262,7 +237,7 @@ async fn vm_failed_assertion() {
 async fn output_stack_overflow() {
     // Default stack starts at depth 16; push 5 extras → 21 at end.
     let r = run_masm("begin push.1 push.1 push.1 push.1 push.1 end").await;
-    assert_execution_error!(r, matches ExecutionError::OutputStackOverflow(_));
+    assert_execution_error!(r, matches ProcessorError::OutputStackOverflow(_));
 }
 
 #[tokio::test]
@@ -273,7 +248,7 @@ async fn cycle_limit_exceeded() {
     let options =
         ExecutionOptions::new(Some(64), 64, 4096).expect("max_cycles=64 satisfies MIN_TRACE_LEN");
     let r = run_masm_with_options(&src, options).await;
-    assert_execution_error!(r, matches ExecutionError::CycleLimitExceeded(_));
+    assert_execution_error!(r, matches ProcessorError::CycleLimitExceeded(_));
 }
 
 #[tokio::test]
@@ -281,10 +256,7 @@ async fn memory_unaligned_word_access() {
     let r = run_masm("begin push.1 mem_loadw_be end").await;
     assert_execution_error!(
         r,
-        matches ExecutionError::MemoryError {
-            err: MemoryError::UnalignedWordAccess { .. },
-            ..
-        }
+        matches ProcessorError::Memory(MemoryError::UnalignedWordAccess { .. })
     );
 }
 
@@ -293,10 +265,7 @@ async fn advice_error_empty_stack() {
     let r = run_masm("begin adv_push end").await;
     assert_execution_error!(
         r,
-        matches ExecutionError::AdviceError {
-            err: AdviceError::StackReadFailed,
-            ..
-        }
+        matches ProcessorError::Advice(AdviceError::StackReadFailed)
     );
 }
 
@@ -313,10 +282,7 @@ async fn invalid_stack_depth_on_return() {
     let r = run_masm(src).await;
     assert_execution_error!(
         r,
-        matches ExecutionError::OperationError {
-            err: OperationError::InvalidStackDepthOnReturn { .. },
-            ..
-        }
+        matches ProcessorError::Operation(OperationError::InvalidStackDepthOnReturn { .. })
     );
 }
 
@@ -329,7 +295,7 @@ async fn event_error_unregistered() {
         end
     "#;
     let r = run_masm(src).await;
-    assert_execution_error!(r, matches ExecutionError::EventError { .. });
+    assert_execution_error!(r, matches ProcessorError::Event { .. });
 }
 
 #[tokio::test]
@@ -337,5 +303,5 @@ async fn procedure_not_found_via_dynexec() {
     // `dynexec` looks up the digest popped from the stack in the host's MAST
     // forest; a digest of zeros is not a real procedure root.
     let r = run_masm("begin push.0.0.0.0 dynexec end").await;
-    assert_execution_error!(r, matches ExecutionError::ProcedureNotFound { .. });
+    assert_execution_error!(r, matches ProcessorError::ProcedureNotFound { .. });
 }

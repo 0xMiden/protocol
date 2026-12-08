@@ -2,7 +2,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use anyhow::Context;
-use miden_processor::ExecutionError;
+use miden_processor::ProcessorError;
 use miden_processor::operation::OperationError;
 use miden_protocol::account::auth::{AuthScheme, SignatureKey};
 use miden_protocol::account::component::AccountComponentMetadata;
@@ -202,7 +202,7 @@ async fn transaction_scripts_cannot_log_directly() -> anyhow::Result<()> {
         .build()?;
     assert_transaction_executor_error!(
         tx.execute().await,
-        matches ExecutionError::EventError { error: ref event_err, .. }
+        matches ProcessorError::Event { source: ref event_err, .. }
             if matches!(
                 event_err.downcast_ref::<TransactionKernelError>(),
                 Some(TransactionKernelError::UnknownAccountProcedure(_))
@@ -256,7 +256,7 @@ async fn unauthenticated_note_logs(
     if direct {
         assert_transaction_executor_error!(
             tx.execute().await,
-            matches ExecutionError::EventError { error: ref event_err, .. }
+            matches ProcessorError::Event { source: ref event_err, .. }
                 if matches!(
                     event_err.downcast_ref::<TransactionKernelError>(),
                     Some(TransactionKernelError::UnknownAccountProcedure(_))
@@ -604,12 +604,8 @@ async fn standard_auth_rejects_replayed_transaction_log_signatures(
     assert!(
         matches!(
             error,
-            TransactionExecutorError::TransactionProgramExecutionFailed(
-                ExecutionError::OperationError {
-                    err: OperationError::NotU32Values { .. },
-                    ..
-                } | ExecutionError::DeferredError { .. }
-            )
+            TransactionExecutorError::TransactionProgramExecutionFailed(ref error)
+                if matches!(error.kind(), ProcessorError::Operation(OperationError::NotU32Values { .. }) | ProcessorError::Deferred(_))
         ),
         "unexpected signature replay failure: {error}"
     );
@@ -659,7 +655,7 @@ async fn signing_summary_cannot_omit_transaction_logs() -> anyhow::Result<()> {
         .build()?;
     assert_transaction_executor_error!(
         tx.execute().await,
-        matches ExecutionError::EventError { error: ref event_err, .. }
+        matches ProcessorError::Event { source: ref event_err, .. }
             if matches!(
                 event_err.downcast_ref::<TransactionKernelError>(),
                 Some(TransactionKernelError::Other { message, .. })
