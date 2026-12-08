@@ -1,7 +1,5 @@
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
-use alloc::string::ToString;
-use alloc::vec::Vec;
 
 use miden_crypto::merkle::InnerNodeInfo;
 use miden_crypto::merkle::smt::SmtProof;
@@ -10,13 +8,6 @@ use super::asset_id::AssetId;
 use crate::Word;
 use crate::asset::Asset;
 use crate::errors::AssetError;
-use crate::utils::serde::{
-    ByteReader,
-    ByteWriter,
-    Deserializable,
-    DeserializationError,
-    Serializable,
-};
 
 /// A witness of an asset in an [`AssetVault`](super::AssetVault).
 ///
@@ -145,29 +136,19 @@ impl AssetWitness {
             .authenticated_nodes(self.proof.leaf().index().position(), self.proof.leaf().hash())
             .expect("leaf index is u64 and should be less than 2^SMT_DEPTH")
     }
+
+    // CONVERSIONS
+    // --------------------------------------------------------------------------------------------
+
+    /// Consumes the witness and returns its [`SmtProof`] and its `(asset_id, value)` pairs.
+    pub(super) fn into_parts(self) -> (SmtProof, BTreeMap<AssetId, Word>) {
+        (self.proof, self.entries)
+    }
 }
 
 impl From<AssetWitness> for SmtProof {
     fn from(witness: AssetWitness) -> Self {
         witness.proof
-    }
-}
-
-impl Serializable for AssetWitness {
-    fn write_into<W: ByteWriter>(&self, target: &mut W) {
-        target.write(&self.proof);
-        target.write_usize(self.entries.len());
-        target.write_many(self.entries.keys());
-    }
-}
-
-impl Deserializable for AssetWitness {
-    fn read_from<R: ByteReader>(source: &mut R) -> Result<Self, DeserializationError> {
-        let proof: SmtProof = source.read()?;
-        let num_ids: usize = source.read()?;
-        let ids = source.read_many_iter::<AssetId>(num_ids)?.collect::<Result<Vec<_>, _>>()?;
-
-        Self::new(proof, ids).map_err(|err| DeserializationError::InvalidValue(err.to_string()))
     }
 }
 
