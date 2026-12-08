@@ -4,7 +4,7 @@ use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use miden_processor::ExecutionError;
+use miden_processor::ProcessorError;
 use miden_protocol::account::auth::AuthScheme;
 use miden_protocol::account::component::AccountComponentMetadata;
 use miden_protocol::account::{
@@ -390,7 +390,7 @@ async fn test_faucet_with_invalid_callback_root_fails() -> anyhow::Result<()> {
 
     assert_transaction_executor_error!(
         result,
-        matches ExecutionError::EventError { error: ref event_err, .. }
+        matches ProcessorError::Event { source: ref event_err, .. }
             if matches!(
                 event_err.downcast_ref::<TransactionKernelError>(),
                 Some(TransactionKernelError::UnknownAccountProcedure(root)) if *root == arbitrary_root

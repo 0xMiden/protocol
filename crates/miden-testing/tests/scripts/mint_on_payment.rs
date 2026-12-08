@@ -1,7 +1,7 @@
 //! Tests for the `MINT_ON_PAYMENT` note ([`MintOnPaymentNote`]), which a faucet consumes together
 //! with an `ESCROW` note ([`EscrowNote`]).
 
-use miden_processor::ExecutionError;
+use miden_processor::ProcessorError;
 use miden_protocol::account::auth::AuthScheme;
 use miden_protocol::account::{Account, AccountBuilder, AccountId, AccountType};
 use miden_protocol::asset::{Asset, FungibleAsset, NonFungibleAsset, TokenSymbol};
@@ -599,7 +599,7 @@ async fn mint_on_payment_is_not_consumed_by_payer() -> anyhow::Result<()> {
 
     assert_transaction_executor_error!(
         result,
-        matches ExecutionError::EventError { error: ref event_err, .. }
+        matches ProcessorError::Event { source: ref event_err, .. }
             if matches!(
                 event_err.downcast_ref::<TransactionKernelError>(),
                 Some(TransactionKernelError::UnknownAccountProcedure(_))

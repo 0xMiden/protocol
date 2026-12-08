@@ -2183,7 +2183,7 @@ pub async fn run_stock_unpause_against(
 /// `authenticate_and_track_procedure` first emits `ACCOUNT_PUSH_PROCEDURE_INDEX_EVENT`, whose host
 /// handler fails with `TransactionKernelError::UnknownAccountProcedure` ("account procedure with
 /// procedure root .. is not in the account procedure index map"), surfacing as
-/// `ExecutionError::EventError` — a HOST event error, NOT a MASM assert (so `MasmError` matching
+/// `ProcessorError::Event`, a host event error (so `MasmError` matching
 /// can never see it). Walks the full error chain and asserts the exact static message
 /// (assert-specific-error-in-tests; no bare `is_err()`).
 pub fn assert_unknown_account_procedure(err: &TransactionExecutorError) {
