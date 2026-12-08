@@ -4,11 +4,13 @@ pub mod blocklist_config
 pub mod burn
 pub mod constant_fee_policy_config
 pub mod encrypted_assets_issuer_key_config
+pub mod escrow
 pub mod faucet_metadata_config
 pub mod faucet_policy_config
 pub mod fee_sponsorship
 pub mod min_burn_amount_config
 pub mod mint
+pub mod mint_on_payment
 pub mod network_account_config
 pub mod owner_config
 pub mod p2id
