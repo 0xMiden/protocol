@@ -38,6 +38,7 @@ use miden_standards::account::policies::{
     EncryptedAssetsSendPolicy,
     MinBurnAmount,
     MintAllowAll,
+    MintNoteScriptOnly,
     MintOwnerOnly,
     MintPolicy,
     SupplyRestrictionManager,
@@ -71,6 +72,7 @@ fn components() -> Vec<(&'static str, AccountComponentMetadata)> {
         (MinBurnAmount::NAME, MinBurnAmount::component_metadata()),
         (BurnOwnerOnly::NAME, BurnOwnerOnly::component_metadata()),
         (MintAllowAll::NAME, MintAllowAll::component_metadata()),
+        (MintNoteScriptOnly::NAME, MintNoteScriptOnly::component_metadata()),
         (MintOwnerOnly::NAME, MintOwnerOnly::component_metadata()),
         (
             TokenPolicyManager::NAME,
