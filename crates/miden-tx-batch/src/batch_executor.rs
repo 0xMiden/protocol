@@ -4,12 +4,12 @@ use miden_processor::{DefaultHost, ExecutionOptions, PrecompileWitness, Processo
 use miden_protocol::batch::{BatchKernel, BatchOutputs, ProposedBatch};
 use miden_protocol::errors::ProvenBatchError;
 
-use crate::ExecutedBatch;
+use crate::ProvableBatch;
 
 // BATCH EXECUTOR
 // ================================================================================================
 
-/// Executes the batch kernel over a [`ProposedBatch`], producing an [`ExecutedBatch`].
+/// Executes the batch kernel over a [`ProposedBatch`], producing an [`ProvableBatch`].
 #[derive(Debug, Clone)]
 pub struct BatchExecutor {
     execution_options: ExecutionOptions,
@@ -37,10 +37,10 @@ impl BatchExecutor {
         self.execution_options.clone()
     }
 
-    /// Runs the batch kernel over the [`ProposedBatch`], returning an [`ExecutedBatch`] that can be
+    /// Runs the batch kernel over the [`ProposedBatch`], returning an [`ProvableBatch`] that can be
     /// passed to [`LocalBatchProver::prove`](crate::LocalBatchProver::prove).
     ///
-    /// The executed batch carries the ordered precompile witnesses of the batch's transactions,
+    /// The provable batch carries the ordered precompile witnesses of the batch's transactions,
     /// which the prover settles with a single precompile proof.
     ///
     /// # Errors
@@ -51,7 +51,7 @@ impl BatchExecutor {
     pub fn execute(
         &self,
         proposed_batch: ProposedBatch,
-    ) -> Result<ExecutedBatch, ProvenBatchError> {
+    ) -> Result<ProvableBatch, ProvenBatchError> {
         let precompile_witnesses = Self::collect_precompile_witnesses(&proposed_batch);
 
         let (stack_inputs, advice_inputs) = BatchKernel::prepare_inputs(&proposed_batch);
@@ -79,7 +79,7 @@ impl BatchExecutor {
         let batch_outputs = BatchOutputs::parse(witness.claim().stack_outputs())
             .map_err(ProvenBatchError::BatchKernelOutputInvalid)?;
 
-        Ok(ExecutedBatch::new(proposed_batch, witness, precompile_witnesses, batch_outputs))
+        Ok(ProvableBatch::new(proposed_batch, witness, precompile_witnesses, batch_outputs))
     }
 
     /// Collects the outstanding precompile witnesses in transaction order.
