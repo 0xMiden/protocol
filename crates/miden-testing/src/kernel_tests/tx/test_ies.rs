@@ -6,7 +6,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use anyhow::Context;
-use miden_processor::ExecutionError;
+use miden_processor::ProcessorError;
 use miden_processor::advice::AdviceError;
 use miden_protocol::account::auth::{AuthScheme, AuthSecretKey};
 use miden_protocol::account::component::AccountComponentMetadata;
@@ -250,7 +250,7 @@ async fn ies_seal_rejects_unanswerable_request(
 
     assert_transaction_executor_error!(
         result,
-        matches ExecutionError::EventError { error: ref event_err, .. }
+        matches ProcessorError::Event { source: ref event_err, .. }
             if event_err.downcast_ref::<TransactionKernelError>().is_some_and(is_expected_error)
     );
 
@@ -268,7 +268,7 @@ async fn core_seal_without_request_fails() -> anyhow::Result<()> {
 
     assert_transaction_executor_error!(
         result,
-        matches ExecutionError::AdviceError { err: AdviceError::StackReadFailed, .. }
+        matches ProcessorError::Advice(AdviceError::StackReadFailed)
     );
 
     Ok(())
@@ -311,7 +311,7 @@ async fn ies_seal_requests_are_limited_per_transaction(
     if is_rejected {
         assert_transaction_executor_error!(
             result,
-            matches ExecutionError::EventError { error: ref event_err, .. }
+            matches ProcessorError::Event { source: ref event_err, .. }
                 if matches!(
                     event_err.downcast_ref::<TransactionKernelError>(),
                     Some(TransactionKernelError::TooManyIesSealRequests)

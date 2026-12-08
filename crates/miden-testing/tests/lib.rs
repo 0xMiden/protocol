@@ -12,7 +12,6 @@ use std::sync::Arc;
 
 use miden_objects::prost::Message;
 use miden_objects::{BuildUnchecked, DecodeMessage, proto};
-use miden_processor::ExecutionError;
 use miden_processor::advice::AdviceError;
 use miden_protocol::account::AccountId;
 use miden_protocol::asset::FungibleAsset;
@@ -211,10 +210,8 @@ async fn custom_execution_options_reach_the_vm() -> anyhow::Result<()> {
     let error = prover.prove(executed).unwrap_err();
     assert_matches::assert_matches!(
         error,
-        TransactionProverError::TransactionProgramExecutionFailed(ExecutionError::AdviceError {
-            err: AdviceError::SizeBudgetExceeded { .. },
-            ..
-        })
+        TransactionProverError::TransactionProgramExecutionFailed(error)
+            if matches!(error.kind(), miden_processor::ProcessorError::Advice(AdviceError::SizeBudgetExceeded { .. }))
     );
 
     Ok(())

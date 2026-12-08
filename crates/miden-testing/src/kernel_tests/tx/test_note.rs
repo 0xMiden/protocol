@@ -4,7 +4,7 @@ use alloc::sync::Arc;
 
 use anyhow::Context;
 use miden_processor::advice::{AdviceError, AdviceInputs};
-use miden_processor::{ExecutionError, ExecutionOutput};
+use miden_processor::{ExecutionOutput, ProcessorError};
 use miden_protocol::account::auth::{AuthScheme, PublicKeyCommitment};
 use miden_protocol::account::{AccountBuilder, AccountId};
 use miden_protocol::assembly::DefaultSourceManager;
@@ -909,7 +909,7 @@ async fn get_recipient_preimage_fails_without_preimage() -> anyhow::Result<()> {
 
     assert_execution_error!(
         result,
-        matches ExecutionError::AdviceError { err: AdviceError::MapKeyNotFound { key }, .. }
+        matches ProcessorError::Advice(AdviceError::MapKeyNotFound { key })
             if key == recipient.digest()
     );
 
