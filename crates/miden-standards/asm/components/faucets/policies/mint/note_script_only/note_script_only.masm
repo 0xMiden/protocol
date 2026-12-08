@@ -1,0 +1,7 @@
+# The MASM code of the `note_script_only` Mint Policy Account Component.
+#
+# Exposes the `check_policy` procedure so its MAST root can be registered as the active
+# (or allowed) policy on a `TokenPolicyManager`. The script root of the notes that may mint is
+# stored in this component's storage slot.
+
+pub use {check_policy} from miden::standards::faucets::policies::mint::note_script_only
