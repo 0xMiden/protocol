@@ -44,7 +44,7 @@ Freshness is enforced in CI: the `checked_in_note_costs_match_executed_scenarios
 
 ### Code Registry Size
 
-[`code-registry-size.json`](code-registry-size.json) records the size of the genesis code registry of `MockChain`, and of each library it is merged from: the transaction kernel and the core, protocol and standards libraries. For each forest it lists the number of distinct procedure roots (the code tree entries), the number of MAST nodes, and the serialized size in bytes, both with the digest of every node and hashless, which omits the digests of internal nodes and is the encoding of code on the wire. It is regenerated together with `bench-tx.json` and, like it, is not checked for freshness in CI, so it can lag the current tree.
+[`code-registry-size.json`](code-registry-size.json) records the size of the genesis code registry of `MockChain`, and of each library it is merged from: the transaction kernel and the core, protocol and standards libraries. For each forest it lists the number of distinct procedure roots (the code tree entries), the number of MAST nodes, and the serialized size in bytes, both with the digest of every node and hashless, which omits the digests of internal nodes and is the encoding of code on the wire. It is regenerated together with `bench-tx.json`. The `checked_in_report_matches_genesis_code_registry` test in `src/code_registry_size.rs` fails when a genesis registry figure drifts more than 5% from the checked-in report; smaller drift is absorbed without regeneration, as for the cost tables.
 
 ### Benchmark Groups
 

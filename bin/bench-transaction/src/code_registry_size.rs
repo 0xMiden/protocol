@@ -12,7 +12,7 @@ use miden_protocol::vm::Package;
 use miden_protocol::{CoreLibrary, MastForest, ProtocolLib};
 use miden_standards::StandardsLib;
 use miden_testing::MockChain;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 // CODE REGISTRY SIZE
 // ================================================================================================
@@ -33,7 +33,7 @@ struct LibrarySize {
 }
 
 /// The size of a [`MastForest`].
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 struct ForestSize {
     /// The number of distinct local procedure roots, i.e. the code tree entries the forest adds.
     procedures: usize,
@@ -63,10 +63,18 @@ impl ForestSize {
 /// The libraries are measured individually as well, so a change to the report can be attributed
 /// to the library that caused it.
 pub fn write_code_registry_size(path: &Path) -> anyhow::Result<()> {
-    let chain = MockChain::new();
+    let mut serialized = serde_json::to_string_pretty(&code_registry_size())
+        .context("failed to serialize the size report")?;
+    serialized.push('\n');
+    write(path, serialized).context("failed to write the size report")?;
 
-    let report = CodeRegistrySize {
-        genesis_registry: ForestSize::new(chain.code_registry().mast()),
+    Ok(())
+}
+
+/// Measures the genesis code registry of [`MockChain`] and the libraries it is merged from.
+fn code_registry_size() -> CodeRegistrySize {
+    CodeRegistrySize {
+        genesis_registry: ForestSize::new(MockChain::new().code_registry().mast()),
         libraries: genesis_libraries()
             .iter()
             .map(|(name, package)| LibrarySize {
@@ -74,14 +82,7 @@ pub fn write_code_registry_size(path: &Path) -> anyhow::Result<()> {
                 size: ForestSize::new(package.mast_forest()),
             })
             .collect(),
-    };
-
-    let mut serialized =
-        serde_json::to_string_pretty(&report).context("failed to serialize the size report")?;
-    serialized.push('\n');
-    write(path, serialized).context("failed to write the size report")?;
-
-    Ok(())
+    }
 }
 
 /// Returns the libraries that the genesis code registry of [`MockChain`] is merged from, in merge
@@ -101,6 +102,60 @@ fn genesis_libraries() -> [(&'static str, Arc<Package>); 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Relative drift (in percent) tolerated between the measured genesis code registry and the
+    /// checked-in report before the freshness check fails.
+    ///
+    /// Almost every MASM change to the genesis libraries changes the exact sizes. An exact-match
+    /// check would force each such PR to regenerate the report, so drift accumulates until it
+    /// exceeds the tolerance.
+    const DRIFT_TOLERANCE_PERCENT: usize = 5;
+
+    /// The part of the checked-in report that the freshness check compares.
+    #[derive(Deserialize)]
+    struct CheckedInReport {
+        genesis_registry: ForestSize,
+    }
+
+    /// The checked-in report is within [`DRIFT_TOLERANCE_PERCENT`] of the measured genesis code
+    /// registry.
+    ///
+    /// Only the genesis registry is compared: it is what nodes store, and the per-library breakdown
+    /// only attributes its changes.
+    #[test]
+    fn checked_in_report_matches_genesis_code_registry() -> anyhow::Result<()> {
+        let checked_in: CheckedInReport =
+            serde_json::from_str(include_str!("../code-registry-size.json"))
+                .context("failed to parse the checked-in size report")?;
+        let checked_in = checked_in.genesis_registry;
+        let measured = code_registry_size().genesis_registry;
+
+        let stale: Vec<String> = [
+            ("procedures", measured.procedures, checked_in.procedures),
+            ("nodes", measured.nodes as usize, checked_in.nodes as usize),
+            ("serialized_bytes", measured.serialized_bytes, checked_in.serialized_bytes),
+            ("hashless_bytes", measured.hashless_bytes, checked_in.hashless_bytes),
+        ]
+        .into_iter()
+        .filter(|&(_, measured, checked_in)| {
+            measured * 100 > checked_in * (100 + DRIFT_TOLERANCE_PERCENT)
+                || measured * 100 < checked_in * (100 - DRIFT_TOLERANCE_PERCENT)
+        })
+        .map(|(field, measured, checked_in)| {
+            format!("{field}: measured {measured} vs checked-in {checked_in}")
+        })
+        .collect();
+
+        assert!(
+            stale.is_empty(),
+            "code-registry-size.json is stale, more than {DRIFT_TOLERANCE_PERCENT}% from the \
+             genesis code registry: {}. Run `make update-generated` and commit the regenerated \
+             report",
+            stale.join("; "),
+        );
+
+        Ok(())
+    }
 
     /// The listed libraries are exactly the ones the genesis code registry is merged from, so the
     /// per-library breakdown cannot drift from the measured registry.
