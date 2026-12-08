@@ -36,7 +36,8 @@ use crate::account::faucets::test_utils::{
 };
 use crate::account::faucets::{NonFungibleFaucetError, TokenName};
 use crate::account::fees::FeePolicyManager;
-use crate::account::policies::TokenPolicyManager;
+use crate::account::policies::{BurnPolicy, MintNoteScriptOnly, MintPolicy, TokenPolicyManager};
+use crate::note::MintNote;
 use crate::testing::faucet::{user_faucet_guarded, user_faucet_multisig};
 use crate::utils::FixedWidthStringError;
 
@@ -239,6 +240,27 @@ fn non_fungible_faucet_factories_reject_min_burn_amount_policy(
 ) {
     for faucet in faucets_from_every_factory(token_policy_manager) {
         assert_matches!(faucet, Err(NonFungibleFaucetError::MinBurnAmountPolicyNotSupported));
+    }
+}
+
+/// Every factory accepts the `note_script_only` mint policy, whose component stores the script
+/// root of the notes that may mint.
+#[test]
+fn non_fungible_faucet_factories_accept_note_script_only_mint_policy() {
+    let script_root = MintNote::script_root();
+    let token_policy_manager = TokenPolicyManager::builder()
+        .active_mint_policy(MintPolicy::note_script_only(script_root))
+        .active_burn_policy(BurnPolicy::allow_all())
+        .build();
+
+    for faucet in faucets_from_every_factory(token_policy_manager) {
+        let faucet = faucet.unwrap();
+
+        assert!(faucet.code().has_procedure(MintNoteScriptOnly::root().into()));
+        assert_eq!(
+            faucet.storage().get_item(MintNoteScriptOnly::slot_name()).unwrap(),
+            Word::from(script_root)
+        );
     }
 }
 
