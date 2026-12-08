@@ -10,6 +10,7 @@ use {
     NoteAttachmentsCommitment,
     NoteMetadata,
     NoteRecipient,
+    NoteScriptRoot,
     NoteTag,
     NoteType,
     OutputNoteIndex,
@@ -126,8 +127,8 @@ const NOTE_BEFORE_ADD_ATTACHMENT_EVENT = event("miden::protocol::note::before_ad
 #! - the note_type is unknown.
 #! - the note tag is not a u32.
 #! - the number of output notes exceeds the maximum limit of 1024.
-#! - the auth procedure creates a public note and the verification of its script root fails (see
-#!   `code_patch::verify_auth_output_note`).
+#! - the auth procedure creates a public note whose script root is not in the code patch (see
+#!   `code_patch::assert_output_note_in_code_patch`).
 pub proc create(tag: NoteTag, note_type: NoteType, recipient: NoteRecipient) -> OutputNoteIndex
     emit.NOTE_BEFORE_CREATED_EVENT
     # => [tag, note_type, RECIPIENT]
@@ -171,7 +172,7 @@ pub proc create(tag: NoteTag, note_type: NoteType, recipient: NoteRecipient) -> 
     # => [is_epilogue_auth_in_progress, note_idx]
 
     if.true
-        dup exec.code_patch::verify_auth_output_note
+        dup exec.code_patch::assert_output_note_in_code_patch
         # => [note_idx]
     end
 end
@@ -262,6 +263,44 @@ pub proc get_attachments_commitment(note_idx: OutputNoteIndex) -> NoteAttachment
     # remove pointers from the stack
     movup.4 drop movup.4 drop
     # => [ATTACHMENTS_COMMITMENT]
+end
+
+#! Returns the type of the note with the provided index.
+#!
+#! Inputs:  [note_idx]
+#! Outputs: [note_type]
+#!
+#! Where:
+#! - note_idx is the index of the output note.
+#! - note_type is the type of the note.
+pub proc get_note_type(note_idx: OutputNoteIndex) -> NoteType
+    exec.memory::get_output_note_ptr exec.memory::get_output_note_metadata
+    # => [NOTE_METADATA]
+
+    exec.note::metadata_into_note_type
+    # => [note_type]
+end
+
+#! Returns the script root of the note with the provided index from its recipient preimage.
+#!
+#! Inputs:  [note_idx]
+#! Outputs: [SCRIPT_ROOT]
+#!
+#! Where:
+#! - note_idx is the index of the output note.
+#! - SCRIPT_ROOT is the script root of the note.
+#!
+#! Panics if:
+#! - the recipient preimage in the advice map is invalid (see `note::get_recipient_preimage`).
+pub proc get_script_root(note_idx: OutputNoteIndex) -> NoteScriptRoot
+    exec.memory::get_output_note_ptr exec.memory::get_output_note_recipient
+    # => [RECIPIENT]
+
+    exec.note::get_recipient_preimage
+    # => [SERIAL_NUM, SCRIPT_ROOT, STORAGE_COMMITMENT]
+
+    dropw swapw dropw
+    # => [SCRIPT_ROOT]
 end
 
 #! Adds the asset to the note specified by the index.

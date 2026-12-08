@@ -3,16 +3,13 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use miden_processor::advice::AdviceMutation;
-use miden_processor::mast::{MastForest, MastNodeExt};
+use miden_processor::mast::{MastForest, MastNodeExt, SparseMastForest};
 use miden_protocol::Felt;
 use miden_protocol::block::code_tree::{CodePatch, PartialCodeTree};
 use miden_protocol::code::ProcedureRoot;
 use miden_protocol::vm::AdviceMap;
 
 use crate::errors::TransactionKernelError;
-
-mod procedure_extraction;
-use procedure_extraction::ExtractProcedures;
 
 // CODE PATCH SOURCE
 // ================================================================================================
@@ -111,12 +108,16 @@ impl CodePatchSource {
         // procedures of the source, but the data store can leave some out. A procedure without a
         // witness is copied, which makes it a created procedure. Its missing witness then fails
         // the code patch advice (see `code_patch_advice`), so the patch cannot be loaded.
-        let mast_forest = self
-            .mast_forest
-            .extract_procedures(&absent_top_level_nodes, |digest| {
-                code_tree.contains(&ProcedureRoot::from_raw(digest)).unwrap_or(false)
-            })
-            .map_err(TransactionKernelError::CodePatchMastForest)?;
+        let mast_forest = SparseMastForest::from_procedure_roots_with_externals(
+            &self.mast_forest,
+            &absent_top_level_nodes,
+            |digest| code_tree.contains(&ProcedureRoot::from_raw(digest)).unwrap_or(false),
+        )
+        .and_then(|sparse_forest| {
+            sparse_forest.to_mast_forest_with_externals().map(|(forest, _)| forest)
+        })
+        .map_err(TransactionKernelError::CodePatchMastForest)?;
+
         let code_patch = CodePatch::new(Arc::new(mast_forest))
             .map_err(TransactionKernelError::InvalidCodePatch)?;
 

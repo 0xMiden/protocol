@@ -1,4 +1,4 @@
-use miden_processor::{DefaultHost, ExecutionError, ExecutionOptions, FastProcessor};
+use miden_processor::{DefaultHost, ExecutionOptions, Processor};
 use miden_protocol::block::{BlockKernel, BlockOutputs, ProposedBlock};
 
 use crate::{BlockProverError, ExecutedBlock};
@@ -48,17 +48,15 @@ impl BlockExecutor {
     ) -> Result<ExecutedBlock, BlockProverError> {
         let (stack_inputs, advice_inputs) = BlockKernel::prepare_inputs(&proposed_block);
 
-        let processor = FastProcessor::new_with_options(
-            stack_inputs,
-            advice_inputs,
-            self.execution_options.clone(),
-        )
-        .map_err(ExecutionError::advice_error_no_context)
-        .map_err(BlockProverError::BlockKernelExecutionFailed)?;
-
-        let witness = processor
-            .execute_for_proving_sync(&BlockKernel::main(), &mut DefaultHost::default())
-            .map_err(BlockProverError::BlockKernelExecutionFailed)?;
+        let program = BlockKernel::main();
+        let witness = Processor::new(&program)
+            .with_stack_inputs(stack_inputs)
+            .with_advice(advice_inputs)
+            .with_options(self.execution_options.clone())
+            .record_witness()
+            .run_sync(&mut DefaultHost::default())
+            .map_err(BlockProverError::BlockKernelExecutionFailed)?
+            .witness;
 
         // Parse and validate the output stack shape (padding cells are zero); the actual output
         // values themselves are not checked until the kernel computes them.

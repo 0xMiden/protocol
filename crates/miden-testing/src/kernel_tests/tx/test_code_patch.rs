@@ -21,7 +21,7 @@ use miden_protocol::asset::FungibleAsset;
 use miden_protocol::code::ProcedureRoot;
 use miden_protocol::errors::tx_kernel::{
     ERR_ACCOUNT_PROC_NOT_AUTH_PROC,
-    ERR_CODE_PATCH_AUTH_NOTE_SCRIPT_ABSENT,
+    ERR_CODE_PATCH_TOP_LEVEL_ROOT_MISSING,
 };
 use miden_protocol::note::{Note, NoteType, PartialNote};
 use miden_protocol::testing::account_id::{ACCOUNT_ID_PRIVATE_SENDER, ACCOUNT_ID_SENDER};
@@ -262,7 +262,7 @@ async fn auth_note_with_absent_script_is_rejected(#[case] is_expected: bool) -> 
 
     let result = auth_procedure_creating_note_tx(&note, is_expected)?.execute().await;
 
-    assert_transaction_executor_error!(result, ERR_CODE_PATCH_AUTH_NOTE_SCRIPT_ABSENT);
+    assert_transaction_executor_error!(result, ERR_CODE_PATCH_TOP_LEVEL_ROOT_MISSING);
 
     Ok(())
 }

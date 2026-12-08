@@ -1,7 +1,7 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use miden_processor::{ExecutionError, ExecutionOptions, FastProcessor};
+use miden_processor::{ExecutionOptions, Processor};
 use miden_protocol::PROTOCOL_PROOF_HASH;
 use miden_protocol::account::{AccountPatch, AccountUpdateDetails, PartialAccount};
 use miden_protocol::block::BlockNumber;
@@ -192,17 +192,16 @@ impl LocalTransactionProver {
         )
         .map_err(|err| TransactionProverError::TransactionHostCreationFailed(Box::new(err)))?;
 
-        let processor = FastProcessor::new_with_options(
-            stack_inputs,
-            advice_inputs.into_advice_inputs(),
-            self.execution_options.clone(),
-        )
-        .map_err(ExecutionError::advice_error_no_context)
-        .map_err(TransactionProverError::TransactionProgramExecutionFailed)?;
-
-        let witness = processor
-            .execute_for_proving_sync(&TransactionKernel::main(), &mut host)
-            .map_err(TransactionProverError::TransactionProgramExecutionFailed)?;
+        let program = TransactionKernel::main();
+        // Keep only the witness. Final advice is not needed for proving.
+        let witness = Processor::new(&program)
+            .with_stack_inputs(stack_inputs)
+            .with_advice(advice_inputs.into_advice_inputs())
+            .with_options(self.execution_options.clone())
+            .record_witness()
+            .run_sync(&mut host)
+            .map_err(TransactionProverError::TransactionProgramExecutionFailed)?
+            .witness;
 
         let (account_patch, input_notes, output_notes, logs, code_patch) = host.into_parts();
         let output_notes = RawOutputNotes::new(output_notes)
