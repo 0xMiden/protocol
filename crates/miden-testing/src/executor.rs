@@ -3,11 +3,11 @@ use alloc::boxed::Box;
 use miden_processor::advice::AdviceInputs;
 use miden_processor::{
     DefaultHost,
-    ExecutionError,
     ExecutionOptions,
     ExecutionOutput,
-    FastProcessor,
     Host,
+    PackageSourceDebugContext,
+    Processor,
     Program,
     StackInputs,
 };
@@ -105,39 +105,17 @@ impl<H: Host> CodeExecutor<H> {
     ) -> Result<ExecutionOutput, ExecError> {
         let stack_inputs = self.stack_inputs.unwrap_or_default();
 
-        let processor = FastProcessor::new(stack_inputs)
+        let execution_output = Processor::new(&program)
+            .with_stack_inputs(stack_inputs)
             .with_advice(self.advice_inputs)
-            .map_err(ExecutionError::advice_error_no_context)
-            .map_err(ExecError::new)?
             .with_options(self.execution_options.unwrap_or_default())
-            .map_err(ExecutionError::advice_error_no_context)
+            .with_source_context(package_debug_info.as_ref().map(|debug_info| {
+                PackageSourceDebugContext::new_optional(debug_info, entrypoint_source_node)
+            }))
+            .execute()
+            .run(&mut self.host)
+            .await
             .map_err(ExecError::new)?;
-
-        let execution_output = match package_debug_info {
-            Some(package_debug_info) => match entrypoint_source_node {
-                Some(entrypoint_source_node) => {
-                    processor
-                        .execute_with_package_debug_info_at_source_node(
-                            &program,
-                            &package_debug_info,
-                            entrypoint_source_node,
-                            &mut self.host,
-                        )
-                        .await
-                },
-                None => {
-                    processor
-                        .execute_with_package_debug_info(
-                            &program,
-                            &package_debug_info,
-                            &mut self.host,
-                        )
-                        .await
-                },
-            },
-            None => processor.execute(&program, &mut self.host).await,
-        }
-        .map_err(ExecError::new)?;
 
         Ok(execution_output)
     }
