@@ -93,7 +93,13 @@ pub mod vm {
         TargetType,
     };
     pub use miden_processor::trace::RowIndex;
-    pub use miden_processor::{FutureMaybeSend, MIN_STACK_DEPTH, StackInputs, StackOutputs};
+    pub use miden_processor::{
+        ExecutionWitness,
+        FutureMaybeSend,
+        MIN_STACK_DEPTH,
+        StackInputs,
+        StackOutputs,
+    };
     pub use miden_verifier::{
         ExecutionProof,
         ExecutionProofCompatibility,
