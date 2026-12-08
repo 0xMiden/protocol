@@ -2,14 +2,11 @@ use alloc::collections::BTreeSet;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use miden_processor::mast::{MastForest, MastNodeExt};
+use miden_processor::mast::{MastForest, MastNodeExt, SparseMastForest};
 use miden_protocol::block::code_tree::{CodePatch, PartialCodeTree};
 use miden_protocol::code::ProcedureRoot;
 
 use crate::errors::TransactionKernelError;
-
-mod procedure_extraction;
-use procedure_extraction::ExtractProcedures;
 
 // CODE PATCH SOURCE
 // ================================================================================================
@@ -111,10 +108,16 @@ impl CodePatchSource {
         }
 
         // Copy the code that the absent top-level roots reach, and reference present procedures.
-        let mast_forest = self
-            .mast_forest
-            .extract_procedures(&absent_top_level_nodes, |digest| present_roots.contains(&digest))
-            .map_err(TransactionKernelError::CodePatchMastForest)?;
+        let mast_forest = SparseMastForest::from_procedure_roots_with_externals(
+            &self.mast_forest,
+            &absent_top_level_nodes,
+            |digest| present_roots.contains(&digest),
+        )
+        .and_then(|sparse_forest| {
+            sparse_forest.to_mast_forest_with_externals().map(|(forest, _)| forest)
+        })
+        .map_err(TransactionKernelError::CodePatchMastForest)?;
+
         let code_patch = CodePatch::new(Arc::new(mast_forest))
             .map_err(TransactionKernelError::InvalidCodePatch)?;
 
