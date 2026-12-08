@@ -2,7 +2,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use assert_matches::assert_matches;
-use miden_processor::ExecutionError;
+use miden_processor::ProcessorError;
 use miden_protocol::account::AccountId;
 use miden_protocol::account::auth::AuthScheme;
 use miden_protocol::asset::{Asset, FungibleAsset};
@@ -214,12 +214,8 @@ async fn check_note_consumability_partial_success() -> anyhow::Result<()> {
     let first_failed = failed.first().expect("first failed notes should exist");
     assert_matches!(
         first_failed.execution_error().expect("a blamed note should carry its error"),
-        TransactionExecutorError::TransactionProgramExecutionFailed(
-            ExecutionError::OperationError {
-                err: miden_processor::operation::OperationError::DivideByZero,
-                ..
-            }
-        )
+        TransactionExecutorError::TransactionProgramExecutionFailed(error)
+            if matches!(error.kind(), ProcessorError::Operation(miden_processor::operation::OperationError::DivideByZero))
     );
     assert_eq!(first_failed.note().id(), failing_note_2.id());
 
@@ -227,12 +223,8 @@ async fn check_note_consumability_partial_success() -> anyhow::Result<()> {
     let second_failed = failed.get(1).expect("second failed note should exist");
     assert_matches!(
         second_failed.execution_error().expect("a blamed note should carry its error"),
-        TransactionExecutorError::TransactionProgramExecutionFailed(
-            ExecutionError::OperationError {
-                err: miden_processor::operation::OperationError::DivideByZero,
-                ..
-            }
-        )
+        TransactionExecutorError::TransactionProgramExecutionFailed(error)
+            if matches!(error.kind(), ProcessorError::Operation(miden_processor::operation::OperationError::DivideByZero))
     );
     assert_eq!(second_failed.note().id(), failing_note_1.id());
     // Successful notes.
@@ -301,12 +293,8 @@ async fn check_note_consumability_stops_at_authentication() -> anyhow::Result<()
     assert_eq!(failed[0].note().id(), failing_note.id());
     assert_matches!(
         failed[0].execution_error().expect("a blamed note should carry its error"),
-        TransactionExecutorError::TransactionProgramExecutionFailed(
-            ExecutionError::OperationError {
-                err: miden_processor::operation::OperationError::DivideByZero,
-                ..
-            }
-        )
+        TransactionExecutorError::TransactionProgramExecutionFailed(error)
+            if matches!(error.kind(), ProcessorError::Operation(miden_processor::operation::OperationError::DivideByZero))
     );
     Ok(())
 }
@@ -388,12 +376,8 @@ async fn check_note_consumability_epilogue_failure_with_new_combination() -> any
     let first_failed = failed.first().expect("first failed notes should exist");
     assert_matches!(
         first_failed.execution_error().expect("a blamed note should carry its error"),
-        TransactionExecutorError::TransactionProgramExecutionFailed(
-            ExecutionError::OperationError {
-                err: miden_processor::operation::OperationError::DivideByZero,
-                ..
-            }
-        )
+        TransactionExecutorError::TransactionProgramExecutionFailed(error)
+            if matches!(error.kind(), ProcessorError::Operation(miden_processor::operation::OperationError::DivideByZero))
     );
     assert_eq!(first_failed.note().id(), failing_note_1.id());
 
@@ -401,12 +385,8 @@ async fn check_note_consumability_epilogue_failure_with_new_combination() -> any
     let second_failed = failed.get(1).expect("second failed note should exist");
     assert_matches!(
         second_failed.execution_error().expect("a blamed note should carry its error"),
-        TransactionExecutorError::TransactionProgramExecutionFailed(
-            ExecutionError::OperationError {
-                err: miden_processor::operation::OperationError::FailedAssertion { .. },
-                ..
-            }
-        )
+        TransactionExecutorError::TransactionProgramExecutionFailed(error)
+            if matches!(error.kind(), ProcessorError::Operation(miden_processor::operation::OperationError::FailedAssertion { .. }))
     );
     assert_eq!(second_failed.note().id(), fail_epilogue_note.id());
 
@@ -452,13 +432,8 @@ async fn check_note_consumability_returns_a_transaction_script_failure() -> anyh
     assert_matches!(
         result,
         Err(NoteCheckerError::TransactionScriptExecution(
-            TransactionExecutorError::TransactionProgramExecutionFailed(
-                ExecutionError::OperationError {
-                    err: miden_processor::operation::OperationError::DivideByZero,
-                    ..
-                }
-            )
-        ))
+            TransactionExecutorError::TransactionProgramExecutionFailed(error)
+        )) if matches!(error.kind(), ProcessorError::Operation(miden_processor::operation::OperationError::DivideByZero))
     );
 
     let result = notes_checker

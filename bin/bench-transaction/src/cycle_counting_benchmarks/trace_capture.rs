@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
-use miden_processor::FastProcessor;
-use miden_processor::trace::{TraceLenSummary, build_trace};
+use miden_processor::Processor;
+use miden_processor::trace::TraceLenSummary;
 use miden_protocol::transaction::{
     AccountInputs,
     TransactionInputs,
@@ -88,15 +88,18 @@ async fn build_trace_summary(tx_inputs: TransactionInputs) -> Result<TraceLenSum
     let advice_inputs = tx_advice_inputs.into_advice_inputs();
     let program = TransactionKernel::main();
 
-    let processor =
-        FastProcessor::new_with_options(stack_inputs, advice_inputs, ExecutionOptions::default())
-            .context("failed to construct FastProcessor for trace capture")?;
-    let execution_witness = processor
-        .execute_for_proving(&program, &mut host)
+    let execution_witness = Processor::new(&program)
+        .with_stack_inputs(stack_inputs)
+        .with_advice(advice_inputs)
+        .with_options(ExecutionOptions::default())
+        .record_witness()
+        .run(&mut host)
         .await
-        .context("failed to execute transaction kernel for trace")?;
+        .context("failed to execute transaction kernel for trace")?
+        .witness;
     let (vm_witness, _precompile_witness) = execution_witness.into_parts();
-    let trace = build_trace(vm_witness, &miden_vm_stark::memory::default_budget())
+    let trace = vm_witness
+        .build_trace(&miden_vm_stark::memory::default_budget())
         .context("failed to build trace from execution output")?;
 
     Ok(*trace.trace_len_summary())

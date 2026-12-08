@@ -20,7 +20,7 @@ use miden_processor::{
     DefaultHost,
     ExecutionError,
     ExecutionOutput,
-    FastProcessor,
+    Processor,
     Program,
     StackInputs,
 };
@@ -211,11 +211,7 @@ pub async fn execute_program_with_default_host(
     host.load_library(kernel_core_package.mast_forest()).unwrap();
 
     let std_lib = CoreLibrary::default();
-    host.load_library(std_lib.mast_forest()).unwrap();
-
-    for (event_name, handler) in std_lib.handlers() {
-        host.register_handler(event_name, handler)?;
-    }
+    host.load_library(&std_lib).unwrap();
 
     let protocol_lib = ProtocolLib::default();
     host.load_library(protocol_lib.mast_forest()).unwrap();
@@ -229,10 +225,12 @@ pub async fn execute_program_with_default_host(
     let stack_inputs = StackInputs::new(&[]).unwrap();
     let advice_inputs = advice_inputs.unwrap_or_default();
 
-    let processor = FastProcessor::new(stack_inputs)
+    Processor::new(&program)
+        .with_stack_inputs(stack_inputs)
         .with_advice(advice_inputs)
-        .map_err(ExecutionError::advice_error_no_context)?;
-    processor.execute(&program, &mut host).await
+        .execute()
+        .run(&mut host)
+        .await
 }
 
 // BRIDGE SETUP

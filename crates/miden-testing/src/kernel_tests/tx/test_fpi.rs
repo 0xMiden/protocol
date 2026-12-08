@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 
 use anyhow::Context;
 use miden_processor::advice::{AdviceInputs, AdviceStack};
-use miden_processor::{EMPTY_WORD, ExecutionError, ExecutionOutput, Felt};
+use miden_processor::{EMPTY_WORD, ExecutionOutput, Felt, ProcessorError};
 use miden_protocol::account::component::AccountComponentMetadata;
 use miden_protocol::account::{
     Account,
@@ -1557,7 +1557,7 @@ async fn test_fpi_procedure_not_part_of_foreign_account() -> anyhow::Result<()> 
     // Test the real kernel error once https://github.com/0xMiden/protocol/issues/3441 lands.
     assert_transaction_executor_error!(
         result,
-        matches ExecutionError::EventError { error: ref event_err, .. }
+        matches ProcessorError::Event { source: ref event_err, .. }
             if matches!(
                 event_err.downcast_ref::<TransactionKernelError>(),
                 Some(TransactionKernelError::UnknownAccountProcedure(_))
