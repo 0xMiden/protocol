@@ -842,12 +842,12 @@ impl<'store, STORE> TransactionBaseHost<'store, STORE> {
         Ok(absent_roots)
     }
 
-    /// Returns the source of the code patch: the code of the new public account, the scripts of the
-    /// expected recipients of the public output notes and the provided code to register (see
+    /// Returns the source of the code patch: the code of the new public account, the expected
+    /// scripts of the public output notes and the provided code to register (see
     /// [`DataStore::get_code_to_register`](crate::DataStore::get_code_to_register)).
     ///
     /// The scripts of public output notes are references to their roots, so their code comes from
-    /// the expected recipients or the code to register.
+    /// the expected recipients with the same script root or the code to register.
     ///
     /// # Errors
     ///
@@ -856,17 +856,11 @@ impl<'store, STORE> TransactionBaseHost<'store, STORE> {
         &self,
         code_to_register: &[Arc<MastForest>],
     ) -> Result<CodePatchSource, TransactionKernelError> {
-        // Only merge public note scripts that were created.
+        // Only merge the scripts of public notes that were created.
         let note_script_forests = self
-            .expected_output_note_recipients
-            .iter()
-            .filter(|recipient| {
-                self.output_notes.values().any(|builder| {
-                    builder.recipient_digest() == recipient.digest()
-                        && builder.metadata().is_public()
-                })
-            })
-            .map(|recipient| recipient.script().mast());
+            .public_output_note_scripts()
+            .filter_map(|note_script| self.expected_output_note_script(note_script.root()))
+            .map(NoteScript::mast);
         let mast_forests = self
             .new_public_account_code
             .iter()
