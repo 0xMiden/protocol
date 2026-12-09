@@ -15,6 +15,11 @@ message ExecutionProof {
   bytes encoded = 1;
 }
 
+message ExecutionWitness {
+  // Canonically serialized VM execution witness.
+  bytes encoded = 1;
+}
+
 message MastForest {
   // Hashless serialized MAST forest.
   bytes encoded = 1;
