@@ -230,12 +230,14 @@ async fn burn_rejects_a_malformed_note(
 }
 
 /// Returns `true` if `error` is a failed `u32assert*` raising `expected`. Those fail with
-/// `U32AssertionFailed`, which [`MasmError::matches_execution_error`] does not match.
+/// `U32AssertionFailed`, which [`MasmError::matches_execution_error`] does not match. Like that
+/// method, it compares the message only if the executed code has debug information.
 fn is_u32_assertion(error: &ExecutionError, expected: &MasmError) -> bool {
     matches!(
         error.kind(),
         ProcessorError::Operation(OperationError::U32AssertionFailed { err_code, err_msg, .. })
-            if *err_code == expected.code() && err_msg.as_deref() == Some(expected.message())
+            if *err_code == expected.code()
+                && err_msg.as_deref().is_none_or(|message| message == expected.message())
     )
 }
 

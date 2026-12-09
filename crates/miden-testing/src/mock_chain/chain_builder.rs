@@ -22,6 +22,7 @@ use itertools::Itertools;
 use miden_protocol::account::{
     Account,
     AccountBuilder,
+    AccountCode,
     AccountComponent,
     AccountId,
     AccountPatch,
@@ -32,7 +33,6 @@ use miden_protocol::account::{
 use miden_protocol::assembly::mast::MastForestError;
 use miden_protocol::asset::{Asset, AssetAmount, AssetId, FungibleAsset, TokenSymbol};
 use miden_protocol::block::account_tree::AccountTree;
-use miden_protocol::block::code_tree::CodeTree;
 use miden_protocol::block::nullifier_tree::NullifierTree;
 use miden_protocol::block::{
     BlockAccountUpdate,
@@ -217,6 +217,14 @@ impl MockChainBuilder {
 
     /// Consumes the builder, creates the genesis block of the chain and returns the [`MockChain`].
     pub fn build(self) -> anyhow::Result<MockChain> {
+        let code_registry = genesis_code_registry(
+            self.accounts
+                .values()
+                .filter(|account| account.id().is_public())
+                .map(Account::code),
+        )?;
+        let code_tree = code_registry.to_code_tree();
+
         // Create the genesis block, consisting of the provided accounts and notes.
         let block_account_updates: Vec<BlockAccountUpdate> = self
             .accounts
@@ -271,9 +279,6 @@ impl MockChainBuilder {
         let chain_commitment = Blockchain::new().commitment();
         let account_root = account_tree.root();
         let nullifier_root = NullifierTree::<Smt>::default().root();
-        let code_registry = default_code_registry()?;
-        let code_tree = CodeTree::with_entries(code_registry.procedure_roots())
-            .context("failed to create genesis code tree")?;
         let note_root = note_tree.root();
         let tx_commitment = body.compute_transactions_commitment();
         let timestamp = MockChain::TIMESTAMP_START_SECS;
@@ -990,8 +995,8 @@ impl Default for MockChainBuilder {
 // HELPERS
 // ================================================================================================
 
-/// The genesis code registry, cached because merging the default libraries is expensive.
-static GENESIS_CODE_REGISTRY: LazyLock<Result<CodeRegistry, MastForestError>> =
+/// The code registry of the default libraries, cached because merging them is expensive.
+static DEFAULT_CODE_REGISTRY: LazyLock<Result<CodeRegistry, MastForestError>> =
     LazyLock::new(|| {
         let libraries = [
             TransactionKernel::package(),
@@ -1005,13 +1010,37 @@ static GENESIS_CODE_REGISTRY: LazyLock<Result<CodeRegistry, MastForestError>> =
         Ok(CodeRegistry::new(Arc::new(mast)))
     });
 
+/// Returns the genesis code registry: the default libraries and the code of the public genesis
+/// accounts.
+///
+/// The genesis block creates the public accounts, so it carries only their
+/// [minimal](AccountCode::to_minimal) code, and the registry is the only source of their code.
+fn genesis_code_registry<'code>(
+    public_account_codes: impl Iterator<Item = &'code AccountCode>,
+) -> anyhow::Result<CodeRegistry> {
+    let default_registry = default_code_registry()?;
+    let account_forests: Vec<_> = public_account_codes.map(AccountCode::mast).collect();
+    // Merging rebuilds the large forest of the default libraries, so skip it if possible.
+    if account_forests.is_empty() {
+        return Ok(default_registry);
+    }
+
+    let (mast, _) = MastForest::merge(
+        core::iter::once(default_registry.mast().as_ref())
+            .chain(account_forests.iter().map(Arc::as_ref)),
+    )
+    .context("failed to merge the code of the genesis accounts into the code registry")?;
+
+    Ok(CodeRegistry::new(Arc::new(mast)))
+}
+
 /// Returns the code registry with the default libraries that other code can reference.
 ///
 /// It contains all procedures of the transaction kernel, because code references
 /// `exec_kernel_proc` for each `syscall`. The genesis code tree is derived from its procedure
 /// roots, so the tree also contains all kernel procedures.
 fn default_code_registry() -> anyhow::Result<CodeRegistry> {
-    GENESIS_CODE_REGISTRY
+    DEFAULT_CODE_REGISTRY
         .as_ref()
         .cloned()
         .map_err(|error| anyhow::anyhow!("failed to merge the default libraries: {error}"))

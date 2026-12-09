@@ -13,7 +13,9 @@
 //! the suites must differ in what they tamper with, not in how a tampered note is built.
 
 use anyhow::{Context, Result};
+use miden_processor::ProcessorError;
 use miden_processor::advice::AdviceInputs;
+use miden_processor::operation::OperationError;
 use miden_protocol::account::{Account, AccountId, StorageMapKey, StorageSlotName};
 use miden_protocol::asset::FungibleAsset;
 use miden_protocol::crypto::rand::EidosRandomCoin;
@@ -520,14 +522,14 @@ pub fn assert_no_effects(pf: &ProductionFaucet, payload: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// Emits the note and consumes it, expecting a trap that carries EXACTLY `expected`'s message,
-/// then proves fail-closure.
+/// Emits the note and consumes it, expecting a `u32assert` trap that raises `expected`, then
+/// proves fail-closure.
 ///
 /// [`expect_reject`] cannot serve for a `u32assert.err=` guard:
 /// `assert_transaction_executor_error!` matches only the VM's plain `FailedAssertion`, while a
-/// failed `u32assert` is a different operation error that carries the declared message inside its
-/// own rendering. The assertion is still exact — it names the `ERR_*` string byte for byte — it is
-/// only located differently.
+/// failed `u32assert` is a different operation error. Like
+/// [`MasmError::matches_execution_error`], the check compares the error code, and the message only
+/// if the executed code has debug information.
 pub async fn expect_reject_u32_assert(
     pf: &mut ProductionFaucet,
     note: Note,
@@ -541,11 +543,14 @@ pub async fn expect_reject_u32_assert(
     else {
         anyhow::bail!("the trap must be a transaction program execution failure");
     };
-    let rendered = execution_error.to_string();
     anyhow::ensure!(
-        rendered.contains(expected.message()),
-        "expected a u32-assertion trap carrying {:?}, got: {rendered}",
-        expected.message()
+        matches!(
+            execution_error.kind(),
+            ProcessorError::Operation(OperationError::U32AssertionFailed { err_code, err_msg, .. })
+                if *err_code == expected.code()
+                    && err_msg.as_deref().is_none_or(|message| message == expected.message())
+        ),
+        "expected a u32-assertion trap raising {expected}, got: {execution_error}"
     );
     assert_no_effects(pf, payload)
 }

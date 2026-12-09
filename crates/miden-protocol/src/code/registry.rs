@@ -4,7 +4,9 @@ use alloc::sync::Arc;
 use miden_processor::{LoadedMastForest, MastForestStore};
 
 use crate::block::BlockCodePatch;
+use crate::block::code_tree::CodeTree;
 use crate::code::ProcedureRoot;
+use crate::crypto::merkle::smt::Smt;
 use crate::errors::CodeRegistryError;
 use crate::{MastForest, Word};
 
@@ -13,9 +15,9 @@ use crate::{MastForest, Word};
 
 /// The code of all procedure roots registered in the blockchain.
 ///
-/// The registry is kept in sync with the [`CodeTree`](crate::block::code_tree::CodeTree), so that
-/// every procedure that the tree tracks can be resolved. It is one [`MastForest`], so that code
-/// that more than one block registers is stored once.
+/// The registry is kept in sync with the [`CodeTree`], so that every procedure that the tree tracks
+/// can be resolved. It is one [`MastForest`], so that code that more than one block registers is
+/// stored once.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodeRegistry {
     mast: Arc<MastForest>,
@@ -41,6 +43,12 @@ impl CodeRegistry {
     /// Returns the set of registered procedure roots.
     pub fn procedure_roots(&self) -> BTreeSet<ProcedureRoot> {
         self.mast.local_procedure_digests().map(ProcedureRoot::from_raw).collect()
+    }
+
+    /// Returns the [`CodeTree`] of the registered procedure roots.
+    pub fn to_code_tree(&self) -> CodeTree<Smt> {
+        CodeTree::with_entries(self.procedure_roots())
+            .expect("the procedure roots of the registry should be unique")
     }
 
     // STATE MUTATORS
