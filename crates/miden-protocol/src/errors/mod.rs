@@ -1928,6 +1928,17 @@ pub enum BoundSignatureError {
     },
 }
 
+// TRANSACTION WITNESS ERROR
+// ================================================================================================
+
+#[derive(Debug, Error)]
+pub enum TransactionWitnessError {
+    #[error(
+        "execution witness claim does not match the transaction kernel claim of the transaction"
+    )]
+    ExecutionClaimMismatch,
+}
+
 // TRANSACTION VERIFIER ERROR
 // ================================================================================================
 
