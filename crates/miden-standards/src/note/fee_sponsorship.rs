@@ -194,7 +194,7 @@ impl FeeSponsorshipNote {
 
     /// Checks that `account_id` can reclaim this note at `block_ref`.
     ///
-    /// Mirrors the `miden::standards::note::note_reclaim::assert_reclaimable` procedure the note
+    /// Mirrors the checks of the `miden::standards::note::note_reclaim::reclaim` procedure the note
     /// script takes the reclaim path through, which it does whenever its feature note is not
     /// consumed in the same transaction.
     ///
