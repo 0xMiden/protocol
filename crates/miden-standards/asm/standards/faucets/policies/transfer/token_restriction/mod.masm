@@ -5,7 +5,7 @@
 #
 # See `TokenRestrictionStorage` for more details.
 
-use {StorageMapKey} from miden::protocol::types
+use {Bool, StorageMapKey} from miden::protocol::types
 use miden::protocol::active_account
 use miden::protocol::native_account
 use miden::standards::faucets::non_fungible
@@ -63,6 +63,24 @@ pub proc get_restriction(token_id: TokenId) -> TokenRestrictionState
 
     movdn.3 drop drop drop
     # => [state]
+end
+
+#! Returns whether the token with the given token ID is restricted on this faucet.
+#!
+#! Inputs:  [token_id_suffix, token_id_prefix]
+#! Outputs: [is_restricted]
+#!
+#! Where:
+#! - token_id_suffix, token_id_prefix are the first two elements of the asset value.
+#! - is_restricted is 1 if the token is restricted and 0 otherwise.
+#!
+#! Invocation: exec
+pub proc is_restricted(token_id: TokenId) -> Bool
+    exec.get_restriction
+    # => [state]
+
+    neq.STATE_UNRESTRICTED
+    # => [is_restricted]
 end
 
 #! Freezes the token with the given token ID.

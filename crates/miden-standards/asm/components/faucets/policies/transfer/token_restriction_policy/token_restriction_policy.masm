@@ -1,0 +1,6 @@
+# The MASM code of the token restriction policy account component.
+#
+# Exposes the `check_send_policy` and `check_burn_policy` procedures, which can be registered as
+# a send policy and a burn policy on a `TokenPolicyManager`, and installs the `restrictions` map.
+
+pub use {check_send_policy, check_burn_policy} from miden::standards::faucets::policies::transfer::token_restriction_policy
