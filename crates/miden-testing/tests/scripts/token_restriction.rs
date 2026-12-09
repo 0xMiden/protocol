@@ -3,7 +3,7 @@
 //! [`miden_standards::account::policies::TokenRestrictionPolicy`] send and burn policies.
 
 use miden_protocol::account::{Account, AccountBuilder, AccountId, AccountType};
-use miden_protocol::asset::{Asset, AssetClass, NonFungibleAsset, TokenSymbol};
+use miden_protocol::asset::{Asset, AssetClass, FungibleAsset, NonFungibleAsset, TokenSymbol};
 use miden_protocol::errors::MasmError;
 use miden_protocol::note::{Note, NoteTag};
 use miden_protocol::transaction::{ExecutedTransaction, RawOutputNote};
@@ -75,7 +75,7 @@ struct TestFaucet {
 
 impl TestFaucet {
     /// Builds the faucet with the token restriction send and burn policies, and issues a token for
-    /// each of the given seeds. The holder holds the issued tokens.
+    /// each of the given seeds. The holder holds the issued tokens and [`foreign_asset`].
     ///
     /// The notes returned by `setup_notes` for the tokens and the holder ID are committed to the
     /// chain, so the faucet and the holder can consume them in committed transactions.
@@ -118,6 +118,7 @@ impl TestFaucet {
         for token in tokens {
             holder.vault_mut().add_asset(token.into())?;
         }
+        holder.vault_mut().add_asset(foreign_asset())?;
         let holder_id = holder.id();
         builder.add_account(holder)?;
 
@@ -157,21 +158,30 @@ impl TestFaucet {
     }
 
     /// Executes a transaction in which the holder moves the `tokens` from its vault to a new note.
-    ///
-    /// Sealing the note invokes the faucet's send policy, so the faucet is a foreign account of
-    /// the transaction.
     async fn send(
         &self,
         tokens: &[NonFungibleAsset],
     ) -> anyhow::Result<Result<ExecutedTransaction, TransactionExecutorError>> {
-        let move_tokens: String = tokens
+        let assets: Vec<Asset> = tokens.iter().copied().map(Asset::from).collect();
+        self.send_assets(&assets).await
+    }
+
+    /// Executes a transaction in which the holder moves the `assets` from its vault to a new note,
+    /// in the given order.
+    ///
+    /// Sealing the note invokes the faucet's send policy, so the faucet is a foreign account of
+    /// the transaction.
+    async fn send_assets(
+        &self,
+        assets: &[Asset],
+    ) -> anyhow::Result<Result<ExecutedTransaction, TransactionExecutorError>> {
+        let move_tokens: String = assets
             .iter()
-            .map(|token| {
-                let token = Asset::from(*token);
+            .map(|asset| {
                 format!(
                     "push.{} push.{} dup.8 movdn.8 exec.util::move_asset_to_note\n",
-                    token.to_value_word(),
-                    token.to_id_word()
+                    asset.to_value_word(),
+                    asset.to_id_word()
                 )
             })
             .collect();
@@ -224,6 +234,11 @@ impl TestFaucet {
         let faucet = self.mock_chain.committed_account(self.faucet_id)?;
         Ok(TokenRestrictionStorage::get_restriction(faucet.storage(), token_id(token))?)
     }
+}
+
+/// Returns a fungible asset of another faucet, which the holder holds next to the tokens.
+fn foreign_asset() -> Asset {
+    FungibleAsset::mock(100)
 }
 
 /// Returns the token of the faucet derived from `seed`.
@@ -500,14 +515,22 @@ async fn private_note_cannot_dispatch_the_action() -> anyhow::Result<()> {
 // POLICY TESTS
 // ================================================================================================
 
-/// A note holding a frozen token cannot be created, also if it holds unrestricted tokens too.
-/// Tokens that are not frozen can be sent.
+/// A note holding a frozen token cannot be created, also if it holds unrestricted tokens or
+/// assets of other faucets too. Tokens that are not frozen can be sent. Assets of other faucets
+/// are not checked.
+///
+/// The tokens are indices into the faucet's tokens, of which the token at index 1 is frozen. The
+/// foreign asset is placed first in the note.
 #[rstest]
-#[case::unrestricted_token(&[0], true)]
-#[case::frozen_token(&[1], false)]
-#[case::frozen_token_among_unrestricted_tokens(&[0, 1, 2], false)]
+#[case::unrestricted_token(false, &[0], true)]
+#[case::unrestricted_tokens(false, &[0, 2], true)]
+#[case::frozen_token(false, &[1], false)]
+#[case::frozen_token_among_unrestricted_tokens(false, &[0, 1, 2], false)]
+#[case::foreign_asset_and_unrestricted_token(true, &[0], true)]
+#[case::foreign_asset_and_frozen_token(true, &[1], false)]
 #[tokio::test]
 async fn frozen_token_cannot_be_sent(
+    #[case] sends_foreign_asset: bool,
     #[case] sent_tokens: &[usize],
     #[case] is_accepted: bool,
 ) -> anyhow::Result<()> {
@@ -517,11 +540,18 @@ async fn frozen_token_cannot_be_sent(
         faucet.consume_and_commit(note).await?;
     }
 
-    let sent_tokens: Vec<_> = sent_tokens.iter().map(|index| tokens[*index]).collect();
-    let result = faucet.send(&sent_tokens).await?;
+    let sent_assets: Vec<Asset> = sends_foreign_asset
+        .then(foreign_asset)
+        .into_iter()
+        .chain(sent_tokens.iter().map(|index| tokens[*index].into()))
+        .collect();
+    let result = faucet.send_assets(&sent_assets).await?;
 
     if is_accepted {
-        result?;
+        let tx = result?;
+        let note_assets: Vec<Asset> =
+            tx.output_notes().get_note(0).assets().iter().copied().collect();
+        assert_eq!(note_assets, sent_assets, "the note should hold the assets in the sent order");
     } else {
         assert_transaction_executor_error!(
             result,
