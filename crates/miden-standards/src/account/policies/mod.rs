@@ -63,6 +63,10 @@ pub use transfer::{
     SupplyRestrictionManager,
     SupplyRestrictionPolicy,
     SupplyRestrictionStorage,
+    TokenRestriction,
+    TokenRestrictionError,
+    TokenRestrictionManager,
+    TokenRestrictionStorage,
     TransferAllowAll,
     TransferPolicyError,
 };

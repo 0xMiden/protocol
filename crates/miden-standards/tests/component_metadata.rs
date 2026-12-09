@@ -44,6 +44,7 @@ use miden_standards::account::policies::{
     SupplyRestrictionManager,
     SupplyRestrictionPolicy,
     TokenPolicyManager,
+    TokenRestrictionManager,
     TransferAllowAll,
 };
 use miden_standards::account::upgrade::UpgradeManager;
@@ -91,6 +92,7 @@ fn components() -> Vec<(&'static str, AccountComponentMetadata)> {
         (EncryptedAssetsIssuerKey::NAME, EncryptedAssetsIssuerKey::component_metadata()),
         (SupplyRestrictionManager::NAME, SupplyRestrictionManager::component_metadata()),
         (SupplyRestrictionPolicy::NAME, SupplyRestrictionPolicy::component_metadata()),
+        (TokenRestrictionManager::NAME, TokenRestrictionManager::component_metadata()),
         (BasicConstantFeePolicy::NAME, BasicConstantFeePolicy::component_metadata()),
         (ConstantFeeManager::NAME, ConstantFeeManager::component_metadata()),
         (CodeInspection::NAME, CodeInspection::component_metadata()),
