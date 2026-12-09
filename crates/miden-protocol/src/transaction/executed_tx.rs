@@ -26,9 +26,12 @@ use crate::transaction::{TransactionCodePatch, TransactionInputs};
 /// - It contains a complete description of the effects of the transaction. Specifically, it
 ///   contains all output notes created as the result of the transaction and describes all the
 ///   changes made to the involved account (i.e., the account delta).
-/// - It contains all the information required to re-execute and prove the transaction in a
-///   stateless manner. This includes all public transaction inputs and the data the host loaded
-///   lazily while executing the transaction (see [`TransactionInputs`]).
+/// - It contains the [`TransactionInputs`] with all the data required to re-execute the transaction
+///   in a stateless manner. This includes all public transaction inputs and the data the host
+///   loaded lazily while executing the transaction.
+///
+/// It cannot be proven without re-execution. A [`ProvableTransaction`](super::ProvableTransaction)
+/// additionally carries the execution witness that proving needs.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExecutedTransaction {
     id: TransactionId,

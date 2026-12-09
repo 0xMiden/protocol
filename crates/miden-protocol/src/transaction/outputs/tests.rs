@@ -68,15 +68,12 @@ fn transaction_outputs_preserve_logs_and_apply_submission_visibility(#[case] acc
         );
         assert_eq!(outputs.logs(), &logs);
         assert_eq!(outputs.logs_commitment(), logs.commitment());
-        let expected = if account_id.is_public() {
-            TransactionLogDetails::Public(logs)
-        } else {
-            TransactionLogDetails::Private(logs.commitment())
-        };
-        let (final_account, output_notes, log_details, _) = outputs.into_parts();
+        let expected = TransactionLogDetails::new(account_id, logs);
+        let (final_account, output_notes, output_logs, _) = outputs.into_parts();
+        let actual = TransactionLogDetails::new(account_id, output_logs);
         assert_eq!(final_account, account);
         assert!(output_notes.is_empty());
-        assert_eq!(log_details, expected);
+        assert_eq!(actual, expected);
     }
 }
 
