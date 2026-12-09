@@ -1,0 +1,12 @@
+# Authority-gated token restriction component.
+#
+# Installs the `restrictions` storage map (defined by the `token_restriction` primitive) and
+# re-exports `freeze` and `unfreeze` from
+# `miden::standards::faucets::policies::transfer::token_restriction::manager`, which wrap the
+# underlying `Invocation: exec` helpers with `authority::assert_authorized`.
+#
+# Pair with the [`Authority`] component (which provides the mode-aware auth dispatch) and the
+# non-fungible faucet component (whose asset-status registry `freeze` reads).
+
+pub use {freeze} from miden::standards::faucets::policies::transfer::token_restriction::manager
+pub use {unfreeze} from miden::standards::faucets::policies::transfer::token_restriction::manager

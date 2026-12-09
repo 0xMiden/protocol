@@ -26,6 +26,7 @@ mod blocklist;
 mod encrypted_assets;
 mod supply_restriction;
 mod supply_restriction_policy;
+mod token_restriction;
 
 pub use allow_all::TransferAllowAll;
 pub use allowlist::{AllowlistManager, AllowlistStorage};
@@ -39,6 +40,12 @@ pub use supply_restriction::{
     SupplyRestrictionStorage,
 };
 pub use supply_restriction_policy::SupplyRestrictionPolicy;
+pub use token_restriction::{
+    TokenRestriction,
+    TokenRestrictionError,
+    TokenRestrictionManager,
+    TokenRestrictionStorage,
+};
 
 // TRANSFER POLICY ERROR
 // ================================================================================================

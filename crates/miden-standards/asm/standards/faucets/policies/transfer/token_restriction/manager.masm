@@ -1,0 +1,61 @@
+# miden::standards::faucets::policies::transfer::token_restriction::manager
+#
+# Authority-gated token restriction administration. Wraps the helpers from
+# `miden::standards::faucets::policies::transfer::token_restriction` with the account-wide
+# `Authority` component.
+#
+# Companion components required on the faucet:
+# - `Authority`.
+# - `NonFungibleFaucet`.
+
+use {TokenId} from miden::standards::faucets::non_fungible
+use miden::standards::access::authority
+use miden::standards::faucets::policies::transfer::token_restriction
+
+# PUBLIC INTERFACE
+# ================================================================================================
+
+#! Freezes the token with the given token ID.
+#!
+#! Inputs:  [token_id_suffix, token_id_prefix, pad(14)]
+#! Outputs: [pad(16)]
+#!
+#! Where:
+#! - token_id_suffix, token_id_prefix are the first two elements of the asset value.
+#!
+#! Panics if:
+#! - the caller is not authorized per the installed `Authority` component.
+#! - the token ID is not in the issued state.
+#! - the token is already restricted.
+#!
+#! Invocation: call
+@account_procedure
+pub proc freeze(token_id: TokenId)
+    exec.authority::assert_authorized
+    # => [token_id_suffix, token_id_prefix, pad(14)]
+
+    exec.token_restriction::freeze
+    # => [pad(16)]
+end
+
+#! Unfreezes the frozen token with the given token ID.
+#!
+#! Inputs:  [token_id_suffix, token_id_prefix, pad(14)]
+#! Outputs: [pad(16)]
+#!
+#! Where:
+#! - token_id_suffix, token_id_prefix are the first two elements of the asset value.
+#!
+#! Panics if:
+#! - the caller is not authorized per the installed `Authority` component.
+#! - the token is not frozen.
+#!
+#! Invocation: call
+@account_procedure
+pub proc unfreeze(token_id: TokenId)
+    exec.authority::assert_authorized
+    # => [token_id_suffix, token_id_prefix, pad(14)]
+
+    exec.token_restriction::unfreeze
+    # => [pad(16)]
+end
