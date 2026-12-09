@@ -2,9 +2,14 @@ use alloc::vec;
 
 use miden_protocol::Word;
 use miden_protocol::account::AccountUpdateDetails;
-use miden_protocol::block::code_tree::CodePatch;
-use miden_protocol::block::{BlockAccountUpdate, BlockBody, BlockHeader};
-use miden_protocol::transaction::{InputNotes, OrderedTransactionHeaders, TransactionHeader};
+use miden_protocol::batch::BatchCodePatch;
+use miden_protocol::block::{BlockAccountUpdate, BlockBody, BlockCodePatch, BlockHeader};
+use miden_protocol::transaction::{
+    InputNotes,
+    OrderedTransactionHeaders,
+    TransactionCodePatch,
+    TransactionHeader,
+};
 use prost::Message;
 
 use crate::decoded::account::test_utils::private_account_id;
@@ -21,7 +26,7 @@ fn block_body_and_transaction_header_roundtrip() {
         InputNotes::default(),
         vec![],
         Default::default(),
-        CodePatch::default().commitment(),
+        TransactionCodePatch::default().commitment(),
     )
     .unwrap();
     let account_update = BlockAccountUpdate::new(
@@ -36,6 +41,8 @@ fn block_body_and_transaction_header_roundtrip() {
         vec![],
         vec![OrderedTransactionHeaders::new_unchecked(vec![transaction])],
         Default::default(),
+        BlockCodePatch::merge([&BatchCodePatch::merge([&TransactionCodePatch::mock()]).unwrap()])
+            .unwrap(),
     )
     .unwrap();
 

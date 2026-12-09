@@ -60,16 +60,16 @@ fn bench_transaction(b: &mut Bencher<'_>, scenario: ExecutionBenchmark, phase: P
                     .await
                     .expect("failed to build mock transaction");
                 let start = Instant::now();
-                let executed = mock_tx.execute().await.expect("execute failed");
+                let provable = mock_tx.execute_provable().await.expect("execute failed");
                 if phase == Phase::Execute {
                     total += start.elapsed();
-                    black_box(executed);
+                    black_box(provable);
                     continue;
                 }
 
-                let expected_id = executed.id();
+                let expected_id = provable.executed_transaction().id();
                 let proven = black_box(
-                    LocalTransactionProver::default().prove(executed).expect("prove failed"),
+                    LocalTransactionProver::default().prove(provable).expect("prove failed"),
                 );
                 total += start.elapsed();
 

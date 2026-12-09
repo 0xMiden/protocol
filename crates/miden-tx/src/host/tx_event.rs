@@ -18,6 +18,7 @@ use miden_protocol::account::{
 };
 use miden_protocol::asset::{Asset, AssetId, AssetVault};
 use miden_protocol::block::account_tree::AccountIdKey;
+use miden_protocol::code::ProcedureRoot;
 use miden_protocol::note::{
     NoteAttachment,
     NoteAttachmentContent,
@@ -25,7 +26,7 @@ use miden_protocol::note::{
     NoteId,
     NoteRecipient,
     NoteScript,
-    NoteStorage,
+    NoteScriptRoot,
     NoteTag,
     NoteType,
     PartialNoteMetadata,
@@ -41,6 +42,7 @@ use miden_protocol::transaction::{
 use miden_protocol::utils::FeltSliceExt;
 use miden_protocol::vm::EventId;
 use miden_protocol::{Felt, Word};
+use miden_standards::note::StandardNote;
 
 use crate::host::{TransactionBaseHost, TransactionKernelProcess};
 use crate::{LinkMap, TransactionKernelError};
@@ -148,7 +150,7 @@ pub(crate) enum TransactionEvent {
         note_idx: usize,
         /// The note metadata extracted from the stack.
         metadata: PartialNoteMetadata,
-        /// The recipient data extracted from the advice inputs.
+        /// The recipient data extracted from the advice inputs and the expected output notes.
         recipient_data: RecipientData,
     },
 
@@ -164,6 +166,16 @@ pub(crate) enum TransactionEvent {
         note_idx: usize,
         /// The attachment that is appended to the output note.
         attachment: NoteAttachment,
+    },
+
+    /// The kernel requests the procedure roots of the code patch.
+    CodePatchBeforeLoaded,
+
+    /// The kernel requests the code witness of a top-level procedure root that the code patch
+    /// does not create.
+    CodePatchBeforeWitnessVerified {
+        /// The top-level procedure root.
+        procedure_root: ProcedureRoot,
     },
 
     /// A lookup that resolves an input note ID to its index through the advice provider.
@@ -476,18 +488,19 @@ impl TransactionEvent {
                     let (note_storage, script_root, serial_num) =
                         process.read_note_recipient_info_from_adv_map(recipient_digest)?;
 
-                    let note_script = process
-                        .advice_provider()
-                        .get_mapped_values(&script_root)
-                        .map(|script_elements| {
-                            NoteScript::try_from_elements(script_elements).map_err(|source| {
-                                TransactionKernelError::MalformedNoteScript {
-                                    script_elements: script_elements.to_vec(),
-                                    source,
-                                }
-                            })
+                    let script_root = NoteScriptRoot::from_raw(script_root);
+
+                    // The script of a public note is a reference to its root, because the code
+                    // patch publishes its code. The code of a private note is not guaranteed to be
+                    // in the code registry, so it gets the full script if one is available.
+                    let note_script = if metadata.is_public() {
+                        Some(NoteScript::from_root(script_root))
+                    } else {
+                        base_host.expected_output_note_script(script_root).cloned().or_else(|| {
+                            StandardNote::from_script_root(script_root)
+                                .map(|standard_note| standard_note.script())
                         })
-                        .transpose()?;
+                    };
 
                     match note_script {
                         Some(note_script) => {
@@ -503,12 +516,7 @@ impl TransactionEvent {
 
                             RecipientData::Recipient(recipient)
                         },
-                        None => RecipientData::ScriptMissing {
-                            recipient_digest,
-                            serial_num,
-                            script_root,
-                            note_storage,
-                        },
+                        None => RecipientData::Digest(recipient_digest),
                     }
                 } else {
                     RecipientData::Digest(recipient_digest)
@@ -556,6 +564,16 @@ impl TransactionEvent {
                 )?;
 
                 Some(TransactionEvent::NoteBeforeAddAttachment { note_idx, attachment })
+            },
+
+            TransactionEventId::CodePatchBeforeLoaded => {
+                Some(TransactionEvent::CodePatchBeforeLoaded)
+            },
+
+            TransactionEventId::CodePatchBeforeWitnessVerified => {
+                // Expected stack state: [event, PROC_ROOT]
+                let procedure_root = ProcedureRoot::from_raw(process.get_stack_word(1));
+                Some(TransactionEvent::CodePatchBeforeWitnessVerified { procedure_root })
             },
 
             TransactionEventId::InputNoteIndexLookup => {
@@ -731,13 +749,6 @@ pub(crate) enum RecipientData {
     Digest(Word),
     /// The full [`NoteRecipient`] is available.
     Recipient(NoteRecipient),
-    /// Everything but the note script is available.
-    ScriptMissing {
-        recipient_digest: Word,
-        serial_num: Word,
-        script_root: Word,
-        note_storage: NoteStorage,
-    },
 }
 
 // IES SEAL REQUEST
@@ -890,7 +901,8 @@ fn on_account_storage_map_item_accessed<'store, STORE>(
 ///         [version, metadata, user_param0, user_param1],
 ///         [user_param2, user_param3, user_param4, user_param5],
 ///         ACCOUNT_DELTA_COMMITMENT, INPUT_NOTES_COMMITMENT,
-///         OUTPUT_NOTES_COMMITMENT, BLOCK_COMMITMENT, LOGS_COMMITMENT
+///         OUTPUT_NOTES_COMMITMENT, CODE_PATCH_COMMITMENT,
+///         BLOCK_COMMITMENT, LOGS_COMMITMENT
 ///     ]
 /// }
 /// ```
@@ -915,8 +927,9 @@ fn extract_tx_summary<'store, STORE>(
     let account_delta_commitment = extract_word(commitments, 8);
     let input_notes_commitment = extract_word(commitments, 12);
     let output_notes_commitment = extract_word(commitments, 16);
-    let block_commitment = extract_word(commitments, 20);
-    let logs_commitment = extract_word(commitments, 24);
+    let code_patch_commitment = extract_word(commitments, 20);
+    let block_commitment = extract_word(commitments, 24);
+    let logs_commitment = extract_word(commitments, 28);
 
     // Validate the metadata against the kernel state so that a summary preimage carrying
     // fabricated values is rejected rather than presented to the signer.
@@ -941,6 +954,7 @@ fn extract_tx_summary<'store, STORE>(
         account_delta_commitment,
         input_notes_commitment,
         output_notes_commitment,
+        code_patch_commitment,
         metadata,
         block_commitment,
         user_params,

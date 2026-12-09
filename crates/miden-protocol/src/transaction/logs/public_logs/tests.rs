@@ -1,8 +1,7 @@
 use super::*;
 use crate::Word;
-use crate::batch::{BatchId, OrderedBatches, ProvenBatch};
-use crate::block::code_tree::CodePatch;
-use crate::block::{BlockBody, BlockHeader};
+use crate::batch::{BatchCodePatch, BatchId, OrderedBatches, ProvenBatch};
+use crate::block::{BlockBody, BlockCodePatch, BlockHeader};
 use crate::errors::ProvenBatchError;
 use crate::testing::account_id::{
     ACCOUNT_ID_PRIVATE_SENDER,
@@ -12,6 +11,7 @@ use crate::testing::dummy_execution_proof;
 use crate::transaction::{
     InputNotes,
     OrderedTransactionHeaders,
+    TransactionCodePatch,
     TransactionHeader,
     TransactionLog,
 };
@@ -30,7 +30,7 @@ fn header(seed: u32, public: bool, logs: &TransactionLogs) -> TransactionHeader 
         InputNotes::default(),
         vec![],
         logs.commitment(),
-        CodePatch::default().commitment(),
+        TransactionCodePatch::default().commitment(),
     )
     .unwrap()
 }
@@ -64,6 +64,7 @@ fn batch(headers: OrderedTransactionHeaders) -> ProvenBatch {
         1.into(),
         headers,
         logs,
+        BatchCodePatch::default(),
         dummy_execution_proof(),
     )
     .unwrap()
@@ -144,7 +145,8 @@ fn block_body_preserves_public_logs() {
     ]);
     let expected = vec![(public.id(), logs), (empty.id(), TransactionLogs::default())];
     let (headers, logs) = batches.into_transactions_and_logs();
-    let body = BlockBody::new(vec![], vec![], vec![], headers, logs).unwrap();
+    let body =
+        BlockBody::new(vec![], vec![], vec![], headers, logs, BlockCodePatch::default()).unwrap();
     assert_eq!(body.public_logs().entries(), expected);
     assert_eq!(body.transactions().len(), 2);
     assert_eq!(body.transactions()[0].as_slice().len(), 1);
@@ -197,6 +199,7 @@ fn checked_batch(
         reference.block_num() + 2,
         headers,
         public_logs,
+        BatchCodePatch::default(),
         dummy_execution_proof(),
     )
 }
@@ -213,7 +216,8 @@ fn public_logs_enforce_word_limit(#[case] count: usize) {
     let logs = PublicTransactionLogs { entries };
     let batch_result =
         checked_batch(&BlockHeader::mock(0, None, None, &[]), headers.clone(), logs.clone());
-    let body_result = BlockBody::new(vec![], vec![], vec![], vec![headers], logs);
+    let body_result =
+        BlockBody::new(vec![], vec![], vec![], vec![headers], logs, BlockCodePatch::default());
     if count == PUBLIC_WORD_LIMIT {
         result.unwrap();
         batch_result.unwrap();
@@ -288,7 +292,15 @@ fn embedded_logs_preserve_commitments() {
     let second = headers(vec![header(3, true, &TransactionLogs::default())]);
     let batches = OrderedBatches::new(vec![batch(first), batch(second)]);
     let (transactions, public_logs) = batches.clone().into_transactions_and_logs();
-    let body = BlockBody::new(vec![], vec![], vec![], transactions, public_logs).unwrap();
+    let body = BlockBody::new(
+        vec![],
+        vec![],
+        vec![],
+        transactions,
+        public_logs,
+        BlockCodePatch::default(),
+    )
+    .unwrap();
     assert_eq!(body.compute_batches_commitment().as_word(), batches.to_commitment());
     let mut rng = ChaCha20Rng::from_seed([42; 32]);
     let key = SigningKey::with_rng(&mut rng);
@@ -326,14 +338,14 @@ fn embedded_logs_preserve_commitments() {
     assert_eq!(
         actual,
         [
-            "0x5cb11cdf0528ab43fe5cfc63f253f25d74ecfd96ba57c91153ac69f7a8d05537",
-            "0x577957de0466922e904be7c499f102753cc512f549fa32394bcc6099bffdde28",
-            "0x10dd664b01772b32621cd6e9adca4e26141f2690fcc06b093686abd68f9ea120",
-            "0x72f293a93540767ab12e7d14197b861573a2b3be6eebc67ddea25bf579e4ad22",
-            "0x8779856e29b6624ce7ca1cd4570a8b7876c837a431d99761d8f5beb30923da78",
-            "0x5a551ff4c9ab413e0f9be3ba505bfa4911f50b10e955b43e15a9384fcb11a056",
-            "0xa6fb10de85ebaa199561ac156e2dbc38858227ad5eea9a1eafc4dd0854c43f5b",
-            "0x9d24785ce627cb2240ea5656cb580666d6d3186fdf59fc5aeac81ced2d372255"
+            "0xfca79a222b3ac022241037c2a9899d041b1e0ba0a6dc29292e13d00bbdb01d17",
+            "0x4c61f33a964f6563f00484787814f77e20ed435ca8578807e36debca4325c357",
+            "0xf3c5358a53e6cd1dbbe59b9689dac1575040d5aa6ac3d679b997cb955cc04c5c",
+            "0x4cb7dbf1a093aa1a1deff4bb68fd9e1a8aa639e50376475fdba9431b828e1937",
+            "0x91a95c19ca259c49ce76ed717f31457310ec2110fa851f6ed1c5d96069e7f32b",
+            "0x677a39c1f1c8901f408cb3e45a0d6f17717c827b865ec649d0a4aff7908e9741",
+            "0x2fe7f07ef1677c02b865d15eeeb5ba7d32ca9e99a4cb8c405991d625285a0f00",
+            "0x8048b650e3cd0e21b9624f888aa206419fb0de52601871218fa40ada9a581a45"
         ]
     );
 }
@@ -388,6 +400,7 @@ fn block_rejects_combined_public_logs_over_budget(#[case] count: usize) {
         reference,
         chain,
         [(id, tree.open(id))].into(),
+        Default::default(),
         Default::default(),
         Default::default(),
     );
@@ -451,7 +464,7 @@ fn block_rejects_transaction_repeated_across_distinct_batches(#[case] public: bo
             InputNotes::default(),
             vec![],
             logs.commitment(),
-            CodePatch::default().commitment(),
+            TransactionCodePatch::default().commitment(),
         )
         .unwrap()
     };
@@ -483,6 +496,7 @@ fn block_rejects_transaction_repeated_across_distinct_batches(#[case] public: bo
             2.into(),
             headers,
             logs,
+            BatchCodePatch::default(),
             dummy_execution_proof(),
         )
         .unwrap()
@@ -494,6 +508,7 @@ fn block_rejects_transaction_repeated_across_distinct_batches(#[case] public: bo
     let inputs = BlockInputs::new(
         reference,
         chain,
+        Default::default(),
         Default::default(),
         Default::default(),
         Default::default(),

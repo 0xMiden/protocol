@@ -34,7 +34,7 @@ use miden_protocol::testing::account_id::{
     ACCOUNT_ID_PUBLIC_FUNGIBLE_FAUCET,
     ACCOUNT_ID_REGULAR_PUBLIC_ACCOUNT_IMMUTABLE_CODE,
 };
-use miden_protocol::transaction::{ExecutedTransaction, OutputNote, RawOutputNote};
+use miden_protocol::transaction::{OutputNote, ProvableTransaction, RawOutputNote};
 use miden_protocol::utils::FeltSliceExt;
 use miden_protocol::{Felt, Word};
 use miden_standards::account::access::{Authority, Pausable};
@@ -116,7 +116,8 @@ async fn issuer_recomputes_note_id_and_nullifier_from_attachment(
     let (note, result) =
         send_note(NoteType::Private, other_assets, issuer_key_slots(), RecipientPreimage::Expected)
             .await?;
-    let executed_tx = result?;
+    let provable_tx = result?;
+    let executed_tx = provable_tx.executed_transaction();
     assert_eq!(
         executed_tx.expiration_block_num(),
         executed_tx.block_header().block_num() + DEFAULT_EXPIRATION_BLOCK_DELTA
@@ -127,7 +128,7 @@ async fn issuer_recomputes_note_id_and_nullifier_from_attachment(
     };
     let nullifier = full_note.nullifier();
 
-    let proven_tx = LocalTransactionProver::default().prove(executed_tx)?;
+    let proven_tx = LocalTransactionProver::default().prove(provable_tx)?;
     let OutputNote::Private(output_note) = proven_tx.output_notes().get_note(0) else {
         anyhow::bail!("output note should be private");
     };
@@ -156,9 +157,9 @@ async fn public_note_gets_no_encrypted_assets_attachment() -> anyhow::Result<()>
     let (note, result) =
         send_note(NoteType::Public, Vec::new(), issuer_key_slots(), RecipientPreimage::Expected)
             .await?;
-    let executed_tx = result?;
+    let provable_tx = result?;
 
-    let output_note = executed_tx.output_notes().get_note(0);
+    let output_note = provable_tx.executed_transaction().output_notes().get_note(0);
     assert!(output_note.attachments().is_empty());
     assert_eq!(output_note.id(), note.id());
 
@@ -243,8 +244,8 @@ async fn issuer_keeps_only_the_attachment_that_describes_the_note() -> anyhow::R
         RecipientPreimage::Expected,
     )
     .await?;
-    let executed_tx = result?;
-    let output_note = executed_tx.output_notes().get_note(0);
+    let provable_tx = result?;
+    let output_note = provable_tx.executed_transaction().output_notes().get_note(0);
     assert_eq!(output_note.attachments().get(0), Some(&decoy));
 
     let plaintext = EncryptedAssetsAttachment::decrypt_and_verify_note(
@@ -334,7 +335,7 @@ async fn send_note(
     other_assets: Vec<Asset>,
     issuer_key_slots: [StorageSlot; 2],
     recipient_preimage: RecipientPreimage,
-) -> anyhow::Result<(Note, Result<ExecutedTransaction, TransactionExecutorError>)> {
+) -> anyhow::Result<(Note, Result<ProvableTransaction, TransactionExecutorError>)> {
     send_note_with_attachments(
         note_type,
         other_assets,
@@ -353,7 +354,7 @@ async fn send_note_with_attachments(
     creator_attachments: Vec<NoteAttachment>,
     issuer_key_slots: [StorageSlot; 2],
     recipient_preimage: RecipientPreimage,
-) -> anyhow::Result<(Note, Result<ExecutedTransaction, TransactionExecutorError>)> {
+) -> anyhow::Result<(Note, Result<ProvableTransaction, TransactionExecutorError>)> {
     let mut builder = MockChain::builder();
     let faucet = add_issuing_faucet(&mut builder, issuer_key_slots)?;
     let assets = core::iter::once(FungibleAsset::new(faucet.id(), 100)?.into())
@@ -409,7 +410,7 @@ async fn send_note_with_attachments(
                 );
         },
     }
-    let result = tx_builder.build()?.execute().await;
+    let result = tx_builder.build()?.execute_provable().await;
 
     Ok((note, result))
 }

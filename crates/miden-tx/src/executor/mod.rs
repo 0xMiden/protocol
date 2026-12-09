@@ -1,8 +1,9 @@
 use alloc::boxed::Box;
 use alloc::collections::BTreeSet;
 use alloc::sync::Arc;
+use core::marker::PhantomData;
 
-use miden_processor::advice::AdviceInputs;
+use miden_processor::advice::{AdviceInputs, AdviceProvider};
 use miden_processor::{
     ExecutionError,
     PackageSourceDebugContext,
@@ -16,18 +17,18 @@ use miden_protocol::assembly::DefaultSourceManager;
 use miden_protocol::assembly::debuginfo::SourceManagerSync;
 use miden_protocol::asset::{Asset, AssetId};
 use miden_protocol::block::BlockNumber;
-use miden_protocol::block::code_tree::CodePatch;
 use miden_protocol::transaction::{
     AccountInputs,
     ExecutedTransaction,
     InputNote,
     InputNotes,
+    ProvableTransaction,
     TransactionArgs,
     TransactionInputs,
     TransactionKernel,
     TransactionScript,
 };
-use miden_protocol::vm::StackOutputs;
+use miden_protocol::vm::{PackageDebugInfo, StackOutputs};
 use miden_protocol::{Felt, MAX_TX_EXECUTION_CYCLES, MIN_TX_EXECUTION_CYCLES};
 
 use super::TransactionExecutorError;
@@ -53,6 +54,9 @@ pub use notes_checker::{
     SuccessfulNote,
 };
 
+mod program_executor;
+pub use program_executor::{DefaultProgramExecutor, ProgramExecutor};
+
 // TRANSACTION EXECUTOR
 // ================================================================================================
 
@@ -65,11 +69,18 @@ pub use notes_checker::{
 /// The transaction executor uses dynamic dispatch with trait objects for the [DataStore] and
 /// [TransactionAuthenticator], allowing it to be used with different backend implementations.
 /// At the moment of execution, the [DataStore] is expected to provide all required MAST nodes.
-pub struct TransactionExecutor<'store, 'auth, STORE: 'store, AUTH: 'auth> {
+pub struct TransactionExecutor<
+    'store,
+    'auth,
+    STORE: 'store,
+    AUTH: 'auth,
+    EXEC: ProgramExecutor = DefaultProgramExecutor,
+> {
     data_store: &'store STORE,
     authenticator: Option<&'auth AUTH>,
     source_manager: Arc<dyn SourceManagerSync>,
     exec_options: ExecutionOptions,
+    _executor: PhantomData<EXEC>,
 }
 
 impl<'store, 'auth, STORE, AUTH> TransactionExecutor<'store, 'auth, STORE, AUTH>
@@ -85,7 +96,8 @@ where
     /// The created executor will not have the authenticator or source manager set, and tracing and
     /// debug mode will be turned off.
     ///
-    /// The executor uses [`Processor`] for program execution.
+    /// The executor uses [`DefaultProgramExecutor`] for program execution. Use
+    /// [`with_program_executor`](Self::with_program_executor) to supply another engine.
     pub fn new(data_store: &'store STORE) -> Self {
         const _: () = assert!(MIN_TX_EXECUTION_CYCLES <= MAX_TX_EXECUTION_CYCLES);
         Self {
@@ -98,15 +110,32 @@ where
                 ExecutionOptions::DEFAULT_CORE_TRACE_FRAGMENT_SIZE,
             )
             .expect("Must not fail while max cycles is more than min trace length"),
+            _executor: PhantomData,
         }
     }
 }
 
-impl<'store, 'auth, STORE, AUTH> TransactionExecutor<'store, 'auth, STORE, AUTH>
+impl<'store, 'auth, STORE, AUTH, EXEC> TransactionExecutor<'store, 'auth, STORE, AUTH, EXEC>
 where
     STORE: DataStore + 'store + Sync,
     AUTH: TransactionAuthenticator + 'auth + Sync,
+    EXEC: ProgramExecutor,
 {
+    /// Replaces the program executor while preserving the transaction executor configuration.
+    ///
+    /// The selected engine runs transaction programs, view scripts, and note consumption checks.
+    pub fn with_program_executor<EXEC2: ProgramExecutor>(
+        self,
+    ) -> TransactionExecutor<'store, 'auth, STORE, AUTH, EXEC2> {
+        TransactionExecutor {
+            data_store: self.data_store,
+            authenticator: self.authenticator,
+            source_manager: self.source_manager,
+            exec_options: self.exec_options,
+            _executor: PhantomData,
+        }
+    }
+
     /// Adds the specified [TransactionAuthenticator] to the executor and returns the resulting
     /// executor.
     ///
@@ -162,6 +191,10 @@ where
     /// provided `notes` were created. Then, it executes the transaction program and creates an
     /// [`ExecutedTransaction`].
     ///
+    /// The transaction is executed without recording an execution witness, so it cannot be proven.
+    /// Use [`execute_provable_transaction`](TransactionExecutor::execute_provable_transaction) to
+    /// execute a transaction for proving.
+    ///
     /// # Errors:
     ///
     /// Returns an error if:
@@ -176,35 +209,26 @@ where
         notes: InputNotes<InputNote>,
         tx_args: TransactionArgs,
     ) -> Result<ExecutedTransaction, TransactionExecutorError> {
-        let tx_inputs = self.prepare_tx_inputs(account_id, block_ref, notes, tx_args).await?;
-
-        let (mut host, stack_inputs, advice_inputs) = self.prepare_transaction(&tx_inputs).await?;
+        let (tx_inputs, mut host, stack_inputs, advice_inputs) =
+            self.prepare_execution(account_id, block_ref, notes, tx_args).await?;
 
         // Use the package-debug execution API even when the embedded release kernel has no debug
         // sections. This enables package-owned debug info for dynamically loaded scripts.
         let program = TransactionKernel::main();
-        let kernel_debug_info = TransactionKernel::main_debug_info();
-        let debug_info = kernel_debug_info.as_deref().cloned().unwrap_or_default();
-        let output = Processor::new(&program)
-            .with_stack_inputs(stack_inputs)
-            .with_advice(advice_inputs)
-            .with_options(self.exec_options.clone())
-            .with_source_context(Some(PackageSourceDebugContext::new_optional(
-                &debug_info,
-                TransactionKernel::main_entrypoint_source_node(),
-            )))
-            .execute()
-            .run(&mut host)
-            .await
-            .map_err(map_execution_error)?;
-        let stack_outputs = output.stack;
-        let advice_provider = output.advice;
+        let debug_info = kernel_main_debug_info();
+        let output = EXEC::execute(
+            &program,
+            stack_inputs,
+            advice_inputs,
+            self.exec_options.clone(),
+            Some(kernel_main_source_context(&debug_info)),
+            &mut host,
+        )
+        .map_err(map_execution_error)?
+        .await
+        .map_err(map_execution_error)?;
 
-        // The final advice is only needed to parse the transaction outputs.
-        let (_stack, advice_map, merkle_store) = advice_provider.into_parts();
-        let final_advice_inputs = AdviceInputs::from(advice_map).with_merkle_store(merkle_store);
-
-        build_executed_transaction(final_advice_inputs, tx_inputs, stack_outputs, host)
+        build_executed_transaction(output.advice, tx_inputs, output.stack, host)
     }
 
     // SCRIPT EXECUTION
@@ -236,18 +260,20 @@ where
         let program = TransactionKernel::tx_script_main();
         let kernel_debug_info = TransactionKernel::tx_script_main_debug_info();
         let debug_info = kernel_debug_info.as_deref().cloned().unwrap_or_default();
-        let output = Processor::new(&program)
-            .with_stack_inputs(stack_inputs)
-            .with_advice(advice_inputs)
-            .with_options(self.exec_options.clone())
-            .with_source_context(Some(PackageSourceDebugContext::new_optional(
+        let output = EXEC::execute(
+            &program,
+            stack_inputs,
+            advice_inputs,
+            self.exec_options.clone(),
+            Some(PackageSourceDebugContext::new_optional(
                 &debug_info,
                 TransactionKernel::tx_script_main_entrypoint_source_node(),
-            )))
-            .execute()
-            .run(&mut host)
-            .await
-            .map_err(TransactionExecutorError::TransactionProgramExecutionFailed)?;
+            )),
+            &mut host,
+        )
+        .map_err(TransactionExecutorError::TransactionProgramExecutionFailed)?
+        .await
+        .map_err(TransactionExecutorError::TransactionProgramExecutionFailed)?;
         let stack_outputs = output.stack;
 
         Ok(*stack_outputs)
@@ -255,6 +281,28 @@ where
 
     // HELPER METHODS
     // --------------------------------------------------------------------------------------------
+
+    /// Prepares the transaction inputs, the host and the kernel inputs for executing a transaction.
+    async fn prepare_execution(
+        &self,
+        account_id: AccountId,
+        block_ref: BlockNumber,
+        notes: InputNotes<InputNote>,
+        tx_args: TransactionArgs,
+    ) -> Result<
+        (
+            TransactionInputs,
+            TransactionExecutorHost<'store, 'auth, STORE, AUTH>,
+            StackInputs,
+            AdviceInputs,
+        ),
+        TransactionExecutorError,
+    > {
+        let tx_inputs = self.prepare_tx_inputs(account_id, block_ref, notes, tx_args).await?;
+        let (host, stack_inputs, advice_inputs) = self.prepare_transaction(&tx_inputs).await?;
+
+        Ok((tx_inputs, host, stack_inputs, advice_inputs))
+    }
 
     // Validates input notes and account inputs after retrieving transaction inputs from the store.
     //
@@ -346,6 +394,8 @@ where
             self.authenticator,
             tx_inputs.block_header().block_num(),
             tx_inputs.collect_block_commitments(),
+            tx_inputs.block_header().code_tree_root(),
+            tx_inputs.tx_args().output_note_recipients().to_vec(),
             self.source_manager.clone(),
             tx_inputs.tx_args().ies_seal_seed().cloned(),
         )
@@ -357,26 +407,105 @@ where
     }
 }
 
+impl<'store, 'auth, STORE, AUTH>
+    TransactionExecutor<'store, 'auth, STORE, AUTH, DefaultProgramExecutor>
+where
+    STORE: DataStore + 'store + Sync,
+    AUTH: TransactionAuthenticator + 'auth + Sync,
+{
+    // PROVABLE TRANSACTION EXECUTION
+    // --------------------------------------------------------------------------------------------
+
+    /// Prepares and executes a transaction like
+    /// [`execute_transaction`](TransactionExecutor::execute_transaction) and records the execution
+    /// witness, so that the transaction can be proven without re-executing it.
+    ///
+    /// Only the VM's processor can record an execution witness. This method is therefore not
+    /// available on executors with a custom [`ProgramExecutor`], which would otherwise be bypassed
+    /// silently.
+    ///
+    /// # Errors:
+    ///
+    /// Returns an error if [`execute_transaction`](TransactionExecutor::execute_transaction) would
+    /// return an error.
+    pub async fn execute_provable_transaction(
+        &self,
+        account_id: AccountId,
+        block_ref: BlockNumber,
+        notes: InputNotes<InputNote>,
+        tx_args: TransactionArgs,
+    ) -> Result<ProvableTransaction, TransactionExecutorError> {
+        let (tx_inputs, mut host, stack_inputs, advice_inputs) =
+            self.prepare_execution(account_id, block_ref, notes, tx_args).await?;
+
+        let program = TransactionKernel::main();
+        let debug_info = kernel_main_debug_info();
+        let output = Processor::new(&program)
+            .with_stack_inputs(stack_inputs)
+            .with_advice(advice_inputs)
+            .with_options(self.exec_options.clone())
+            .with_source_context(Some(kernel_main_source_context(&debug_info)))
+            .record_witness()
+            .run(&mut host)
+            .await
+            .map_err(map_execution_error)?;
+
+        let executed_tx = build_executed_transaction(
+            output.advice,
+            tx_inputs,
+            *output.claim.stack_outputs(),
+            host,
+        )?;
+
+        // The witness was recorded by the execution that produced the executed transaction.
+        Ok(ProvableTransaction::new_unchecked(executed_tx, output.witness))
+    }
+}
+
 // HELPER FUNCTIONS
 // ================================================================================================
 
+/// Returns the debug information of the transaction kernel executable program, or empty debug
+/// information if the embedded kernel has none.
+fn kernel_main_debug_info() -> PackageDebugInfo {
+    TransactionKernel::main_debug_info().as_deref().cloned().unwrap_or_default()
+}
+
+/// Returns the source context for executing the transaction kernel executable program.
+fn kernel_main_source_context(debug_info: &PackageDebugInfo) -> PackageSourceDebugContext<'_> {
+    PackageSourceDebugContext::new_optional(
+        debug_info,
+        TransactionKernel::main_entrypoint_source_node(),
+    )
+}
+
 /// Creates a new [ExecutedTransaction] from the provided data.
 fn build_executed_transaction<STORE: DataStore + Sync, AUTH: TransactionAuthenticator + Sync>(
-    final_advice_inputs: AdviceInputs,
+    final_advice: AdviceProvider,
     mut tx_inputs: TransactionInputs,
     stack_outputs: StackOutputs,
     host: TransactionExecutorHost<STORE, AUTH>,
 ) -> Result<ExecutedTransaction, TransactionExecutorError> {
-    let (account_patch, _input_notes, output_notes, logs, tx_progress, lazy_loaded_data) =
-        host.into_parts();
+    // The final advice is only needed to parse the transaction outputs.
+    let (_stack, advice_map, _merkle_store) = final_advice.into_parts();
+    let final_advice_inputs = AdviceInputs::from(advice_map);
+
+    let (
+        account_patch,
+        _input_notes,
+        output_notes,
+        logs,
+        tx_progress,
+        lazy_loaded_data,
+        code_patch,
+    ) = host.into_parts();
 
     let tx_outputs = TransactionKernel::from_transaction_parts(
         &stack_outputs,
         &final_advice_inputs,
         output_notes,
         logs,
-        // TODO(#4006): take the code patch from the host once the transaction kernel builds it.
-        CodePatch::default(),
+        code_patch,
     )
     .map_err(TransactionExecutorError::TransactionOutputConstructionFailed)?;
 

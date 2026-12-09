@@ -4,18 +4,23 @@ use alloc::vec::Vec;
 use core::error::Error;
 
 use miden_processor::ExecutionError;
+use miden_processor::mast::MastForestError;
 use miden_processor::serde::DeserializationError;
 use miden_protocol::account::auth::{PublicKeyCommitment, Signature};
 use miden_protocol::account::{AccountId, StorageMapKey, StorageSlotName};
 use miden_protocol::assembly::diagnostics::reporting::PrintDiagnostic;
 use miden_protocol::asset::AssetId;
 use miden_protocol::block::BlockNumber;
+use miden_protocol::block::code_tree::CodeTreeRoot;
+use miden_protocol::code::ProcedureRoot;
 use miden_protocol::crypto::ecdh::ecgfp5::InvalidPublicKey;
 use miden_protocol::crypto::merkle::smt::SmtProofError;
 use miden_protocol::errors::{
     AccountDeltaError,
     AssetError,
     BoundSignatureError,
+    CodePatchError,
+    CodeTreeError,
     NoteError,
     OutputNoteError,
     ProvenTransactionError,
@@ -179,22 +184,10 @@ impl TransactionExecutorError {
 
 #[derive(Debug, Error)]
 pub enum TransactionProverError {
-    #[error("failed to construct transaction outputs")]
-    TransactionOutputConstructionFailed(#[source] TransactionOutputError),
-    #[error("stack outputs of the transaction execution do not match the transaction outputs")]
-    StackOutputsMismatch,
     #[error("failed to shrink output note")]
     OutputNoteShrinkFailed(#[source] OutputNoteError),
     #[error("failed to build proven transaction")]
     ProvenTransactionBuildFailed(#[source] ProvenTransactionError),
-    // It is boxed to avoid triggering clippy::result_large_err for functions that return this
-    // type.
-    #[error("failed to create transaction host")]
-    TransactionHostCreationFailed(#[source] Box<TransactionKernelError>),
-    // Print the diagnostic directly instead of returning the source error. In the source error
-    // case, the diagnostic is lost if the execution error is not explicitly unwrapped.
-    #[error("failed to execute transaction kernel program:\n{}", PrintDiagnostic::new(.0))]
-    TransactionProgramExecutionFailed(ExecutionError),
     #[error("failed to generate transaction proof")]
     TransactionProofGenerationFailed(#[source] ProverError),
     /// Custom error variant for errors not covered by the other variants.
@@ -290,13 +283,6 @@ pub enum TransactionKernelError {
     )]
     MalformedNoteStorage(#[source] NoteError),
     #[error(
-        "note script elements `{script_elements:?}` extracted from the advice map by the event handler are not well formed"
-    )]
-    MalformedNoteScript {
-        script_elements: Vec<Felt>,
-        source: DeserializationError,
-    },
-    #[error(
         "encoded signature under advice map key {signature_key} has {actual} elements, but a valid encoded signature has between 1 and {max} elements",
         max = Signature::MAX_NUM_ENCODED_SIGNATURE_FELTS
     )]
@@ -360,6 +346,29 @@ pub enum TransactionKernelError {
         // thiserror will return this when calling Error::source on TransactionKernelError.
         source: DataStoreError,
     },
+    #[error("failed to get code witnesses from data store for code tree root {code_tree_root}")]
+    GetCodeWitnesses {
+        code_tree_root: CodeTreeRoot,
+        // thiserror will return this when calling Error::source on TransactionKernelError.
+        source: DataStoreError,
+    },
+    #[error("failed to get code to register from data store")]
+    GetCodeToRegister(#[source] DataStoreError),
+    #[error("code witness does not fit the code tree of the reference block")]
+    InvalidCodeWitness(#[source] CodeTreeError),
+    #[error("code witness is not available")]
+    MissingCodeWitness {
+        procedure_root: ProcedureRoot,
+        source: CodeTreeError,
+    },
+    #[error("MAST of procedure root {0} is not available")]
+    MissingProcedureMast(ProcedureRoot),
+    #[error("code to register must not have advice map entries")]
+    CodePatchAdvice,
+    #[error("failed to build the MAST forest of the code patch")]
+    CodePatchMastForest(#[source] MastForestError),
+    #[error("code patch is invalid")]
+    InvalidCodePatch(#[source] CodePatchError),
     /// This variant signals that a signature over the contained commitments is required, but
     /// missing.
     #[error("transaction requires a signature")]

@@ -41,7 +41,7 @@ use crate::account::{
 use crate::address::AddressType;
 use crate::asset::AssetClass;
 use crate::batch::BatchId;
-use crate::block::code_tree::{CodePatch, CodePatchCommitment, CodeTreeRoot};
+use crate::block::code_tree::CodeTreeRoot;
 use crate::block::{BlockNumber, ValidatorConfig};
 use crate::code::ProcedureRoot;
 use crate::note::{
@@ -55,7 +55,7 @@ use crate::note::{
 };
 use crate::protocol_config::KernelConfig;
 use crate::script::MastForestScriptError;
-use crate::transaction::{TransactionId, TransactionLogError};
+use crate::transaction::{TransactionCodePatchCommitment, TransactionId, TransactionLogError};
 use crate::utils::serde::DeserializationError;
 use crate::vm::EventId;
 use crate::{
@@ -1086,8 +1086,8 @@ pub enum TransactionOutputError {
         "code patch commitment {expected} from kernel does not match computed commitment {actual}"
     )]
     CodePatchCommitmentInconsistent {
-        expected: CodePatchCommitment,
-        actual: CodePatchCommitment,
+        expected: TransactionCodePatchCommitment,
+        actual: TransactionCodePatchCommitment,
     },
     #[error(
         "total number of output notes is {0} which exceeds the maximum of {MAX_OUTPUT_NOTES_PER_TX}"
@@ -1361,6 +1361,8 @@ pub enum ProposedBatchError {
     /// Public log contents or aggregate limits are invalid.
     #[error("invalid public transaction logs")]
     TransactionLogs(#[from] TransactionLogError),
+    #[error("failed to merge the code patches of the transactions")]
+    CodePatchMerge(#[source] CodePatchError),
     #[error("failed to verify transaction {transaction_id} in transaction batch")]
     TransactionVerificationFailed {
         transaction_id: TransactionId,
@@ -1760,6 +1762,20 @@ pub enum ProposedBlockError {
 
     #[error("nullifier witness has a different root than the current nullifier tree root")]
     NullifierWitnessRootMismatch(NullifierTreeError),
+
+    #[error("failed to merge the code patches of the batches")]
+    CodePatchMerge(#[source] CodePatchError),
+
+    #[error(
+        "code tree root of the previous block header is {prev_block_code_tree_root} but the root of the partial tree computed from code witnesses is {stale_code_tree_root}, indicating that the witnesses are stale"
+    )]
+    StaleCodeTreeRoot {
+        prev_block_code_tree_root: CodeTreeRoot,
+        stale_code_tree_root: CodeTreeRoot,
+    },
+
+    #[error("failed to insert the created procedures into the code tree")]
+    CodeTreeUpdate(#[source] CodeTreeError),
 }
 
 // PROTOCOL CONFIG ERROR
@@ -1869,17 +1885,11 @@ pub enum CodeTreeError {
 
 #[derive(Debug, Error)]
 pub enum CodePatchError {
-    #[error(
-        "code patch has {0} created procedures, which exceeds the maximum of {max}",
-        max = CodePatch::MAX_ROOTS
-    )]
-    TooManyCreatedProcedures(usize),
+    #[error("code patch has {count} created procedures, which exceeds the maximum of {max}")]
+    TooManyCreatedProcedures { count: usize, max: usize },
 
-    #[error(
-        "code patch has {0} dependencies, which exceeds the maximum of {max}",
-        max = CodePatch::MAX_ROOTS
-    )]
-    TooManyDependencies(usize),
+    #[error("code patch has {count} dependencies, which exceeds the maximum of {max}")]
+    TooManyDependencies { count: usize, max: usize },
 
     #[error("created procedure {0} of code patch is duplicated")]
     DuplicateCreatedProcedure(ProcedureRoot),
@@ -1893,14 +1903,23 @@ pub enum CodePatchError {
     #[error("node {0} of the code patch MAST forest is not reachable from a created procedure")]
     UnreachableMastNode(Word),
 
-    #[error(
-        "code patch of size {size} bytes exceeds maximum patch size of {max_size} bytes",
-        max_size = CodePatch::MAX_SIZE
-    )]
-    SizeLimitExceeded { size: usize },
+    #[error("code patch of size {size} bytes exceeds maximum patch size of {max_size} bytes")]
+    SizeLimitExceeded { size: usize, max_size: u32 },
 
     #[error("advice map of the code patch MAST forest is not empty")]
     AdviceMapNotEmpty,
+
+    #[error("failed to merge the MAST forests of the code patches")]
+    MastForestMerge(#[source] MastForestError),
+}
+
+// CODE REGISTRY ERROR
+// ================================================================================================
+
+#[derive(Debug, Error)]
+pub enum CodeRegistryError {
+    #[error("failed to merge the MAST forest of the code patch into the code registry")]
+    MastForestMerge(#[source] MastForestError),
 }
 
 // AUTH SCHEME ERROR
@@ -1946,6 +1965,17 @@ pub enum ProofVerificationError {
     InsufficientSecurityLevel { actual: u32, required: u32 },
     #[error("failed to verify the execution proof")]
     VerificationFailed(#[source] VerificationError),
+}
+
+// TRANSACTION WITNESS ERROR
+// ================================================================================================
+
+#[derive(Debug, Error)]
+pub enum TransactionWitnessError {
+    #[error(
+        "execution witness claim does not match the transaction kernel claim of the transaction"
+    )]
+    ExecutionClaimMismatch,
 }
 
 // TRANSACTION VERIFIER ERROR

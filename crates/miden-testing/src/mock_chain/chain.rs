@@ -7,7 +7,7 @@ use miden_protocol::Word;
 use miden_protocol::account::{Account, AccountId, AccountUpdateDetails, PartialAccount};
 use miden_protocol::batch::{ProposedBatch, ProvenBatch};
 use miden_protocol::block::account_tree::{AccountTree, AccountWitness};
-use miden_protocol::block::code_tree::CodeTree;
+use miden_protocol::block::code_tree::{CodeTree, PartialCodeTree};
 use miden_protocol::block::nullifier_tree::{NullifierTree, NullifierWitness};
 use miden_protocol::block::{
     BlockHeader,
@@ -19,6 +19,7 @@ use miden_protocol::block::{
     ProvenBlock,
     ValidatorConfig,
 };
+use miden_protocol::code::{CodeRegistry, ProcedureRoot};
 use miden_protocol::crypto::dsa::ecdsa_k256_keccak::SigningKey;
 use miden_protocol::note::{Note, NoteHeader, NoteId, NoteInclusionProof, Nullifier};
 use miden_protocol::protocol_config::ProtocolConfig;
@@ -187,6 +188,9 @@ pub struct MockChain {
     /// Tree containing all registered procedure roots.
     code_tree: CodeTree,
 
+    /// The code of all procedure roots in the [`CodeTree`].
+    code_registry: CodeRegistry,
+
     /// Transactions that have been submitted to the chain but have not yet been included in a
     /// block.
     pending_transactions: Vec<ProvenTransaction>,
@@ -238,11 +242,13 @@ impl MockChain {
         MockChainBuilder::new()
     }
 
-    /// Creates a new `MockChain` with the provided genesis block, account tree and code tree.
+    /// Creates a new `MockChain` with the provided genesis block, account tree, code tree and code
+    /// registry.
     pub(super) fn from_genesis_block(
         genesis_block: ProvenBlock,
         account_tree: AccountTree,
         code_tree: CodeTree,
+        code_registry: CodeRegistry,
         account_authenticators: BTreeMap<AccountId, AccountAuthenticator>,
         secret_keys: Vec<SigningKey>,
         protocol_config: ProtocolConfig,
@@ -253,6 +259,7 @@ impl MockChain {
             nullifier_tree: NullifierTree::default(),
             account_tree,
             code_tree,
+            code_registry,
             pending_transactions: Vec::new(),
             pending_batches: Vec::new(),
             committed_notes: BTreeMap::new(),
@@ -502,6 +509,11 @@ impl MockChain {
     /// Returns a reference to the [`CodeTree`] of the chain.
     pub fn code_tree(&self) -> &CodeTree {
         &self.code_tree
+    }
+
+    /// Returns a reference to the [`CodeRegistry`] of the chain.
+    pub fn code_registry(&self) -> &CodeRegistry {
+        &self.code_registry
     }
 
     // BATCH APIS
@@ -876,6 +888,17 @@ impl MockChain {
         let account_witnesses =
             self.account_witnesses(batch_iterator.clone().flat_map(ProvenBatch::updated_accounts));
 
+        let created_procedures: BTreeSet<ProcedureRoot> = batch_iterator
+            .clone()
+            .flat_map(|batch| batch.code_patch().created_procedures())
+            .collect();
+        let mut partial_code_tree = PartialCodeTree::new(self.code_tree.root());
+        for procedure_root in created_procedures {
+            partial_code_tree
+                .track_procedure(self.code_tree.open(&procedure_root))
+                .context("failed to track created procedure in partial code tree")?;
+        }
+
         let nullifier_proofs =
             self.nullifier_witnesses(batch_iterator.flat_map(ProvenBatch::created_nullifiers));
 
@@ -885,6 +908,7 @@ impl MockChain {
             account_witnesses,
             nullifier_proofs,
             unauthenticated_note_proofs,
+            partial_code_tree,
         ))
     }
 
@@ -1046,6 +1070,19 @@ impl MockChain {
                 AccountUpdateDetails::Private => {},
             }
         }
+
+        self.code_registry
+            .merge_patch(proven_block.body().code_patch())
+            .context("failed to merge block code patch into code registry")?;
+        for procedure_root in proven_block.body().code_patch().created_procedures() {
+            self.code_tree
+                .insert(procedure_root)
+                .context("failed to insert created procedure into code tree")?;
+        }
+        anyhow::ensure!(
+            self.code_tree.root() == proven_block.header().code_tree_root(),
+            "code tree root does not match the code tree root of the block header"
+        );
 
         let notes_tree = proven_block.body().compute_block_note_tree();
         for (block_note_index, created_note) in proven_block.body().output_notes() {
@@ -1552,6 +1589,7 @@ mod tests {
         assert_eq!(chain.nullifier_tree, restored.nullifier_tree);
         assert_eq!(chain.account_tree, restored.account_tree);
         assert_eq!(chain.code_tree, restored.code_tree);
+        assert_eq!(chain.code_registry, restored.code_registry);
         assert_eq!(chain.pending_transactions, restored.pending_transactions);
         assert_eq!(chain.pending_batches, restored.pending_batches);
         assert_eq!(chain.committed_accounts, restored.committed_accounts);
