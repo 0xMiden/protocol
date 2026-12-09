@@ -9,6 +9,7 @@
 use miden::protocol::account_id
 use miden::protocol::active_account
 use miden::protocol::tx
+use miden::standards::wallets::basic as basic_wallet
 
 # ERRORS
 # =================================================================================================
@@ -21,6 +22,25 @@ const ERR_RECLAIM_ACCOUNT_IS_NOT_RECLAIMER = "failed to reclaim the note because
 
 # PROCEDURES
 # =================================================================================================
+
+#! Returns whether the active account is the given reclaimer.
+#!
+#! Inputs:  [reclaimer_id_suffix, reclaimer_id_prefix]
+#! Outputs: [is_reclaimer]
+#!
+#! Where:
+#! - reclaimer_id_{suffix,prefix} are the suffix and prefix felts of the account ID allowed to
+#!   reclaim the note.
+#! - is_reclaimer is 1 if the active account is the reclaimer, and 0 otherwise.
+#!
+#! Invocation: exec
+pub proc is_reclaimer
+    exec.active_account::get_id
+    # => [active_id_suffix, active_id_prefix, reclaimer_id_suffix, reclaimer_id_prefix]
+
+    exec.account_id::eq
+    # => [is_reclaimer]
+end
 
 #! Asserts that the active account may reclaim the active note.
 #!
@@ -53,9 +73,35 @@ pub proc assert_reclaimable
     lte assert.err=ERR_RECLAIM_HEIGHT_NOT_REACHED
     # => [reclaimer_id_suffix, reclaimer_id_prefix]
 
-    exec.active_account::get_id
-    # => [active_id_suffix, active_id_prefix, reclaimer_id_suffix, reclaimer_id_prefix]
+    exec.is_reclaimer assert.err=ERR_RECLAIM_ACCOUNT_IS_NOT_RECLAIMER
+    # => []
+end
 
-    exec.account_id::eq assert.err=ERR_RECLAIM_ACCOUNT_IS_NOT_RECLAIMER
+#! Moves the active note's assets to the active account if it may reclaim the note.
+#!
+#! The reclaimer and the reclaim block height are expected to come from the active note's storage,
+#! so that the note commits to who may reclaim it and from when.
+#!
+#! Inputs:  [reclaim_block_height, reclaimer_id_suffix, reclaimer_id_prefix]
+#! Outputs: []
+#!
+#! Where:
+#! - reclaim_block_height is the block height at or after which the reclaimer may reclaim the note.
+#!   A value of 0 means reclaim is disabled.
+#! - reclaimer_id_{suffix,prefix} are the suffix and prefix felts of the account ID allowed to
+#!   reclaim the note.
+#!
+#! Panics if:
+#! - assert_reclaimable fails to verify.
+#! - the active account does not expose the `miden::standards::wallets::basic::receive_asset`
+#!   procedure.
+#! - adding a note asset to the active account fails.
+#!
+#! Invocation: exec
+pub proc reclaim
+    exec.assert_reclaimable
+    # => []
+
+    exec.basic_wallet::move_note_assets_to_account
     # => []
 end

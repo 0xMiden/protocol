@@ -4,7 +4,6 @@ use miden::protocol::input_note
 use miden::protocol::note
 
 use miden::standards::note::note_reclaim
-use miden::standards::wallets::basic as basic_wallet
 
 # CONSTANTS
 # =================================================================================================
@@ -130,10 +129,7 @@ pub proc main(note_args: NoteArgs)
         mem_load.RECLAIMER_PREFIX_ITEM mem_load.RECLAIMER_SUFFIX_ITEM mem_load.RECLAIM_HEIGHT_ITEM
         # => [reclaim_block_height, reclaimer_id_suffix, reclaimer_id_prefix, pad(16)]
 
-        exec.note_reclaim::assert_reclaimable
-        # => [pad(16)]
-
-        exec.basic_wallet::move_note_assets_to_account
+        exec.note_reclaim::reclaim
         # => [pad(16)]
     end
     # => [pad(16)]
