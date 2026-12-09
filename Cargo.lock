@@ -1038,9 +1038,9 @@ dependencies = [
 
 [[package]]
 name = "curve25519-dalek"
-version = "5.0.0"
+version = "5.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b5eed333089e2e1c1ac8c6c0398e5e2497b4c9926ca6d0365ed1e099afa5bc23"
+checksum = "94c1aa5a9b7626ed65ac0cf5ea9d4f1547af89017fbac20bd4de40022fff516f"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.1",
@@ -1219,23 +1219,6 @@ dependencies = [
  "crypto-common 0.2.2",
  "ctutils",
 ]
-
-[[package]]
-name = "displaydoc"
-version = "0.2.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c6232dd377dcc64799954cbd3a9bb882e9cdc1308ccd87b1c098f1fb2eaf82a8"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.6",
-]
-
-[[package]]
-name = "dissimilar"
-version = "1.0.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aeda16ab4059c5fd2a83f2b9c9e9c981327b18aa8e3b313f7e6563799d4f093e"
 
 [[package]]
 name = "dunce"
@@ -1846,93 +1829,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "icu_collections"
-version = "2.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fa68d21081c4a05d5a901a1c62add574c77048b6a1c67be3b50ce0b60d4ca513"
-dependencies = [
- "displaydoc",
- "potential_utf",
- "utf8_iter",
- "yoke",
- "zerofrom",
- "zerovec",
-]
-
-[[package]]
-name = "icu_locale_core"
-version = "2.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d56e28588da92eee5c3201a6eff33fabdd49b62269c8938d4ff050ce4d900deb"
-dependencies = [
- "displaydoc",
- "litemap",
- "serde",
- "tinystr",
- "writeable",
- "zerovec",
-]
-
-[[package]]
-name = "icu_locale_fallback"
-version = "2.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "251af8e57c9400e3eb58242fe5b8b1152b2a64fdf4cf632f923c38ccee6f2fa9"
-dependencies = [
- "icu_locale_core",
- "icu_locale_fallback_data",
- "icu_provider",
- "potential_utf",
- "tinystr",
- "zerovec",
-]
-
-[[package]]
-name = "icu_locale_fallback_data"
-version = "2.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "decf2a22ec8fa68f1a0c1129a3f8583f8f8bc24e8b9ccbe98ead99f62a4dc3a8"
-
-[[package]]
-name = "icu_provider"
-version = "2.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d27bbb9d3abbefac45d55f647c9de1d44aafcd1186eb91879afef17c396c3e73"
-dependencies = [
- "displaydoc",
- "icu_locale_core",
- "serde",
- "stable_deref_trait",
- "writeable",
- "yoke",
- "zerofrom",
- "zerotrie",
- "zerovec",
-]
-
-[[package]]
-name = "icu_segmenter"
-version = "2.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "82d07aafccd67af15d02512a6adf5896fbc5ed00f2e99b471d2efa14016db3db"
-dependencies = [
- "icu_collections",
- "icu_locale_fallback",
- "icu_provider",
- "icu_segmenter_data",
- "potential_utf",
- "smallvec",
- "utf8_iter",
- "zerovec",
-]
-
-[[package]]
-name = "icu_segmenter_data"
-version = "2.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ae293c039020f9ec10710af98d29ce6aa2051486638b49c9a6409f3b4a9e98ad"
-
-[[package]]
 name = "ident_case"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1957,12 +1853,6 @@ dependencies = [
  "quote",
  "syn 2.0.119",
 ]
-
-[[package]]
-name = "indenter"
-version = "0.3.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "964de6e86d545b246d84badc0fef527924ace5134f30641c203ef52ba83f58d5"
 
 [[package]]
 name = "indexmap"
@@ -2212,12 +2102,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
-name = "litemap"
-version = "0.8.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae"
-
-[[package]]
 name = "lock_api"
 version = "0.4.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2348,9 +2232,9 @@ dependencies = [
 
 [[package]]
 name = "miden-ace"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f4b5d2d49c6cf418add7f31be58bfbfb0ef4c48a66144b25e58b1c2ab223d2e0"
+checksum = "e10674117e680f017e0bd62234e49c921dcc0a84f9e788cb8c95173206014312"
 dependencies = [
  "miden-constraint-compiler",
  "miden-core",
@@ -2384,9 +2268,9 @@ dependencies = [
 
 [[package]]
 name = "miden-air"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bfc5ec79eede84ef7b64568a27b6a48cd44c6cf3090bfc0ccb8229a7cc495990"
+checksum = "6c7b7d0f94a9c6c07786be463ee1be0fbfbcca354dad7cb914e4cbcb10def1a9"
 dependencies = [
  "miden-ace",
  "miden-air-definitions",
@@ -2401,9 +2285,9 @@ dependencies = [
 
 [[package]]
 name = "miden-air-definitions"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b5618215d3f18fdeefd9b1faeb24d910932c9a5e7e7efc4f4d2eb891e6382654"
+checksum = "b7aed0cffc9dde7bb6ea6ccc46e0caf2902a90d449739671e232a7b8eec8c0e2"
 dependencies = [
  "miden-ace",
  "miden-core",
@@ -2422,9 +2306,9 @@ dependencies = [
 
 [[package]]
 name = "miden-assembly"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b443db248a6d05de927a8d8f8648e259a186be2f3ee4e3b179ec59ff8509ca28"
+checksum = "f0239c5f9db9ca34b1a5886bf992fc0e4efe3b31dd2abc0b9ae5be031fa3e25a"
 dependencies = [
  "env_logger",
  "log",
@@ -2433,6 +2317,7 @@ dependencies = [
  "miden-mast-package",
  "miden-package-registry",
  "miden-project",
+ "miden-utils-diagnostics",
  "proptest",
  "smallvec",
  "thiserror",
@@ -2440,9 +2325,9 @@ dependencies = [
 
 [[package]]
 name = "miden-assembly-syntax"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7f4ebb9bf427471b6b22ba73b142f953506f19df4eb4053aff6065f2ef973b53"
+checksum = "c0d71e087bb1b11972c1bd7b377e966384aea7a8652c9866b4a56f845363b22b"
 dependencies = [
  "env_logger",
  "log",
@@ -2463,9 +2348,9 @@ dependencies = [
 
 [[package]]
 name = "miden-assembly-syntax-cst"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1d4ac84cd09f807a3eeb5ea5d8b38cc32c1da0462781b3844f860226fc141a05"
+checksum = "282aa6486c4611f307c11e2e0c99b1cd7b7057008b75104a7e62415b063cbd70"
 dependencies = [
  "miden-debug-types",
  "miden-rowan",
@@ -2484,9 +2369,9 @@ dependencies = [
 
 [[package]]
 name = "miden-constraint-compiler"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "210b750db57fdb72ab9d8084b15e3a83e90a2a3a606c9987d34961e964356f39"
+checksum = "5e53ed862fe4068e88a1da61cea1060139f4c713d7d252ce72f98f4ec58d7934"
 dependencies = [
  "miden-core",
  "miden-crypto",
@@ -2495,9 +2380,9 @@ dependencies = [
 
 [[package]]
 name = "miden-core"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b73f168a0be8ff219942bab5895722428df2f1c68d77b059a36f4160f1c531e6"
+checksum = "25cb0b38ff3fdb46ad9b8b905c470410d27ce156b0dbaaf637dbadce4e3a33d1"
 dependencies = [
  "derive_more",
  "log",
@@ -2515,9 +2400,9 @@ dependencies = [
 
 [[package]]
 name = "miden-core-lib"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d0c1da7491adb0b5624e763530762010c3c294c83de5ba25c465a406afddeae2"
+checksum = "1635c098fb3eabd93d93dd8d3562bc1be90d07f53c8bd925b9c94cc343c19c4b"
 dependencies = [
  "env_logger",
  "fs-err",
@@ -2538,9 +2423,9 @@ dependencies = [
 
 [[package]]
 name = "miden-core-lib-codegen"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eee2b248fc46bce1ca0bf4a9b161564ad5967893e84d79bbe99378018930206d"
+checksum = "4e97e29412e94c0f27a01104b5fc3a06f79d34e4581b7328f8504d69e7248a40"
 dependencies = [
  "miden-core",
  "miden-precompiles",
@@ -2549,9 +2434,9 @@ dependencies = [
 
 [[package]]
 name = "miden-crypto"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4cfe1069c587005e40e89785904d2708599d6b66c0e885cff80420d1f17531ec"
+checksum = "d5c50ed619ec808b9e3a72787f42be8f023a243f99e32cab471275901d082301"
 dependencies = [
  "blake3",
  "cc",
@@ -2590,9 +2475,9 @@ dependencies = [
 
 [[package]]
 name = "miden-crypto-derive"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b616b78b05d8a1ff8e05f42c2590a361b3a9ba0d2255a11660eec4e2f60c811e"
+checksum = "9db24c8916509aad58fdff2d5f35fa6958979214fdaab8f26644e3ae7c626ff4"
 dependencies = [
  "quote",
  "syn 2.0.119",
@@ -2600,14 +2485,13 @@ dependencies = [
 
 [[package]]
 name = "miden-debug-types"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fdd57e5c0b204d6a32e0bb43f0592cb51e124f245331861e184258b114cf8cb6"
+checksum = "5c9b650691b281cd585daaec438c16cbf5ec83ebbbd4f63eabb4b7cfcdc53a64"
 dependencies = [
  "memchr",
  "miden-crypto",
  "miden-formatting",
- "miden-miette",
  "miden-utils-indexing",
  "miden-utils-sync",
  "paste",
@@ -2620,9 +2504,9 @@ dependencies = [
 
 [[package]]
 name = "miden-field"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e24d8b3ff36d0fed1ece04f3ededa787394c77015db9c2e1d7521aaaaf35ed8c"
+checksum = "7683b2a765cc62b1f0e42728a27ae34597e9695fe060fb58c183ec966b8eeae6"
 dependencies = [
  "miden-serde-utils",
  "num-bigint 0.5.1",
@@ -2649,9 +2533,9 @@ dependencies = [
 
 [[package]]
 name = "miden-mast-package"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0c3d5b2d9df8ffdfcaa2aad4a2ffffd6ec5f8be474537ff9914a71c002069ac8"
+checksum = "d8e73a6a31ba958bfe98b1ee81a24088ef44ac30776b7ef101008d01ad699ab6"
 dependencies = [
  "hashbrown 0.17.1",
  "miden-assembly-syntax",
@@ -2662,42 +2546,6 @@ dependencies = [
  "serde",
  "thiserror",
  "zerocopy",
-]
-
-[[package]]
-name = "miden-miette"
-version = "8.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eef536978f24a179d94fa2a41e4f92b28e7d8aab14b8d23df28ad2a3d7098b20"
-dependencies = [
- "cfg-if",
- "futures",
- "indenter",
- "lazy_static",
- "miden-miette-derive",
- "owo-colors",
- "regex",
- "rustc_version 0.2.3",
- "rustversion",
- "serde_json",
- "spin 0.9.9",
- "strip-ansi-escapes",
- "syn 2.0.119",
- "textwrap",
- "thiserror",
- "trybuild",
- "unicode-width 0.1.14",
-]
-
-[[package]]
-name = "miden-miette-derive"
-version = "8.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "86a905f3ea65634dd4d1041a4f0fd0a3e77aa4118341d265af1a94339182222f"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
 ]
 
 [[package]]
@@ -2721,9 +2569,9 @@ dependencies = [
 
 [[package]]
 name = "miden-package-registry"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7b5d83b93aba94240db46e8ca961f81278618cb3e674345685b3ef9cf023638c"
+checksum = "cc41410403a2b1a0e507fb1aa3f16ecef28cd525b109721159c692d335ba42b4"
 dependencies = [
  "miden-assembly-syntax",
  "miden-core",
@@ -2737,9 +2585,9 @@ dependencies = [
 
 [[package]]
 name = "miden-precompiles"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9687a0d0b059883841c71ae85c7b3616392305caf2342110b3d8fb2f85cb5bc1"
+checksum = "370f3c7c7d8be31ba21d2f657b7cab5c8140a6cf524c24b89af9aa3a338d4b51"
 dependencies = [
  "miden-core",
  "miden-crypto",
@@ -2748,9 +2596,9 @@ dependencies = [
 
 [[package]]
 name = "miden-precompiles-stark"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4e7d1cbef5a1dc9935ef8f9e5620212104697516ecc55b45c23d82d3dcd564b0"
+checksum = "95467293701e543c5921e2cbb8aa4ea52c1d20530ef384f5105a19f29a996808"
 dependencies = [
  "miden-air",
  "miden-air-definitions",
@@ -2769,9 +2617,9 @@ dependencies = [
 
 [[package]]
 name = "miden-processor"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e59789bf2cf047a20881000ab0993f1d5c7ff18612c7665eac4198e0c25f7ef1"
+checksum = "da721eb4fdcb356370b94a09d77dc30618d0df74d931435cef13c5e976bfa6d1"
 dependencies = [
  "itertools 0.15.0",
  "miden-ace",
@@ -2783,6 +2631,7 @@ dependencies = [
  "miden-stark",
  "miden-utils-diagnostics",
  "miden-utils-indexing",
+ "p3-maybe-rayon",
  "paste",
  "proptest",
  "rayon",
@@ -2792,14 +2641,15 @@ dependencies = [
 
 [[package]]
 name = "miden-project"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "851d48bc8ada4e1cceef45673aadc43b82ae783741f37edf691ba2608a079c65"
+checksum = "10dad34bfb80e0a7133722ca617a836732be7bf6b864b83d71321db7959a79b1"
 dependencies = [
  "miden-assembly-syntax",
  "miden-core",
  "miden-mast-package",
  "miden-package-registry",
+ "miden-utils-diagnostics",
  "proptest",
  "serde",
  "serde-untagged",
@@ -2884,17 +2734,17 @@ dependencies = [
 
 [[package]]
 name = "miden-prover"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f60e34ef764b1a9340c8f213f4aa69118a0ce68b035f35ab94cb1e09278e303e"
+checksum = "56aa4a3e24ae6cc5160f3de52271e44177c3b9a6e665698266a92390db0e6139"
 dependencies = [
  "miden-core",
  "miden-precompiles",
  "miden-precompiles-stark",
  "miden-processor",
+ "miden-utils-diagnostics",
  "miden-vm-stark",
  "thiserror",
- "tracing",
 ]
 
 [[package]]
@@ -2909,9 +2759,9 @@ dependencies = [
 
 [[package]]
 name = "miden-serde-utils"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c75f2942c98bc9ffb7d2d15687b2d95d70769688f448dc1f44637877ac8174e3"
+checksum = "8478e54df783af5148ae834e7196753bcb4bc91f61d4843a42acf988fb9b9949"
 dependencies = [
  "p3-field",
  "p3-goldilocks",
@@ -2941,9 +2791,9 @@ dependencies = [
 
 [[package]]
 name = "miden-stark"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7a90afaa4f2e2fa25fcf546a5a80bb6960fcd0eddf458aa615723e162cb49974"
+checksum = "3ab53c79c50a5b225a389b3bdc33399c9540ffcf503c8b4e2881bc204ebdfa0b"
 dependencies = [
  "miden-core",
  "miden-crypto",
@@ -2999,6 +2849,7 @@ dependencies = [
 name = "miden-tx"
 version = "1.0.0-rc.1"
 dependencies = [
+ "anyhow",
  "bon",
  "miden-agglayer",
  "miden-core-lib",
@@ -3050,9 +2901,9 @@ dependencies = [
 
 [[package]]
 name = "miden-utils-core-derive"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6bf49f5a7372374fd77bc2c922b46ae063ff971dd61012bddfe6e668c9c3d220"
+checksum = "d1453bb143dc6cd885ee44a00b14e13454da6ba5db5bc7f5dc050cfe6ff74a32"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3061,20 +2912,21 @@ dependencies = [
 
 [[package]]
 name = "miden-utils-diagnostics"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1914bee194228409ef6215465fa6031a83598353cdba873cf4a7ab7c5312b573"
+checksum = "2999eebe91fc7f49ec8da88835acd572ae6561870cf2734fa84410c8d1fd3493"
 dependencies = [
  "miden-debug-types",
- "miden-miette",
+ "miden-utils-core-derive",
  "tracing",
+ "unicode-width 0.2.2",
 ]
 
 [[package]]
 name = "miden-utils-indexing"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fac728cf421fb48555324f9b3803d7f5f8c633d37a3e8d0ace972956f0019938"
+checksum = "8d82f3294e5eec5920e69ec442675c630d57fbf1f83eb2086086dfd2092aebf8"
 dependencies = [
  "miden-serde-utils",
  "proptest",
@@ -3083,9 +2935,9 @@ dependencies = [
 
 [[package]]
 name = "miden-utils-sync"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8e90b005a076836fa1f5fc99f817be31e5524a079dbe81549366af7e674c3f13"
+checksum = "135103484135715d2635cff34f941726cc32f19a79b4c73071e6554043d5bdad"
 dependencies = [
  "lock_api",
  "loom",
@@ -3095,9 +2947,9 @@ dependencies = [
 
 [[package]]
 name = "miden-verifier"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "68228fb0419eca1a4778d8118a0bdf3ba582258a11d1f464a0e5b109da54b8b2"
+checksum = "5add546b78a6642a1368d7e7705cd593340cbf09414261cdf2eadcbf2bf88a3d"
 dependencies = [
  "miden-core",
  "miden-precompiles",
@@ -3109,9 +2961,9 @@ dependencies = [
 
 [[package]]
 name = "miden-vm-stark"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3b6be36c1b61786d8706295414c679c56fb1d6b1c6110fac023e307f5bc3cc6e"
+checksum = "95e7318c0139ee5325a6feaf2d148546bd2fb3b2dbceb18ccd939eab5a9bed36"
 dependencies = [
  "miden-air",
  "miden-air-definitions",
@@ -3126,9 +2978,9 @@ dependencies = [
 
 [[package]]
 name = "midenc-hir-type"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b9852613daaa6c89713d6ee27084e82187b5180072cd81880f203337b8d8c4e5"
+checksum = "90329bb024ae53b47707361de24c3378807f6a6a777fbebaacc4c5b49acd2869"
 dependencies = [
  "miden-formatting",
  "miden-serde-utils",
@@ -3322,12 +3174,6 @@ name = "oorandom"
 version = "11.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d6790f58c7ff633d8771f42965289203411a5e5c68388703c06e14f24770b41e"
-
-[[package]]
-name = "owo-colors"
-version = "4.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "13c45bb4a6ae1280ec0803b1ef9d3455eb50f01efbbe1447ab020f1d54fba9d8"
 
 [[package]]
 name = "p256"
@@ -3734,17 +3580,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "10ab3eb7f3becc3a1cbc4f2c6f20267996cfc1a6467a873763411b136a122715"
 dependencies = [
  "portable-atomic",
-]
-
-[[package]]
-name = "potential_utf"
-version = "0.1.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d83eb9bc6d8e5cf568e7a1101d60ee05e81ed50ea106026f3d18deeb046d7661"
-dependencies = [
- "serde_core",
- "writeable",
- "zerovec",
 ]
 
 [[package]]
@@ -4358,15 +4193,6 @@ checksum = "3e75f6a532d0fd9f7f13144f392b6ad56a32696bfcd9c78f797f16bbb6f072d6"
 
 [[package]]
 name = "rustc_version"
-version = "0.2.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "138e3e0acb6c9fb258b19b67cb8abd63c00679d2851805ea151465464fe9030a"
-dependencies = [
- "semver 0.9.0",
-]
-
-[[package]]
-name = "rustc_version"
 version = "0.3.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f0dfe2087c51c460008730de8b57e6a320782fbfb312e1f4d520e6c6fae155ee"
@@ -4463,20 +4289,11 @@ dependencies = [
 
 [[package]]
 name = "semver"
-version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1d7eb9ef2c18661902cc47e535f9bc51b78acd254da71d375c2f6720d9a40403"
-dependencies = [
- "semver-parser 0.7.0",
-]
-
-[[package]]
-name = "semver"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f301af10236f6df4160f7c3f04eec6dbc70ace82d23326abad5edee88801c6b6"
 dependencies = [
- "semver-parser 0.10.3",
+ "semver-parser",
 ]
 
 [[package]]
@@ -4488,12 +4305,6 @@ dependencies = [
  "serde",
  "serde_core",
 ]
-
-[[package]]
-name = "semver-parser"
-version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "388a1df253eca08550bef6c72392cfe7c30914bf41df5269b68cbd6ff8f570a3"
 
 [[package]]
 name = "semver-parser"
@@ -4559,10 +4370,11 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.151"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c841b55ecdae098c80dcae9cf767f6f8a0c2cdb3416bbef72181df4d0fe73f14"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
+ "foldhash 0.2.0",
  "indexmap 2.14.2",
  "itoa",
  "memchr",
@@ -4683,12 +4495,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "smawk"
-version = "0.3.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e8e2fb0f499abb4d162f2bedad68f5ef91a1682b5a03596ddb67efd37768d100"
-
-[[package]]
 name = "spin"
 version = "0.9.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4748,15 +4554,6 @@ name = "str_stack"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f446288b699d66d0fd2e30d1cfe7869194312524b3b9252594868ed26ef056a"
-
-[[package]]
-name = "strip-ansi-escapes"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2a8f8038e7e7969abb3f1b7c2a811225e9296da208539e0f79c5251d6cac0025"
-dependencies = [
- "vte",
-]
 
 [[package]]
 name = "strsim"
@@ -4844,27 +4641,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0bf256ce5efdfa370213c1dabab5935a12e49f2c58d15e9eac2870d3b4f27263"
 
 [[package]]
-name = "synstructure"
-version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "901704edd0dfe137f1987838ee4f259e4e063c31371bdb423f7ae38ec6f77f02"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.6",
-]
-
-[[package]]
 name = "tap"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "55937e1799185b12863d447f42597ed69d9928686b8d88a1df17376a097d8369"
-
-[[package]]
-name = "target-tuple"
-version = "1.0.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "876fef147edbcbddc8ac5cbbba92c7b86519e314e86638596c09673b2ed01e7f"
 
 [[package]]
 name = "tempfile"
@@ -4877,26 +4657,6 @@ dependencies = [
  "once_cell",
  "rustix",
  "windows-sys",
-]
-
-[[package]]
-name = "termcolor"
-version = "1.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "06794f8f6c5c898b3275aebefa6b8a1cb24cd2c6c79397ab15774837a0bc5755"
-dependencies = [
- "winapi-util",
-]
-
-[[package]]
-name = "textwrap"
-version = "0.16.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6ecfad6c3abc80a577f2b91c1e412ee57e7a060d430b553c1b0c940974ebcd49"
-dependencies = [
- "icu_segmenter",
- "smawk",
- "unicode-width 0.2.2",
 ]
 
 [[package]]
@@ -4965,17 +4725,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2c9d3793400a45f954c52e73d068316d76b6f4e36977e3fcebb13a2721e80237"
 dependencies = [
  "crunchy",
-]
-
-[[package]]
-name = "tinystr"
-version = "0.8.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b1e27c91459209c2986af3dcf603a5a74a4368754ce37414f59acc971167f643"
-dependencies = [
- "displaydoc",
- "serde_core",
- "zerovec",
 ]
 
 [[package]]
@@ -5171,22 +4920,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "trybuild"
-version = "1.0.121"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c0cabaa10be1917331a313866bd94526343e03c77bcf69144b62b072ad35d47c"
-dependencies = [
- "dissimilar",
- "glob",
- "serde",
- "serde_derive",
- "serde_json",
- "target-tuple",
- "termcolor",
- "toml",
-]
-
-[[package]]
 name = "typeid"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5275,12 +5008,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "utf8_iter"
-version = "1.0.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b6c140620e7ffbb22c2dee59cafe6084a59b5ffc27a8859a5f0d494b5d52b6be"
-
-[[package]]
 name = "utf8parse"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5316,15 +5043,6 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
-
-[[package]]
-name = "vte"
-version = "0.14.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "231fdcd7ef3037e8330d8e17e61011a2c244126acc0a982f4040ac3f9f0bc077"
-dependencies = [
- "memchr",
-]
 
 [[package]]
 name = "walkdir"
@@ -5545,12 +5263,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "writeable"
-version = "0.6.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
-
-[[package]]
 name = "wyz"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5567,29 +5279,6 @@ checksum = "e7e8131a03190127fb2263afc72b322ecadae46b6ff8c6f399ff5d02f5559af6"
 dependencies = [
  "curve25519-dalek",
  "rand_core 0.10.1",
-]
-
-[[package]]
-name = "yoke"
-version = "0.8.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "709fe23a0424b6a435d82152b1bd3fdfb0833487d5fa90d05d42762a9891fef5"
-dependencies = [
- "stable_deref_trait",
- "yoke-derive",
- "zerofrom",
-]
-
-[[package]]
-name = "yoke-derive"
-version = "0.8.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ec8ebde2db3681e8c9980cc27822030e68752690ddfa9473e739aeb4dbde6d71"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.6",
- "synstructure",
 ]
 
 [[package]]
@@ -5613,27 +5302,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "zerofrom"
-version = "0.1.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0ec05a11813ea801ff6d75110ad09cd0824ddba17dfe17128ea0d5f68e6c5272"
-dependencies = [
- "zerofrom-derive",
-]
-
-[[package]]
-name = "zerofrom-derive"
-version = "0.1.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f75b4683f6c7f45248d4d64056a24298c6281e0993356d7d1b4a1a962ef10d4a"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.6",
- "synstructure",
-]
-
-[[package]]
 name = "zeroize"
 version = "1.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5651,39 +5319,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
-]
-
-[[package]]
-name = "zerotrie"
-version = "0.2.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4ea269c3bd32f0a32c321907a2ae912ba6f4649bb0fc764a15627e99a7095a3f"
-dependencies = [
- "displaydoc",
- "zerovec",
-]
-
-[[package]]
-name = "zerovec"
-version = "0.11.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bb0464e17806c1d976d5cba29399c7f08e516e279e2ba493f63123b5fca67dd8"
-dependencies = [
- "serde",
- "yoke",
- "zerofrom",
- "zerovec-derive",
-]
-
-[[package]]
-name = "zerovec-derive"
-version = "0.11.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "34df6fc39dbd26ddc9c10e6a2984476e13acce22e64e4487636ef494369225da"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.6",
 ]
 
 [[package]]

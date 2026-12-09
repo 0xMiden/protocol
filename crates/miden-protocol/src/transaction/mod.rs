@@ -2,6 +2,7 @@ use super::account::{AccountHeader, AccountId};
 use super::note::{NoteId, Nullifier};
 use super::{Felt, Hasher, Word};
 
+mod code_patch;
 mod effects;
 mod executed_tx;
 mod fee;
@@ -12,6 +13,7 @@ mod logs;
 mod ordered_transactions;
 mod outputs;
 mod partial_blockchain;
+mod provable_tx;
 mod proven_tx;
 mod script;
 mod transaction_id;
@@ -21,6 +23,7 @@ mod tx_summary;
 mod tx_witness;
 mod verifier;
 
+pub use code_patch::{TransactionCodePatch, TransactionCodePatchCommitment};
 pub use effects::TransactionEffects;
 pub use executed_tx::{ExecutedTransaction, TransactionMeasurements};
 pub use fee::{TransactionFee, TransactionFeeError};
@@ -47,6 +50,7 @@ pub use outputs::{
     TransactionOutputs,
 };
 pub use partial_blockchain::PartialBlockchain;
+pub use provable_tx::ProvableTransaction;
 pub use proven_tx::{InputNoteCommitment, ProvenTransaction, TxAccountUpdate};
 pub use script::{TRANSACTION_SCRIPT_ATTRIBUTE, TransactionScript, TransactionScriptRoot};
 pub use transaction_id::{TransactionCommitments, TransactionId};

@@ -1,25 +1,19 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use miden_processor::{
-    DefaultHost,
-    ExecutionError,
-    ExecutionOptions,
-    FastProcessor,
-    PrecompileWitness,
-};
+use miden_processor::{DefaultHost, ExecutionOptions, PrecompileWitness, Processor};
 use miden_protocol::batch::{BatchKernel, BatchOutputs, ProposedBatch};
 use miden_protocol::block::BlockNumber;
 use miden_protocol::errors::ProvenBatchError;
 use miden_protocol::vm::AdviceInputs;
 use miden_protocol::{CoreLibrary, Word};
 
-use crate::ExecutedBatch;
+use crate::ProvableBatch;
 
 // BATCH EXECUTOR
 // ================================================================================================
 
-/// Executes the batch kernel over a [`ProposedBatch`], producing an [`ExecutedBatch`].
+/// Executes the batch kernel over a [`ProposedBatch`], producing an [`ProvableBatch`].
 #[derive(Debug, Clone)]
 pub struct BatchExecutor {
     execution_options: ExecutionOptions,
@@ -47,10 +41,10 @@ impl BatchExecutor {
         self.execution_options.clone()
     }
 
-    /// Runs the batch kernel over the [`ProposedBatch`], returning an [`ExecutedBatch`] that can be
+    /// Runs the batch kernel over the [`ProposedBatch`], returning an [`ProvableBatch`] that can be
     /// passed to [`LocalBatchProver::prove`](crate::LocalBatchProver::prove).
     ///
-    /// The executed batch carries the ordered precompile witnesses of the batch's transactions,
+    /// The provable batch carries the ordered precompile witnesses of the batch's transactions,
     /// which the prover settles with a single precompile proof.
     ///
     /// # Errors
@@ -65,7 +59,7 @@ impl BatchExecutor {
     pub fn execute(
         &self,
         proposed_batch: ProposedBatch,
-    ) -> Result<ExecutedBatch, ProvenBatchError> {
+    ) -> Result<ProvableBatch, ProvenBatchError> {
         self.execute_with(proposed_batch, AdviceInputs::default())
     }
 
@@ -84,7 +78,7 @@ impl BatchExecutor {
         &self,
         proposed_batch: ProposedBatch,
         advice_inputs: AdviceInputs,
-    ) -> Result<ExecutedBatch, ProvenBatchError> {
+    ) -> Result<ProvableBatch, ProvenBatchError> {
         self.execute_with(proposed_batch, advice_inputs)
     }
 
@@ -92,7 +86,7 @@ impl BatchExecutor {
         &self,
         proposed_batch: ProposedBatch,
         advice_inputs: AdviceInputs,
-    ) -> Result<ExecutedBatch, ProvenBatchError> {
+    ) -> Result<ProvableBatch, ProvenBatchError> {
         BatchKernel::ensure_supported(&proposed_batch)?;
 
         let precompile_witnesses = Self::collect_precompile_witnesses(&proposed_batch);
@@ -100,23 +94,21 @@ impl BatchExecutor {
         let (stack_inputs, mut batch_advice_inputs) = BatchKernel::prepare_inputs(&proposed_batch);
         batch_advice_inputs.extend(advice_inputs);
 
-        let processor = FastProcessor::new_with_options(
-            stack_inputs,
-            batch_advice_inputs,
-            self.execution_options.clone(),
-        )
-        .map_err(ExecutionError::advice_error_no_context)
-        .map_err(ProvenBatchError::BatchKernelExecutionFailed)?;
-
         // Load the core library so the host has the `miden::core` procedures and the `sorted_array`
         // event handlers the batch kernel relies on.
         let mut host = DefaultHost::default();
         host.load_library(&CoreLibrary::default())
             .expect("loading the core library into the host should succeed");
 
-        let witness = processor
-            .execute_for_proving_sync(&BatchKernel::main(), &mut host)
-            .map_err(ProvenBatchError::BatchKernelExecutionFailed)?;
+        let program = BatchKernel::main();
+        let witness = Processor::new(&program)
+            .with_stack_inputs(stack_inputs)
+            .with_advice(batch_advice_inputs)
+            .with_options(self.execution_options.clone())
+            .record_witness()
+            .run_sync(&mut host)
+            .map_err(ProvenBatchError::BatchKernelExecutionFailed)?
+            .witness;
 
         let (witness, precompile_witness) = witness.into_parts();
 
@@ -142,7 +134,7 @@ impl BatchExecutor {
             });
         }
 
-        Ok(ExecutedBatch::new(proposed_batch, witness, precompile_witnesses, batch_outputs))
+        Ok(ProvableBatch::new(proposed_batch, witness, precompile_witnesses, batch_outputs))
     }
 
     /// Collects the outstanding precompile witnesses in transaction order.

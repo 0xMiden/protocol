@@ -1,20 +1,19 @@
-use alloc::string::ToString;
+use alloc::boxed::Box;
 
-use miden_processor::ExecutionError;
 use miden_protocol::PROTOCOL_PROOF_HASH;
 use miden_protocol::batch::{ProposedBatch, ProvenBatch};
 use miden_protocol::errors::ProvenBatchError;
 use miden_protocol::transaction::PublicTransactionLogs;
 use miden_prover::{ExecutionProof, Prover};
 
-use crate::ExecutedBatch;
+use crate::ProvableBatch;
 
 // LOCAL BATCH PROVER
 // ================================================================================================
 
 /// A local prover for transaction batches.
 ///
-/// Proves an [`ExecutedBatch`] (produced by [`BatchExecutor`](crate::BatchExecutor)) into a
+/// Proves an [`ProvableBatch`] (produced by [`BatchExecutor`](crate::BatchExecutor)) into a
 /// [`ProvenBatch`] carrying an [`ExecutionProof`] over the batch's public commitments.
 #[derive(Clone)]
 pub struct LocalBatchProver {
@@ -54,9 +53,9 @@ impl LocalBatchProver {
         self
     }
 
-    /// Proves the [`ExecutedBatch`] into a [`ProvenBatch`].
+    /// Proves the [`ProvableBatch`] into a [`ProvenBatch`].
     ///
-    /// Builds the execution trace from the executed batch and generates the proof, attaching it to
+    /// Builds the execution trace from the provable batch and generates the proof, attaching it to
     /// the returned [`ProvenBatch`]. The kernel's public outputs are not yet cross-checked against
     /// the proposed batch's expected values.
     ///
@@ -68,8 +67,8 @@ impl LocalBatchProver {
     /// # Errors
     ///
     /// Returns an error if proof generation fails.
-    pub fn prove(&self, executed_batch: ExecutedBatch) -> Result<ProvenBatch, ProvenBatchError> {
-        let (proposed_batch, witness, precompile_witnesses) = executed_batch.into_parts();
+    pub fn prove(&self, provable_batch: ProvableBatch) -> Result<ProvenBatch, ProvenBatchError> {
+        let (proposed_batch, witness, precompile_witnesses) = provable_batch.into_parts();
 
         if !self.skip_precompile_proof_generation && !precompile_witnesses.is_empty() {
             // The proof is dropped: the batch kernel cannot verify it yet, and shipping it on the
@@ -80,15 +79,13 @@ impl LocalBatchProver {
             let _precompile_proof = self
                 .prover
                 .prove_precompiles(precompile_witnesses)
-                .map_err(|error| ExecutionError::ProvingError(error.to_string()))
-                .map_err(ProvenBatchError::PrecompileProvingFailed)?;
+                .map_err(|error| ProvenBatchError::PrecompileProvingFailed(Box::new(error)))?;
         }
 
         let proof = self
             .prover
             .prove_vm_witness(witness)
-            .map_err(|error| ExecutionError::ProvingError(error.to_string()))
-            .map_err(ProvenBatchError::BatchKernelProvingFailed)?;
+            .map_err(|error| ProvenBatchError::BatchKernelProvingFailed(Box::new(error)))?;
 
         Self::build_proven_batch(proposed_batch, proof)
     }
@@ -145,6 +142,7 @@ impl LocalBatchProver {
             input_notes,
             output_notes,
             batch_expiration_block_num,
+            code_patch,
         ) = proposed_batch.into_parts();
 
         ProvenBatch::new_unchecked(
@@ -157,6 +155,7 @@ impl LocalBatchProver {
             batch_expiration_block_num,
             tx_headers,
             public_logs,
+            code_patch,
             proof,
         )
     }

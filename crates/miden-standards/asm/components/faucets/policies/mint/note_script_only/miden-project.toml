@@ -1,0 +1,23 @@
+[package]
+name              = "miden-standards-faucets-policies-mint-note-script-only"
+version.workspace = true
+
+[lib]
+kind      = "account-component"
+namespace = "miden::standards::components::faucets::policies::mint::note_script_only"
+path      = "note_script_only.masm"
+
+[dependencies]
+miden-core.workspace      = true
+miden-protocol.workspace  = true
+miden-standards.workspace = true
+
+[package.metadata.account-component]
+description = "`note_script_only` mint policy for faucets"
+name        = "miden::standards::faucets::policies::mint::note_script_only"
+version     = "1.0.0"
+
+[[package.metadata.account-component.storage.slots]]
+description = "Script root of the notes that may mint"
+name        = "miden::standards::faucets::policies::mint::note_script_only::script_root"
+type        = "word"

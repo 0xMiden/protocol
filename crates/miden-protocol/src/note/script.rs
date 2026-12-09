@@ -10,6 +10,7 @@ use miden_processor::LoadedMastForest;
 use super::Felt;
 use crate::assembly::Path;
 use crate::assembly::mast::{MastForest, MastNodeId};
+use crate::code::ProcedureRoot;
 use crate::crypto::utils::{bytes_to_elements_with_padding, padded_elements_to_bytes};
 use crate::errors::NoteError;
 use crate::script::MastForestScript;
@@ -39,26 +40,15 @@ impl From<NoteScriptRoot> for Word {
     }
 }
 
+impl From<NoteScriptRoot> for ProcedureRoot {
+    fn from(root: NoteScriptRoot) -> Self {
+        ProcedureRoot::from_raw(root.as_word())
+    }
+}
+
 impl Display for NoteScriptRoot {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         Display::fmt(&self.0, f)
-    }
-}
-
-impl Serializable for NoteScriptRoot {
-    fn write_into<W: ByteWriter>(&self, target: &mut W) {
-        target.write(self.0);
-    }
-
-    fn get_size_hint(&self) -> usize {
-        self.0.get_size_hint()
-    }
-}
-
-impl Deserializable for NoteScriptRoot {
-    fn read_from<R: ByteReader>(source: &mut R) -> Result<Self, DeserializationError> {
-        let word: Word = source.read()?;
-        Ok(Self::from_raw(word))
     }
 }
 

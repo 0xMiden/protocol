@@ -10,7 +10,7 @@ pub enum BlockProverError {
     #[error("block kernel execution failed")]
     BlockKernelExecutionFailed(#[source] ExecutionError),
     #[error("block kernel proving failed")]
-    BlockKernelProvingFailed(#[source] ExecutionError),
+    BlockKernelProvingFailed(#[source] miden_prover::ProverError),
     #[error("block proof contains precompiles")]
     BlockProofContainsPrecompiles,
     #[error("block kernel produced an invalid output stack")]

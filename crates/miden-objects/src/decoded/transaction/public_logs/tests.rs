@@ -1,7 +1,7 @@
 use alloc::vec;
 
 use miden_protocol::batch::ProvenBatch;
-use miden_protocol::block::BlockBody;
+use miden_protocol::block::{BlockBody, BlockCodePatch};
 use miden_protocol::transaction::TransactionLogError;
 use prost::Message;
 use rstest::rstest;
@@ -12,8 +12,7 @@ use crate::{DecodeMessageExt, proto};
 fn logged_owners() -> (ProvenBatch, BlockBody) {
     use miden_protocol::Word;
     use miden_protocol::account::{AccountId, AccountPatch, AccountUpdateDetails};
-    use miden_protocol::batch::BatchAccountUpdate;
-    use miden_protocol::block::code_tree::CodePatch;
+    use miden_protocol::batch::{BatchAccountUpdate, BatchCodePatch};
     use miden_protocol::testing::account_id::{
         ACCOUNT_ID_PRIVATE_SENDER,
         ACCOUNT_ID_REGULAR_PUBLIC_ACCOUNT_IMMUTABLE_CODE,
@@ -23,6 +22,7 @@ fn logged_owners() -> (ProvenBatch, BlockBody) {
         InputNotes,
         OrderedTransactionHeaders,
         PublicTransactionLogs,
+        TransactionCodePatch,
         TransactionHeader,
         TransactionLog,
         TransactionLogs,
@@ -39,7 +39,7 @@ fn logged_owners() -> (ProvenBatch, BlockBody) {
             InputNotes::default(),
             vec![],
             logs.commitment(),
-            CodePatch::default().commitment(),
+            TransactionCodePatch::default().commitment(),
         )
         .unwrap(),
         TransactionHeader::new(
@@ -49,7 +49,7 @@ fn logged_owners() -> (ProvenBatch, BlockBody) {
             InputNotes::default(),
             vec![],
             Word::from([99u32; 4]),
-            CodePatch::default().commitment(),
+            TransactionCodePatch::default().commitment(),
         )
         .unwrap(),
         TransactionHeader::new(
@@ -59,7 +59,7 @@ fn logged_owners() -> (ProvenBatch, BlockBody) {
             InputNotes::default(),
             vec![],
             Word::empty(),
-            CodePatch::default().commitment(),
+            TransactionCodePatch::default().commitment(),
         )
         .unwrap(),
     ]);
@@ -96,6 +96,7 @@ fn logged_owners() -> (ProvenBatch, BlockBody) {
         1.into(),
         headers.clone(),
         public_logs.clone(),
+        BatchCodePatch::default(),
         dummy_execution_proof(),
     )
     .unwrap();
@@ -103,7 +104,15 @@ fn logged_owners() -> (ProvenBatch, BlockBody) {
         OrderedTransactionHeaders::new_unchecked(headers.as_slice()[..2].to_vec()),
         OrderedTransactionHeaders::new_unchecked(headers.as_slice()[2..].to_vec()),
     ];
-    let body = BlockBody::new(vec![], vec![], vec![], grouped_headers, public_logs).unwrap();
+    let body = BlockBody::new(
+        vec![],
+        vec![],
+        vec![],
+        grouped_headers,
+        public_logs,
+        BlockCodePatch::default(),
+    )
+    .unwrap();
     (batch, body)
 }
 
@@ -192,6 +201,7 @@ fn checked_owners_revalidate_public_log_associations() {
         vec![],
         body.transactions().to_vec(),
         PublicTransactionLogs::default(),
+        body.code_patch().clone(),
     );
     assert!(matches!(
         result,
@@ -208,6 +218,7 @@ fn checked_owners_revalidate_public_log_associations() {
         batch.batch_expiration_block_num(),
         batch.transactions().clone(),
         PublicTransactionLogs::default(),
+        batch.code_patch().clone(),
         batch.proof().clone(),
     );
     assert!(matches!(

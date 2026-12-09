@@ -2,7 +2,7 @@
 //! [`EncryptedAssetsIssuerKey`] component that installs the issuer key on the faucet.
 
 use anyhow::Context;
-use miden_processor::ExecutionError;
+use miden_processor::ProcessorError;
 use miden_processor::advice::AdviceError;
 use miden_protocol::account::auth::AuthScheme;
 use miden_protocol::account::{Account, AccountBuilder, AccountId, AccountType};
@@ -15,7 +15,12 @@ use miden_protocol::testing::account_id::{
     ACCOUNT_ID_REGULAR_PUBLIC_ACCOUNT_IMMUTABLE_CODE,
     ACCOUNT_ID_SENDER,
 };
-use miden_protocol::transaction::{ExecutedTransaction, OutputNote, RawOutputNote};
+use miden_protocol::transaction::{
+    ExecutedTransaction,
+    OutputNote,
+    ProvableTransaction,
+    RawOutputNote,
+};
 use miden_protocol::{Felt, Word};
 use miden_standards::account::access::{Authority, Ownable2Step};
 use miden_standards::account::faucets::{NonFungibleFaucet, TokenName};
@@ -45,7 +50,6 @@ use miden_testing::{
 };
 use miden_tx::{LocalTransactionProver, TransactionExecutorError};
 
-use super::faucet::{FaucetTestParams, create_mint_body_code};
 use super::transfer_policy::{SEALED_NOTE_IDX, build_mint_note_for};
 use super::{
     assert_default_expiration_limit,
@@ -127,7 +131,7 @@ async fn execute_send(
     wallet: &Account,
     faucet_id: AccountId,
     note: &Note,
-) -> anyhow::Result<Result<ExecutedTransaction, TransactionExecutorError>> {
+) -> anyhow::Result<Result<ProvableTransaction, TransactionExecutorError>> {
     let empty_note = NoteBuilder::new(wallet.id(), EidosRandomCoin::new(Word::empty()))
         .note_type(NoteType::Private)
         .build()?;
@@ -142,7 +146,7 @@ async fn execute_send(
         .foreign_accounts([mock_chain.get_foreign_account_inputs(faucet_id)?])
         .expected_output_note(RawOutputNote::Full(note.clone()))
         .build()?
-        .execute()
+        .execute_provable()
         .await)
 }
 
@@ -153,7 +157,7 @@ async fn execute_send(
 /// execution result.
 async fn send_note(
     send_policy: impl FnOnce(AccountId) -> anyhow::Result<SendPolicy>,
-) -> anyhow::Result<(Note, Result<ExecutedTransaction, TransactionExecutorError>)> {
+) -> anyhow::Result<(Note, Result<ProvableTransaction, TransactionExecutorError>)> {
     let mut builder = MockChain::builder();
     // the wallet is created before the faucet so that the send policy can name it
     let mut wallet = builder
@@ -264,13 +268,15 @@ fn add_owned_faucet(builder: &mut MockChainBuilder, owner: AccountId) -> anyhow:
 #[tokio::test]
 async fn issuer_decrypts_attachment_of_proven_private_note() -> anyhow::Result<()> {
     let (note, result) = send_note(|_| Ok(SendPolicy::with_encrypted_assets(issuer_key()))).await?;
-    let executed = result?;
-    let RawOutputNote::Full(full_note) = executed.output_notes().get_note(SEALED_NOTE_IDX) else {
+    let provable = result?;
+    let RawOutputNote::Full(full_note) =
+        provable.executed_transaction().output_notes().get_note(SEALED_NOTE_IDX)
+    else {
         anyhow::bail!("output note should be a full note");
     };
     let nullifier = full_note.nullifier();
 
-    let proven = LocalTransactionProver::default().prove(executed)?;
+    let proven = LocalTransactionProver::default().prove(provable)?;
     let OutputNote::Private(output_note) = proven.output_notes().get_note(SEALED_NOTE_IDX) else {
         anyhow::bail!("output note should be private");
     };
@@ -380,7 +386,7 @@ async fn combined_blocklist_policy_checks_sender_and_returns_attachment(
     if sender_blocked {
         assert_transaction_executor_error!(result, ERR_ACCOUNT_IS_BLOCKED);
     } else {
-        assert_issuer_decrypts_note(&result?, &issuer_secret_key())?;
+        assert_issuer_decrypts_note(result?.executed_transaction(), &issuer_secret_key())?;
     }
 
     Ok(())
@@ -450,10 +456,11 @@ async fn set_send_policy_switches_the_attachment(
     );
 
     let note = p2id_note(wallet.id(), faucet.id(), NoteType::Private, 1)?;
-    let executed = execute_send(&mock_chain, &wallet, faucet.id(), &note).await??;
+    let provable = execute_send(&mock_chain, &wallet, faucet.id(), &note).await??;
+    let executed = provable.executed_transaction();
 
     if expects_attachment {
-        assert_issuer_decrypts_note(&executed, &issuer_secret_key())?;
+        assert_issuer_decrypts_note(executed, &issuer_secret_key())?;
     } else {
         let output_note = executed.output_notes().get_note(SEALED_NOTE_IDX);
         assert!(output_note.attachments().is_empty());
@@ -532,9 +539,10 @@ async fn authority_rotates_issuer_key() -> anyhow::Result<()> {
     consume_note(&mut mock_chain, faucet.id(), &rotation_note).await?;
 
     let note = p2id_note(wallet.id(), faucet.id(), NoteType::Private, 1)?;
-    let executed = execute_send(&mock_chain, &wallet, faucet.id(), &note).await??;
+    let provable = execute_send(&mock_chain, &wallet, faucet.id(), &note).await??;
+    let executed = provable.executed_transaction();
 
-    assert_issuer_decrypts_note(&executed, &new_secret_key)?;
+    assert_issuer_decrypts_note(executed, &new_secret_key)?;
     let sent_note = executed.output_notes().get_note(SEALED_NOTE_IDX);
     assert!(
         EncryptedAssetsAttachment::decrypt_and_verify_note(
@@ -574,58 +582,9 @@ async fn set_issuer_key_rejects_unauthorized_sender() -> anyhow::Result<()> {
 // MINT TESTS
 // ================================================================================================
 
-/// The faucet mints a public note and then a private note through `mint_and_send`, in a
-/// transaction that supplies the notes' recipient preimages. The send policy runs with the faucet
-/// as the native account and attaches the encrypted asset attachment to the private note.
-#[tokio::test]
-async fn faucet_mints_private_note_with_attachment() -> anyhow::Result<()> {
-    let mut builder = MockChain::builder();
-    let faucet =
-        add_faucet(&mut builder, policy_manager(SendPolicy::with_encrypted_assets(issuer_key())))?;
-    let mock_chain = builder.build()?;
-
-    let public_note = p2id_note(faucet.id(), faucet.id(), NoteType::Public, 2)?;
-    let note = p2id_note(faucet.id(), faucet.id(), NoteType::Private, 1)?;
-    let amount = Felt::new(NOTE_AMOUNT)?;
-    let mint_code = |note: &Note| {
-        let params = FaucetTestParams {
-            recipient: note.recipient().digest(),
-            tag: note.metadata().tag(),
-            note_type: note.metadata().note_type(),
-            amount,
-        };
-        create_mint_body_code(&params, faucet.id())
-    };
-    let tx_script = CodeBuilder::default().compile_tx_script(format!(
-        "
-        @transaction_script
-        pub proc main
-            {mint_public_note}
-            {mint_note_under_test}
-        end
-        ",
-        mint_public_note = mint_code(&public_note),
-        mint_note_under_test = mint_code(&note),
-    ))?;
-
-    let executed = mock_chain
-        .build_transaction(faucet.id())
-        .tx_script(tx_script)
-        .expected_output_note(RawOutputNote::Full(public_note))
-        .expected_output_note(RawOutputNote::Full(note))
-        .build()?
-        .execute()
-        .await?;
-
-    assert!(executed.output_notes().get_note(0).attachments().is_empty());
-    assert_issuer_decrypts_note(&executed, &issuer_secret_key())?;
-
-    Ok(())
-}
-
-/// A network faucet consumes a MINT note with a public output note, which gets no attachment. It
-/// cannot consume a MINT note with a private output note, which holds only that note's recipient
-/// digest, so the attachment cannot be built.
+/// A network faucet consumes a MINT note with a public or a private output note. The send policy
+/// runs with the faucet as the native account, so the minted note gets no attachment, and the
+/// faucet mints the private note although the MINT note holds only its recipient digest.
 ///
 /// The faucet consumes a public MINT note first, so the output note under test is at
 /// [`SEALED_NOTE_IDX`].
@@ -633,7 +592,7 @@ async fn faucet_mints_private_note_with_attachment() -> anyhow::Result<()> {
 #[case::public_output_note(NoteType::Public)]
 #[case::private_output_note(NoteType::Private)]
 #[tokio::test]
-async fn network_faucet_mints_only_public_output_notes(
+async fn network_faucet_mints_notes_without_attachment(
     #[case] output_note_type: NoteType,
 ) -> anyhow::Result<()> {
     let owner = AccountId::try_from(ACCOUNT_ID_SENDER)?;
@@ -653,29 +612,18 @@ async fn network_faucet_mints_only_public_output_notes(
     builder.add_output_note(RawOutputNote::Full(mint_note_under_test.clone()));
     let mock_chain = builder.build()?;
 
-    let result = mock_chain
+    let executed = mock_chain
         .build_transaction(faucet.id())
         .authenticated_input_note(first_mint_note.id())
         .authenticated_input_note(mint_note_under_test.id())
         .build()?
         .execute()
-        .await;
+        .await?;
 
-    match output_note_type {
-        NoteType::Public => {
-            let executed = result?;
-            let minted_note = executed.output_notes().get_note(SEALED_NOTE_IDX);
-            assert_eq!(minted_note.recipient_digest(), output_note.recipient().digest());
-            assert!(minted_note.attachments().is_empty());
-        },
-        NoteType::Private => {
-            assert_transaction_executor_error!(
-                result,
-                matches ExecutionError::AdviceError { err: AdviceError::MapKeyNotFound { key }, .. }
-                    if key == output_note.recipient().digest()
-            );
-        },
-    }
+    let minted_note = executed.output_notes().get_note(SEALED_NOTE_IDX);
+    assert_eq!(minted_note.metadata().note_type(), output_note_type);
+    assert_eq!(minted_note.recipient_digest(), output_note.recipient().digest());
+    assert!(minted_note.attachments().is_empty());
 
     Ok(())
 }
@@ -715,7 +663,7 @@ async fn swap_with_private_payback_cannot_be_filled() -> anyhow::Result<()> {
 
     assert_transaction_executor_error!(
         result,
-        matches ExecutionError::AdviceError { err: AdviceError::MapKeyNotFound { key }, .. }
+        matches ProcessorError::Advice(AdviceError::MapKeyNotFound { key })
             if key == payback_note.recipient().digest()
     );
 

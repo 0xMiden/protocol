@@ -146,7 +146,7 @@ The ability to facilitate both, local and network transactions, **is one of the 
 
 - There is no nullifier check during a `Transaction`. Nullifiers are checked by the Miden operator during `Transaction` verification. So at the local level, there is "double spending." If a note was already spent, i.e. there exists a nullifier for that note, the block producer would never include the `Transaction` as it would make the block invalid.
 
-- One of the main reasons for separating execution and proving steps is to allow _stateless provers_; i.e., the executed `Transaction` has all the data it needs to re-execute and prove a `Transaction` without database access. This supports easier proof-generation distribution.
+- One of the main reasons for separating execution and proving steps is to allow _stateless provers_; i.e., execution records an execution witness, which has all the data a prover needs to prove a `Transaction` without re-executing it and without database access. This supports easier proof-generation distribution.
 
 - Not all transactions require notes. For example, the owner of a faucet can mint new tokens using only a `Transaction` script, without interacting with external notes.
 

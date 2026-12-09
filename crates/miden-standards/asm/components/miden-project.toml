@@ -20,6 +20,7 @@ members = [
   "faucets/policies/burn/min_burn_amount",
   "faucets/policies/burn/owner_controlled/owner_only",
   "faucets/policies/mint/allow_all",
+  "faucets/policies/mint/note_script_only",
   "faucets/policies/mint/owner_controlled/owner_only",
   "faucets/policies/policy_manager",
   "faucets/policies/transfer/allow_all",
@@ -44,6 +45,6 @@ members = [
 version = "1.0.0-rc.1"
 
 [workspace.dependencies]
-miden-core      = { linkage = "dynamic", version = "1.0.0-rc.1" }
+miden-core      = { linkage = "dynamic", version = "1.0.0-rc.2" }
 miden-protocol  = { linkage = "dynamic", version = "1.0.0-rc.1" }
 miden-standards = { linkage = "dynamic", version = "1.0.0-rc.1" }

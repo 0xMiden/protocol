@@ -2,14 +2,13 @@ use alloc::collections::BTreeSet;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use miden_processor::{FutureMaybeSend, MastForestStore, Word};
+use miden_processor::{FutureMaybeSend, LoadedMastForest, Word};
 use miden_protocol::account::{AccountId, PartialAccount, StorageMapKey, StorageMapWitness};
 use miden_protocol::assembly::mast::MastForest;
 use miden_protocol::asset::{AssetId, AssetWitness};
 use miden_protocol::block::code_tree::{CodeTreeRoot, CodeWitness};
 use miden_protocol::block::{BlockHeader, BlockNumber};
 use miden_protocol::code::ProcedureRoot;
-use miden_protocol::note::{NoteScript, NoteScriptRoot};
 use miden_protocol::protocol_config::ProtocolConfig;
 use miden_protocol::transaction::{AccountInputs, PartialBlockchain};
 
@@ -20,7 +19,7 @@ use crate::DataStoreError;
 
 /// The [DataStore] trait defines the interface that transaction objects use to fetch data
 /// required for transaction execution.
-pub trait DataStore: MastForestStore {
+pub trait DataStore {
     /// Returns all the data required to execute a transaction against the account with the
     /// specified ID and consuming input notes created in blocks in the input `ref_blocks` set.
     ///
@@ -98,7 +97,7 @@ pub trait DataStore: MastForestStore {
     /// reference to code that the code tree already contains can stay an external node. The data
     /// store leaves out the code that it does not have.
     ///
-    /// Unlike [`MastForestStore::get`], which provides code for execution, this method must only
+    /// Unlike [`Self::get_mast_forest`], which provides code for execution, this method must only
     /// return code that is expected to be published, because the transaction adds it to the public
     /// code registry.
     fn get_code_to_register(
@@ -106,20 +105,14 @@ pub trait DataStore: MastForestStore {
         procedure_roots: BTreeSet<ProcedureRoot>,
     ) -> impl FutureMaybeSend<Result<Vec<Arc<MastForest>>, DataStoreError>>;
 
-    /// Returns a note script with the specified root, or `None` if not found.
-    ///
-    /// This method will try to find a note script with the specified root in the data store.
-    /// If the script is not found, it returns `Ok(None)` rather than an error, as "not found"
-    /// is a valid, expected outcome.
-    ///
-    /// **Note:** Data store implementers do not need to handle standard note scripts (e.g. P2ID).
-    /// These are resolved directly by the transaction executor and will not trigger this method.
+    /// Returns the MAST forest that contains the procedure with the provided root, or `None` if
+    /// the data store does not have it.
     ///
     /// # Errors
     /// Returns an error if the data store encountered an internal error while attempting to
-    /// retrieve the script.
-    fn get_note_script(
+    /// retrieve the forest.
+    fn get_mast_forest(
         &self,
-        script_root: NoteScriptRoot,
-    ) -> impl FutureMaybeSend<Result<Option<NoteScript>, DataStoreError>>;
+        procedure_root: ProcedureRoot,
+    ) -> impl FutureMaybeSend<Result<Option<LoadedMastForest>, DataStoreError>>;
 }

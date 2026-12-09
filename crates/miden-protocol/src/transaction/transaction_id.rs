@@ -3,7 +3,7 @@ use core::fmt::{Debug, Display};
 use miden_crypto_derive::WordWrapper;
 
 use super::{ExecutedTransaction, Felt, Hasher, ProvenTransaction, Word};
-use crate::block::code_tree::CodePatchCommitment;
+use crate::transaction::TransactionCodePatchCommitment;
 use crate::{WORD_SIZE, ZERO};
 
 // TRANSACTION COMMITMENTS
@@ -17,7 +17,7 @@ pub struct TransactionCommitments {
     input_notes_commitment: Word,
     output_notes_commitment: Word,
     logs_commitment: Word,
-    code_patch_commitment: CodePatchCommitment,
+    code_patch_commitment: TransactionCodePatchCommitment,
 }
 
 impl TransactionCommitments {
@@ -31,7 +31,7 @@ impl TransactionCommitments {
         input_notes_commitment: Word,
         output_notes_commitment: Word,
         logs_commitment: Word,
-        code_patch_commitment: CodePatchCommitment,
+        code_patch_commitment: TransactionCodePatchCommitment,
     ) -> Self {
         Self {
             init_account_commitment,
@@ -88,7 +88,7 @@ impl TransactionCommitments {
     }
 
     /// Returns the code patch commitment.
-    pub fn code_patch_commitment(&self) -> CodePatchCommitment {
+    pub fn code_patch_commitment(&self) -> TransactionCodePatchCommitment {
         self.code_patch_commitment
     }
 }

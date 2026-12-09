@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 
 use anyhow::Context;
 use miden_processor::advice::{AdviceInputs, AdviceStack};
-use miden_processor::{EMPTY_WORD, ExecutionError, ExecutionOutput, Felt};
+use miden_processor::{EMPTY_WORD, ExecutionOutput, Felt, ProcessorError};
 use miden_protocol::account::component::AccountComponentMetadata;
 use miden_protocol::account::{
     Account,
@@ -1415,17 +1415,17 @@ async fn test_prove_fpi_two_foreign_accounts_chain() -> anyhow::Result<()> {
         .with_dynamically_linked_package(first_foreign_account_component.component_code())?
         .compile_tx_script(code)?;
 
-    let executed_transaction = mock_chain
+    let provable_transaction = mock_chain
         .build_transaction(native_account.id())
         .foreign_accounts(foreign_account_inputs)
         .tx_script(tx_script)
         .with_source_manager(source_manager)
         .build()?
-        .execute()
+        .execute_provable()
         .await?;
 
     // Prove the executed transaction which uses FPI across two foreign accounts.
-    LocalTransactionProver::default().prove(executed_transaction)?;
+    LocalTransactionProver::default().prove(provable_transaction)?;
 
     Ok(())
 }
@@ -1557,7 +1557,7 @@ async fn test_fpi_procedure_not_part_of_foreign_account() -> anyhow::Result<()> 
     // Test the real kernel error once https://github.com/0xMiden/protocol/issues/3441 lands.
     assert_transaction_executor_error!(
         result,
-        matches ExecutionError::EventError { error: ref event_err, .. }
+        matches ProcessorError::Event { source: ref event_err, .. }
             if matches!(
                 event_err.downcast_ref::<TransactionKernelError>(),
                 Some(TransactionKernelError::UnknownAccountProcedure(_))

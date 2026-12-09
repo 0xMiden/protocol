@@ -15,16 +15,8 @@ use super::{
 };
 use crate::Word;
 use crate::account::{AccountPatch, PartialAccount};
-use crate::block::code_tree::CodePatch;
 use crate::block::{BlockHeader, BlockNumber};
-use crate::transaction::TransactionInputs;
-use crate::utils::serde::{
-    ByteReader,
-    ByteWriter,
-    Deserializable,
-    DeserializationError,
-    Serializable,
-};
+use crate::transaction::{TransactionCodePatch, TransactionInputs};
 
 // EXECUTED TRANSACTION
 // ================================================================================================
@@ -35,9 +27,12 @@ use crate::utils::serde::{
 /// - It contains a complete description of the effects of the transaction. Specifically, it
 ///   contains all output notes created as the result of the transaction and describes all the
 ///   changes made to the involved account (i.e., the account delta).
-/// - It contains all the information required to re-execute and prove the transaction in a
-///   stateless manner. This includes all public transaction inputs and the data the host loaded
-///   lazily while executing the transaction (see [`TransactionInputs`]).
+/// - It contains the [`TransactionInputs`] with all the data required to re-execute the transaction
+///   in a stateless manner. This includes all public transaction inputs and the data the host
+///   loaded lazily while executing the transaction.
+///
+/// It cannot be proven without re-execution. A [`ProvableTransaction`](super::ProvableTransaction)
+/// additionally carries the execution witness that proving needs.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExecutedTransaction {
     id: TransactionId,
@@ -133,7 +128,7 @@ impl ExecutedTransaction {
     }
 
     /// Returns the code patch of this transaction.
-    pub fn code_patch(&self) -> &CodePatch {
+    pub fn code_patch(&self) -> &TransactionCodePatch {
         self.tx_outputs.code_patch()
     }
 
@@ -207,37 +202,6 @@ impl TransactionMeasurements {
     /// Returns the total number of cycles spent executing the transaction.
     pub fn total_cycles(&self) -> usize {
         self.prologue + self.notes_processing + self.tx_script_processing + self.epilogue
-    }
-}
-
-impl Serializable for TransactionMeasurements {
-    fn write_into<W: ByteWriter>(&self, target: &mut W) {
-        self.prologue.write_into(target);
-        self.notes_processing.write_into(target);
-        self.note_execution.write_into(target);
-        self.tx_script_processing.write_into(target);
-        self.epilogue.write_into(target);
-        self.auth_procedure.write_into(target);
-    }
-}
-
-impl Deserializable for TransactionMeasurements {
-    fn read_from<R: ByteReader>(source: &mut R) -> Result<Self, DeserializationError> {
-        let prologue = usize::read_from(source)?;
-        let notes_processing = usize::read_from(source)?;
-        let note_execution = Vec::<(NoteId, usize)>::read_from(source)?;
-        let tx_script_processing = usize::read_from(source)?;
-        let epilogue = usize::read_from(source)?;
-        let auth_procedure = usize::read_from(source)?;
-
-        Ok(Self {
-            prologue,
-            notes_processing,
-            note_execution,
-            tx_script_processing,
-            epilogue,
-            auth_procedure,
-        })
     }
 }
 

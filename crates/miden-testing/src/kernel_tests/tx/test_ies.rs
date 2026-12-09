@@ -6,7 +6,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use anyhow::Context;
-use miden_processor::ExecutionError;
+use miden_processor::ProcessorError;
 use miden_processor::advice::AdviceError;
 use miden_protocol::account::auth::{AuthScheme, AuthSecretKey};
 use miden_protocol::account::component::AccountComponentMetadata;
@@ -17,7 +17,12 @@ use miden_protocol::crypto::ecdh::ecgfp5::{PublicKey, SecretKey};
 use miden_protocol::crypto::ies::ecgfp5_eidos::{self, Envelope};
 use miden_protocol::note::NoteType;
 use miden_protocol::testing::account_id::ACCOUNT_ID_REGULAR_PUBLIC_ACCOUNT_UPDATABLE_CODE;
-use miden_protocol::transaction::{ExecutedTransaction, IesSealSeed, TransactionScript};
+use miden_protocol::transaction::{
+    ExecutedTransaction,
+    IesSealSeed,
+    ProvableTransaction,
+    TransactionScript,
+};
 use miden_protocol::{Felt, MAX_IES_SEAL_REQUESTS_PER_TX, WORD_SIZE, Word};
 use miden_standards::account::auth::{Approver, ApproverSet, MultisigAuthArgs};
 use miden_standards::code_builder::CodeBuilder;
@@ -71,17 +76,19 @@ async fn ies_seal_encrypts_to_recipient_public_key(
 ) -> anyhow::Result<()> {
     let recipient_secret = secret_key(1);
 
-    let executed_tx =
+    let provable_tx =
         execute_sealing_transaction(&[recipient_secret.public_key()], sealing_account).await?;
+    let executed_tx = provable_tx.executed_transaction();
 
     let plaintext =
-        ecgfp5_eidos::open(&recipient_secret, &felts(CONTEXT), &envelope(&executed_tx, 0)?)?;
+        ecgfp5_eidos::open(&recipient_secret, &felts(CONTEXT), &envelope(executed_tx, 0)?)?;
     assert_eq!(plaintext, felts(PLAINTEXT));
+    let executed_tx_id = executed_tx.id();
 
-    let proven_tx = LocalTransactionProver::default().prove(executed_tx.clone())?;
+    let proven_tx = LocalTransactionProver::default().prove(provable_tx)?;
 
     // The transaction ID commits to the output notes, which hold the envelope.
-    assert_eq!(proven_tx.id(), executed_tx.id());
+    assert_eq!(proven_tx.id(), executed_tx_id);
 
     Ok(())
 }
@@ -99,17 +106,19 @@ async fn ies_seal_derives_a_secret_per_request(
     let recipient_secrets = recipient_seeds.map(secret_key);
     let recipients = recipient_secrets.each_ref().map(SecretKey::public_key);
 
-    let executed_tx = execute_sealing_transaction(&recipients, SealingAccount::Native).await?;
+    let provable_tx = execute_sealing_transaction(&recipients, SealingAccount::Native).await?;
+    let executed_tx = provable_tx.executed_transaction();
 
-    let envelopes = [envelope(&executed_tx, 0)?, envelope(&executed_tx, 1)?];
+    let envelopes = [envelope(executed_tx, 0)?, envelope(executed_tx, 1)?];
     assert_ne!(envelopes[0].ephemeral_key(), envelopes[1].ephemeral_key());
     for (recipient_secret, envelope) in recipient_secrets.iter().zip(&envelopes) {
         let plaintext = ecgfp5_eidos::open(recipient_secret, &felts(CONTEXT), envelope)?;
         assert_eq!(plaintext, felts(PLAINTEXT));
     }
 
-    let proven_tx = LocalTransactionProver::default().prove(executed_tx.clone())?;
-    assert_eq!(proven_tx.id(), executed_tx.id());
+    let executed_tx_id = executed_tx.id();
+    let proven_tx = LocalTransactionProver::default().prove(provable_tx)?;
+    assert_eq!(proven_tx.id(), executed_tx_id);
 
     Ok(())
 }
@@ -120,7 +129,7 @@ async fn ies_seal_derives_a_secret_per_request(
 async fn ies_seal_secret_depends_on_plaintext() -> anyhow::Result<()> {
     let recipient_secret = secret_key(1);
     let recipient = recipient_secret.public_key();
-    let executed_tx = execute_sealing_transaction(&[recipient], SealingAccount::Native).await?;
+    let provable_tx = execute_sealing_transaction(&[recipient], SealingAccount::Native).await?;
 
     let mut other_plaintext = felts(PLAINTEXT);
     other_plaintext[0] = Felt::from(99_u32);
@@ -132,10 +141,13 @@ async fn ies_seal_secret_depends_on_plaintext() -> anyhow::Result<()> {
     );
     let other_tx = execute(None, compile_tx_script(&code, 1, None)?).await?;
 
-    let other_envelope = envelope(&other_tx, 0)?;
+    let other_envelope = envelope(other_tx.executed_transaction(), 0)?;
     let plaintext = ecgfp5_eidos::open(&recipient_secret, &felts(CONTEXT), &other_envelope)?;
     assert_eq!(plaintext, other_plaintext);
-    assert_ne!(other_envelope.ephemeral_key(), envelope(&executed_tx, 0)?.ephemeral_key());
+    assert_ne!(
+        other_envelope.ephemeral_key(),
+        envelope(provable_tx.executed_transaction(), 0)?.ephemeral_key()
+    );
 
     Ok(())
 }
@@ -250,7 +262,7 @@ async fn ies_seal_rejects_unanswerable_request(
 
     assert_transaction_executor_error!(
         result,
-        matches ExecutionError::EventError { error: ref event_err, .. }
+        matches ProcessorError::Event { source: ref event_err, .. }
             if event_err.downcast_ref::<TransactionKernelError>().is_some_and(is_expected_error)
     );
 
@@ -268,7 +280,7 @@ async fn core_seal_without_request_fails() -> anyhow::Result<()> {
 
     assert_transaction_executor_error!(
         result,
-        matches ExecutionError::AdviceError { err: AdviceError::StackReadFailed, .. }
+        matches ProcessorError::Advice(AdviceError::StackReadFailed)
     );
 
     Ok(())
@@ -311,7 +323,7 @@ async fn ies_seal_requests_are_limited_per_transaction(
     if is_rejected {
         assert_transaction_executor_error!(
             result,
-            matches ExecutionError::EventError { error: ref event_err, .. }
+            matches ProcessorError::Event { source: ref event_err, .. }
                 if matches!(
                     event_err.downcast_ref::<TransactionKernelError>(),
                     Some(TransactionKernelError::TooManyIesSealRequests)
@@ -364,7 +376,7 @@ async fn ies_seal_derives_the_secret_from_the_request_event() -> anyhow::Result<
     let expected_key = IesSealSeed::new([0; 32])
         .derive_ephemeral_secret(0, &recipient, context_digest, plaintext_digest)
         .public_key();
-    assert_eq!(envelope(&executed_tx, 0)?.ephemeral_key(), expected_key);
+    assert_eq!(envelope(executed_tx.executed_transaction(), 0)?.ephemeral_key(), expected_key);
 
     Ok(())
 }
@@ -379,7 +391,7 @@ async fn ies_seal_derives_the_secret_from_the_request_event() -> anyhow::Result<
 pub(super) async fn execute_sealing_transaction(
     recipients: &[PublicKey],
     sealing_account: SealingAccount,
-) -> anyhow::Result<ExecutedTransaction> {
+) -> anyhow::Result<ProvableTransaction> {
     let sealing_code = sealing_code(recipients);
 
     let (tx_script, foreign_account) = match sealing_account {
@@ -432,7 +444,7 @@ pub(super) async fn execute_sealing_transaction(
 async fn execute(
     foreign_account: Option<&Account>,
     tx_script: TransactionScript,
-) -> Result<ExecutedTransaction, TransactionExecutorError> {
+) -> Result<ProvableTransaction, TransactionExecutorError> {
     let account = mock_account();
     let accounts = [Some(&account), foreign_account].into_iter().flatten().cloned();
     let mut mock_chain = MockChainBuilder::with_accounts(accounts).unwrap().build().unwrap();
@@ -445,7 +457,7 @@ async fn execute(
             .unwrap()]);
     }
 
-    tx_builder.build().unwrap().execute().await
+    tx_builder.build().unwrap().execute_provable().await
 }
 
 /// Compiles a transaction script that runs `sealing_code`, which leaves `num_envelopes` envelopes

@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 use miden_processor::{PrecompileWitness, VmWitness};
 use miden_protocol::batch::{BatchOutputs, ProposedBatch};
 
-// EXECUTED BATCH
+// PROVABLE BATCH
 // ================================================================================================
 
 /// A [`ProposedBatch`] whose batch kernel has been executed, but not yet proven.
@@ -13,15 +13,15 @@ use miden_protocol::batch::{BatchOutputs, ProposedBatch};
 /// needs: the batch kernel's VM witness and the portable precompile witnesses of the batch's
 /// transactions in transaction order.
 #[derive(Debug)]
-pub struct ExecutedBatch {
+pub struct ProvableBatch {
     proposed_batch: ProposedBatch,
     witness: VmWitness,
     precompile_witnesses: Vec<PrecompileWitness>,
     batch_outputs: BatchOutputs,
 }
 
-impl ExecutedBatch {
-    /// Creates a new [`ExecutedBatch`] from the proposed batch, its VM and precompile
+impl ProvableBatch {
+    /// Creates a new [`ProvableBatch`] from the proposed batch, its VM and precompile
     /// witnesses, and the public outputs produced by executing the batch kernel over it.
     pub(crate) fn new(
         proposed_batch: ProposedBatch,
@@ -52,7 +52,7 @@ impl ExecutedBatch {
         &self.batch_outputs
     }
 
-    /// Consumes the executed batch, returning the proposed batch and the witnesses needed to prove
+    /// Consumes the provable batch, returning the proposed batch and the witnesses needed to prove
     /// it.
     pub(crate) fn into_parts(self) -> (ProposedBatch, VmWitness, Vec<PrecompileWitness>) {
         (self.proposed_batch, self.witness, self.precompile_witnesses)

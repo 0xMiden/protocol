@@ -1,12 +1,12 @@
-use miden_processor::{DefaultHost, ExecutionError, ExecutionOptions, FastProcessor};
+use miden_processor::{DefaultHost, ExecutionOptions, Processor};
 use miden_protocol::block::{BlockKernel, BlockOutputs, ProposedBlock};
 
-use crate::{BlockProverError, ExecutedBlock};
+use crate::{BlockProverError, ProvableBlock};
 
 // BLOCK EXECUTOR
 // ================================================================================================
 
-/// Executes the block kernel over a [`ProposedBlock`], producing an [`ExecutedBlock`].
+/// Executes the block kernel over a [`ProposedBlock`], producing an [`ProvableBlock`].
 #[derive(Debug, Clone)]
 pub struct BlockExecutor {
     execution_options: ExecutionOptions,
@@ -34,7 +34,7 @@ impl BlockExecutor {
         self.execution_options.clone()
     }
 
-    /// Runs the block kernel over the [`ProposedBlock`], returning an [`ExecutedBlock`] that can be
+    /// Runs the block kernel over the [`ProposedBlock`], returning an [`ProvableBlock`] that can be
     /// passed to [`LocalBlockProver::prove`](crate::LocalBlockProver::prove).
     ///
     /// # Errors
@@ -45,27 +45,25 @@ impl BlockExecutor {
     pub fn execute(
         &self,
         proposed_block: ProposedBlock,
-    ) -> Result<ExecutedBlock, BlockProverError> {
+    ) -> Result<ProvableBlock, BlockProverError> {
         let (stack_inputs, advice_inputs) = BlockKernel::prepare_inputs(&proposed_block);
 
-        let processor = FastProcessor::new_with_options(
-            stack_inputs,
-            advice_inputs,
-            self.execution_options.clone(),
-        )
-        .map_err(ExecutionError::advice_error_no_context)
-        .map_err(BlockProverError::BlockKernelExecutionFailed)?;
-
-        let witness = processor
-            .execute_for_proving_sync(&BlockKernel::main(), &mut DefaultHost::default())
-            .map_err(BlockProverError::BlockKernelExecutionFailed)?;
+        let program = BlockKernel::main();
+        let witness = Processor::new(&program)
+            .with_stack_inputs(stack_inputs)
+            .with_advice(advice_inputs)
+            .with_options(self.execution_options.clone())
+            .record_witness()
+            .run_sync(&mut DefaultHost::default())
+            .map_err(BlockProverError::BlockKernelExecutionFailed)?
+            .witness;
 
         // Parse and validate the output stack shape (padding cells are zero); the actual output
         // values themselves are not checked until the kernel computes them.
         let block_outputs = BlockOutputs::parse(witness.claim().stack_outputs())
             .map_err(BlockProverError::BlockKernelOutputInvalid)?;
 
-        Ok(ExecutedBlock::new(proposed_block, witness, block_outputs))
+        Ok(ProvableBlock::new(proposed_block, witness, block_outputs))
     }
 }
 

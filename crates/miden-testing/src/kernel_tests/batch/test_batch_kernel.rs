@@ -94,14 +94,14 @@ async fn proven_transactions(
 
     let mut transactions = Vec::with_capacity(accounts_with_notes.len());
     for (account, note) in accounts_with_notes {
-        let executed = chain
+        let provable = chain
             .build_transaction(account.id())
             .authenticated_input_note(note.id())
             .build()?
-            .execute()
+            .execute_provable()
             .await?;
         let proven = LocalTransactionProver::default()
-            .prove(executed)
+            .prove(provable)
             .context("failed to prove transaction")?;
         transactions.push(Arc::new(proven));
     }

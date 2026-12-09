@@ -4,7 +4,7 @@ use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use miden_processor::ExecutionError;
+use miden_processor::ProcessorError;
 use miden_protocol::account::auth::AuthScheme;
 use miden_protocol::account::component::AccountComponentMetadata;
 use miden_protocol::account::{
@@ -58,7 +58,7 @@ use miden_protocol::note::{
     NoteTag,
     NoteType,
 };
-use miden_protocol::transaction::{ExecutedTransaction, RawOutputNote};
+use miden_protocol::transaction::{ExecutedTransaction, ProvableTransaction, RawOutputNote};
 use miden_protocol::utils::sync::LazyLock;
 use miden_protocol::{Felt, Hasher, WORD_SIZE, Word};
 use miden_standards::account::access::{Authority, Pausable};
@@ -390,7 +390,7 @@ async fn test_faucet_with_invalid_callback_root_fails() -> anyhow::Result<()> {
 
     assert_transaction_executor_error!(
         result,
-        matches ExecutionError::EventError { error: ref event_err, .. }
+        matches ProcessorError::Event { source: ref event_err, .. }
             if matches!(
                 event_err.downcast_ref::<TransactionKernelError>(),
                 Some(TransactionKernelError::UnknownAccountProcedure(root)) if *root == arbitrary_root
@@ -1084,7 +1084,7 @@ async fn test_note_sealed_callback_attachments_are_appended_to_note(
         .collect::<Vec<_>>();
     let (note, result) =
         execute_note_sealing_tx(&faucet_callbacks, vec![creator_attachment.clone()]).await?;
-    let executed_tx = result?;
+    let provable_tx = result?;
 
     let mut expected_attachments = vec![creator_attachment];
     for (_, attachments) in &faucets {
@@ -1097,11 +1097,11 @@ async fn test_note_sealed_callback_attachments_are_appended_to_note(
         NoteAttachments::new(expected_attachments)?,
     );
 
-    let output_note = executed_tx.output_notes().get_note(0);
+    let output_note = provable_tx.executed_transaction().output_notes().get_note(0);
     assert_eq!(output_note.attachments(), expected_note.attachments());
     assert_eq!(output_note.id(), expected_note.id());
 
-    let proven_tx = LocalTransactionProver::default().prove(executed_tx)?;
+    let proven_tx = LocalTransactionProver::default().prove(provable_tx)?;
     assert_eq!(proven_tx.output_notes().get_note(0).id(), expected_note.id());
 
     Ok(())
@@ -1245,7 +1245,14 @@ async fn test_single_attachment_list_with_reserved_scheme(
         execute_note_sealing_tx(&[([42; 32], &note_callback_masm)], Vec::new()).await?;
 
     match expected_error {
-        None => assert!(result?.output_notes().get_note(0).attachments().is_empty()),
+        None => assert!(
+            result?
+                .executed_transaction()
+                .output_notes()
+                .get_note(0)
+                .attachments()
+                .is_empty()
+        ),
         Some(expected_error) => assert_transaction_executor_error!(result, expected_error),
     }
 
@@ -1602,7 +1609,7 @@ fn word_attachments(attachments: &[(u16, Word)]) -> anyhow::Result<Vec<NoteAttac
 async fn execute_note_sealing_tx(
     faucets: &[([u8; 32], &str)],
     creator_attachments: Vec<NoteAttachment>,
-) -> anyhow::Result<(Note, Result<ExecutedTransaction, TransactionExecutorError>)> {
+) -> anyhow::Result<(Note, Result<ProvableTransaction, TransactionExecutorError>)> {
     let mut builder = MockChain::builder();
     let faucets = faucets
         .iter()
@@ -1696,7 +1703,7 @@ async fn execute_note_sealing_tx(
         .foreign_accounts(foreign_accounts)
         .expected_output_note(RawOutputNote::Full(note.clone()))
         .build()?
-        .execute()
+        .execute_provable()
         .await;
 
     Ok((note, result))

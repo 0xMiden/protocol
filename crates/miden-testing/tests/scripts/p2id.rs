@@ -122,12 +122,13 @@ async fn prove_consume_note_with_new_account() -> anyhow::Result<()> {
     // --------------------------------------------------------------------------------------------
 
     // Execute the transaction and get the witness
-    let executed_transaction = mock_chain
+    let provable_transaction = mock_chain
         .build_transaction(target_account.clone())
         .authenticated_input_note(note.id())
         .build()?
-        .execute()
+        .execute_provable()
         .await?;
+    let executed_transaction = provable_transaction.executed_transaction();
 
     // Apply delta to the target account to verify it is no longer new
     let target_account_after: Account = Account::new_existing(
@@ -142,7 +143,7 @@ async fn prove_consume_note_with_new_account() -> anyhow::Result<()> {
         executed_transaction.final_account().to_commitment(),
         target_account_after.to_commitment()
     );
-    prove_and_verify_transaction_complete(executed_transaction).await?;
+    prove_and_verify_transaction_complete(provable_transaction).await?;
     Ok(())
 }
 
@@ -176,13 +177,14 @@ async fn prove_consume_multiple_notes() -> anyhow::Result<()> {
         .authenticated_input_notes([note_1.clone(), note_2.clone()])
         .build()?;
 
-    let executed_transaction = mock_tx.execute().await?;
+    let provable_transaction = mock_tx.execute_provable().await?;
+    let executed_transaction = provable_transaction.executed_transaction();
 
     account.apply_patch(executed_transaction.account_patch())?;
     let resulting_asset = account.vault().assets().next().unwrap();
     assert_eq!(resulting_asset.unwrap_fungible().amount().as_u64(), 123);
 
-    prove_and_verify_transaction_complete(executed_transaction).await?;
+    prove_and_verify_transaction_complete(provable_transaction).await?;
 
     Ok(())
 }
@@ -420,13 +422,6 @@ async fn test_p2id_note_constructors(
     if note_type == NoteType::Public {
         assert_eq!(output_note, &RawOutputNote::Full(expected_note.clone()));
     }
-
-    // The host resolved the script lazily, so the inputs must contain it for re-execution.
-    let p2id_script = P2idNote::script();
-    assert_eq!(
-        executed_transaction.tx_inputs().note_scripts().get(&p2id_script.root()),
-        Some(&p2id_script)
-    );
 
     // Only the target account can consume the created note.
     let rejected = mock_chain
