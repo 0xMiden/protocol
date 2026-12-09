@@ -39,6 +39,14 @@ miden_crypto::eidos_domain_registry! {
                     terms commitment, payment assets commitment, sender commitment; \
                     zero-pad the final block",
             }
+            pub TOKEN_RESTRICTION_REPLACEMENT_TOKEN_DOMAIN: TokenRestrictionReplacementTokenDomain {
+                local_id: 0x8003,
+                version: DomainVersion::numbered(1),
+                encoding: FeltSequence,
+                description: "Values of the replacement tokens of confiscated non-fungible tokens.",
+                schema: "param0 = 8 Felts; param1 = param2 = 0; \
+                    asset value of the confiscated token followed by an empty word",
+            }
         }
     }
 }

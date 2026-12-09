@@ -43,6 +43,12 @@ pub enum TokenRestriction {
     Unrestricted,
     /// The token is frozen and can be unfrozen.
     Frozen,
+    /// The token is confiscated, which is final, and its replacement token was issued.
+    Confiscated {
+        /// The token ID of the replacement token (see
+        /// [`TokenRestrictionManager::replacement_token`]).
+        replacement: AssetClass,
+    },
 }
 
 impl TokenRestriction {
@@ -50,14 +56,20 @@ impl TokenRestriction {
     // `STATE_*` constants in the token restriction MASM.
     const STATE_UNRESTRICTED: u8 = 0;
     const STATE_FROZEN: u8 = 1;
+    const STATE_CONFISCATED: u8 = 2;
 
-    /// Decodes a restriction from its storage map value `[state, 0, 0, 0]`.
+    /// Decodes a restriction from its storage map value
+    /// `[state, replacement_token_id_suffix, replacement_token_id_prefix, 0]`.
     fn from_storage_value(value: Word) -> Result<Self, TokenRestrictionError> {
         let state = value[0];
         if state == Felt::from(Self::STATE_UNRESTRICTED) {
             Ok(Self::Unrestricted)
         } else if state == Felt::from(Self::STATE_FROZEN) {
             Ok(Self::Frozen)
+        } else if state == Felt::from(Self::STATE_CONFISCATED) {
+            Ok(Self::Confiscated {
+                replacement: AssetClass::new(value[1], value[2]),
+            })
         } else {
             Err(TokenRestrictionError::UnknownState(state))
         }
@@ -78,7 +90,8 @@ static RESTRICTIONS_SLOT_NAME: LazyLock<StorageSlotName> = LazyLock::new(|| {
 ///
 /// A restriction is recorded per token ID, independent of which account holds the token. A token
 /// can be frozen only while it is issued in the faucet's asset-status registry, and a frozen token
-/// can be unfrozen.
+/// can be unfrozen. An issued token can be confiscated, which is final and issues its replacement
+/// token.
 ///
 /// This is **not** an installable account component on its own. The component that installs the
 /// storage map ([`TokenRestrictionPolicy`](crate::account::policies::TokenRestrictionPolicy))
@@ -88,8 +101,9 @@ static RESTRICTIONS_SLOT_NAME: LazyLock<StorageSlotName> = LazyLock::new(|| {
 ///
 /// - [`Self::restrictions_slot()`]: storage map laid out as:
 ///   - key: `[token_id_suffix, token_id_prefix, 0, 0]`
-///   - value: `[state, 0, 0, 0]`, where `state` is `1` for a frozen token. An unrestricted token
-///     has no entry.
+///   - value: `[state, replacement_token_id_suffix, replacement_token_id_prefix, 0]`, where `state`
+///     is `1` for a frozen token and `2` for a confiscated token. The replacement token ID is set
+///     only for a confiscated token. An unrestricted token has no entry.
 #[derive(Debug)]
 pub struct TokenRestrictionStorage;
 

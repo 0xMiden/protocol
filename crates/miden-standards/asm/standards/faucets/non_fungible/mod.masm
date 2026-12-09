@@ -324,6 +324,82 @@ pub proc mint_and_send(
     # => [note_idx, pad(15)]
 end
 
+#! Issues the token with the provided asset value to a new output note.
+#!
+#! The token ID derived from the asset value is marked issued in the status registry (asserting it
+#! was not already issued), and an output note carrying the asset minted for the active faucet is
+#! created.
+#!
+#! The note is left unsealed so the caller can add attachments; the caller must seal it.
+#!
+#! Inputs:  [ASSET_VALUE, tag, note_type, RECIPIENT]
+#! Outputs: [note_idx]
+#!
+#! Where:
+#! - ASSET_VALUE is the asset value of the token to issue.
+#! - tag, note_type configure the output note.
+#! - RECIPIENT is the recipient of the asset.
+#! - note_idx is the index of the created note.
+#!
+#! Panics if:
+#! - the token ID derived from ASSET_VALUE has already been issued.
+#!
+#! Invocation: exec
+@locals(4)
+pub proc issue(
+    asset_value: word,
+    tag: NoteTag,
+    note_type: NoteType,
+    recipient: NoteRecipient
+) -> OutputNoteIndex
+    # save the asset value for the asset creation
+    loc_storew_le.ASSET_VALUE_LOCAL
+    # => [ASSET_VALUE, tag, note_type, RECIPIENT]
+
+    # build the status key from the token ID (asset value elements 0 and 1)
+    exec.non_fungible_asset::value_into_asset_class
+    # => [token_id_suffix, token_id_prefix, tag, note_type, RECIPIENT]
+
+    exec.create_status_key
+    # => [STATUS_KEY, tag, note_type, RECIPIENT]
+
+    # build the ISSUED status value and write it, asserting the token ID was not already issued
+    push.STATUS_ISSUED exec.build_status_value
+    # => [STATUS_VALUE, STATUS_KEY, tag, note_type, RECIPIENT]
+
+    swapw
+    # => [STATUS_KEY, STATUS_VALUE, tag, note_type, RECIPIENT]
+
+    push.ASSET_STATUS_SLOT[0..2] exec.native_account::set_map_item
+    # => [OLD_STATUS_WORD, tag, note_type, RECIPIENT]
+
+    exec.word::eqz assert.err=ERR_NFT_ALREADY_ISSUED
+    # => [tag, note_type, RECIPIENT]
+
+    # create the output note (keep a second note_idx for add_asset)
+    exec.output_note::create dup
+    # => [note_idx, note_idx]
+
+    # build the asset from the asset value, mint it, add it to the note
+    padw loc_loadw_le.ASSET_VALUE_LOCAL
+    # => [ASSET_VALUE, note_idx, note_idx]
+
+    exec.active_account::get_id
+    # => [id_suffix, id_prefix, ASSET_VALUE, note_idx, note_idx]
+
+    exec.non_fungible_asset::create
+    # => [ASSET_ID, ASSET_VALUE, note_idx, note_idx]
+
+    dupw.1 dupw.1
+    # => [ASSET_ID, ASSET_VALUE, ASSET_ID, ASSET_VALUE, note_idx, note_idx]
+
+    exec.faucet::mint
+    # => [ASSET_ID, ASSET_VALUE, note_idx, note_idx]
+
+    exec.output_note::add_asset
+    # => [note_idx]
+end
+
 # =================================================================================================
 # RECEIVE AND BURN
 # =================================================================================================
