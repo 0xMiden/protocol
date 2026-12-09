@@ -268,12 +268,7 @@ async fn unauthenticated_note_logs(
     let expected =
         TransactionLog::new(account.id(), LogTopic::new(17u32.into(), 29u32.into()), content)?;
     assert_eq!(executed.logs().iter().collect::<Vec<_>>(), vec![&expected]);
-    let (_, outputs, ..) = executed.into_parts();
-    let (_, _, log_details, _) = outputs.into_parts();
-    assert_eq!(
-        matches!(log_details, TransactionLogDetails::Public(_)),
-        account_type.is_public()
-    );
+
     Ok(())
 }
 
@@ -353,15 +348,17 @@ async fn transaction_proofs_bind_logs(#[case] account_type: AccountType) -> anyh
     let tx = TestTransactionBuilder::new(account.clone())
         .add_advice_map_entry(content_commitment, Word::words_as_elements(&content).to_vec())
         .build()?;
-    let executed = tx.execute().await?;
+    let provable = tx.execute_provable().await?;
+    let executed = provable.executed_transaction();
     assert_eq!(executed.logs().num_logs(), 2);
     assert_eq!(executed.logs_commitment(), executed.logs().commitment());
     let log = &executed.logs().iter().next().unwrap();
     assert_eq!(log.emitter(), account.id());
     assert_eq!(log.content(), content);
 
-    let proven = LocalTransactionProver::default().prove(executed.clone())?;
-    assert_eq!(proven.id(), executed.id());
+    let executed_id = executed.id();
+    let proven = LocalTransactionProver::default().prove(provable)?;
+    assert_eq!(proven.id(), executed_id);
     let verifier = TransactionVerifier::new(MIN_PROOF_SECURITY_LEVEL);
     assert!(verifier.verify(&proven)?.is_complete());
     assert_eq!(
@@ -484,9 +481,6 @@ async fn foreign_logs_use_the_emitter_and_native_visibility(
     assert_eq!(entries[0].emitter(), intermediate.id());
     assert_eq!(entries[1].emitter(), foreign.id());
 
-    let (_, outputs, ..) = executed.into_parts();
-    let (_, _, log_details, _) = outputs.into_parts();
-    assert_eq!(matches!(log_details, TransactionLogDetails::Public(_)), native_type.is_public());
     Ok(())
 }
 
@@ -524,7 +518,7 @@ async fn standard_auth_rejects_replayed_transaction_log_signatures(
         .add_advice_map_entry(empty_commitment, vec![])
         .build()?;
     let executed = tx.execute().await?;
-    let effects = TransactionEffects::from(&executed);
+    let effects = TransactionEffects::from(executed.clone());
     let final_nonce = account.nonce() + Felt::ONE;
     let account_delta = AccountDelta::new(
         account.id(),

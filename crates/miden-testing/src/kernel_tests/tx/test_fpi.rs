@@ -1415,17 +1415,17 @@ async fn test_prove_fpi_two_foreign_accounts_chain() -> anyhow::Result<()> {
         .with_dynamically_linked_package(first_foreign_account_component.component_code())?
         .compile_tx_script(code)?;
 
-    let executed_transaction = mock_chain
+    let provable_transaction = mock_chain
         .build_transaction(native_account.id())
         .foreign_accounts(foreign_account_inputs)
         .tx_script(tx_script)
         .with_source_manager(source_manager)
         .build()?
-        .execute()
+        .execute_provable()
         .await?;
 
     // Prove the executed transaction which uses FPI across two foreign accounts.
-    LocalTransactionProver::default().prove(executed_transaction)?;
+    LocalTransactionProver::default().prove(provable_transaction)?;
 
     Ok(())
 }

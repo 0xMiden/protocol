@@ -1,10 +1,8 @@
 syntax = "proto3";
 package transaction;
 
-import "account.proto";
-import "block_number.proto";
-import "transaction.proto";
-import "transaction_inputs.proto";
+import "primitives.proto";
+import "transaction_effects.proto";
 
 message TransactionWitness {
   oneof version {
@@ -14,8 +12,6 @@ message TransactionWitness {
 
 // The data required to prove a transaction.
 message TransactionWitnessV1 {
-  TransactionInputsV1 tx_inputs = 1;
-  account.AccountHeader final_account = 2;
-  blockchain.BlockNumber expiration_block_num = 3;
-  CodePatch code_patch = 4;
+  TransactionEffectsV1 effects = 1;
+  primitives.ExecutionWitness witness = 2;
 }

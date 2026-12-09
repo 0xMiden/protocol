@@ -6,14 +6,14 @@ use miden_protocol::errors::ProvenBatchError;
 use miden_protocol::transaction::PublicTransactionLogs;
 use miden_prover::{ExecutionProof, Prover};
 
-use crate::ExecutedBatch;
+use crate::ProvableBatch;
 
 // LOCAL BATCH PROVER
 // ================================================================================================
 
 /// A local prover for transaction batches.
 ///
-/// Proves an [`ExecutedBatch`] (produced by [`BatchExecutor`](crate::BatchExecutor)) into a
+/// Proves an [`ProvableBatch`] (produced by [`BatchExecutor`](crate::BatchExecutor)) into a
 /// [`ProvenBatch`] carrying an [`ExecutionProof`] over the batch's public commitments.
 #[derive(Clone)]
 pub struct LocalBatchProver {
@@ -53,9 +53,9 @@ impl LocalBatchProver {
         self
     }
 
-    /// Proves the [`ExecutedBatch`] into a [`ProvenBatch`].
+    /// Proves the [`ProvableBatch`] into a [`ProvenBatch`].
     ///
-    /// Builds the execution trace from the executed batch and generates the proof, attaching it to
+    /// Builds the execution trace from the provable batch and generates the proof, attaching it to
     /// the returned [`ProvenBatch`]. The kernel's public outputs are not yet cross-checked against
     /// the proposed batch's expected values.
     ///
@@ -67,8 +67,8 @@ impl LocalBatchProver {
     /// # Errors
     ///
     /// Returns an error if proof generation fails.
-    pub fn prove(&self, executed_batch: ExecutedBatch) -> Result<ProvenBatch, ProvenBatchError> {
-        let (proposed_batch, witness, precompile_witnesses) = executed_batch.into_parts();
+    pub fn prove(&self, provable_batch: ProvableBatch) -> Result<ProvenBatch, ProvenBatchError> {
+        let (proposed_batch, witness, precompile_witnesses) = provable_batch.into_parts();
 
         if !self.skip_precompile_proof_generation && !precompile_witnesses.is_empty() {
             // The proof is dropped: the batch kernel cannot verify it yet, and shipping it on the
