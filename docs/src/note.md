@@ -316,11 +316,12 @@ The SWAP note script implements atomic asset swapping functionality.
 **Key characteristics:**
 
 - **Purpose:** Atomic asset exchange between two parties
-- **Storage:** The requested asset and the payback note configuration: recipient, note type, tag and attachments. The layout is defined by `SwapNoteStorage`.
+- **Storage:** The requested asset, the payback note configuration (recipient, note type, tag and attachments) and the reclaim block height (0 disables reclaim). The layout is defined by `SwapNoteStorage`.
 - **Assets:** Must contain exactly 1 asset to be swapped
 - **Mechanism:**
   1. Creates a payback note that contains the requested asset. By default, it is a P2ID note for the original note issuer, but the creator can select any recipient. For a private payback, the script uses the precomputed recipient digest from storage. For a public payback, the script builds the recipient from the script root, serial number and storage embedded in the SWAP storage. This also registers the preimage in the advice map, so the consumer needs no additional advice. In both modes, the script adds the attachments from storage to the payback note. The payback note is sealed once it holds the requested asset and its attachments.
   2. Adds the note's asset to the consuming account's vault
+- **Reclaim:** If the note has a reclaim block height and the consuming account is the note's sender, the script instead adds the note's asset back to the sender's vault once that height is reached, and creates no payback note. Before that height, the sender cannot consume the note
 - **Requirements:** Account must expose both:
   - `miden::standards::wallets::basic::receive_asset` procedure
   - `miden::standards::wallets::basic::move_asset_to_note` procedure

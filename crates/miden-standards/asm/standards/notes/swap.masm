@@ -1,9 +1,12 @@
 use {NoteArgs, OutputNoteIndex} from miden::protocol::types
+use miden::protocol::account_id
+use miden::protocol::active_account
 use miden::protocol::active_note
 use miden::protocol::asset
 use miden::protocol::note
 use miden::protocol::output_note
 use {MAX_NOTE_STORAGE_ITEMS, NOTE_TYPE_PRIVATE} from miden::protocol::note
+use miden::standards::note::note_reclaim
 use miden::standards::wallets::basic as wallet
 
 # CONSTANTS
@@ -19,7 +22,9 @@ use miden::standards::wallets::basic as wallet
 # - payback_tag                [17]
 # - num_payback_storage_items  [18]      (public mode; zero in private mode)
 # - num_payback_attachments    [19]
-# - payback_storage            [20..20+num_payback_storage_items]  (public mode)
+# - reclaim_block_height       [20]      (0 = reclaim disabled)
+# - zero padding               [21..24]
+# - payback_storage            [24..24+num_payback_storage_items]  (public mode)
 # - zero padding               up to the next word boundary, ATTACHMENTS_START
 # - payback_attachments        [ATTACHMENTS_START..]  (each: a [scheme, num_words, 0, 0] header
 #                                                      word, then num_words content words)
@@ -35,7 +40,8 @@ const PAYBACK_NOTE_TYPE_PTR=STORAGE_PTR + 16
 const PAYBACK_TAG_PTR=STORAGE_PTR + 17
 const NUM_PAYBACK_STORAGE_ITEMS_PTR=STORAGE_PTR + 18
 const NUM_PAYBACK_ATTACHMENTS_PTR=STORAGE_PTR + 19
-const PAYBACK_STORAGE_PTR=STORAGE_PTR + 20
+const RECLAIM_HEIGHT_PTR=STORAGE_PTR + 20
+const PAYBACK_STORAGE_PTR=STORAGE_PTR + 24
 
 # Offsets within an attachment, relative to its header word. The scheme is at offset 0.
 const ATTACHMENT_NUM_WORDS_OFFSET=1
@@ -121,27 +127,16 @@ proc add_payback_attachments(note_idx: OutputNoteIndex) -> u32
     # => [storage_end_ptr]
 end
 
-# NOTE SCRIPT
-# =================================================================================================
-
-#! Swap script: adds the note's remaining offered asset into the consumer's account and creates a
-#! sealed payback note carrying the requested asset.
+#! Fills the SWAP note: creates a sealed payback note carrying the requested asset and adds the
+#! note's remaining offered asset into the consumer's account.
 #!
-#! The payback note type (selected by the creator) determines how the payback recipient is
-#! derived: private uses an opaque precomputed digest, public builds it from the payback script
-#! root, serial number and storage embedded in the note storage. In both modes, the payback note
-#! gets the attachments embedded in the note storage.
+#! Expects the note storage to be loaded at STORAGE_PTR.
 #!
-#! Requires that the account exposes:
-#! - `miden::standards::wallets::basic::receive_asset` procedure.
-#! - `miden::standards::wallets::basic::move_asset_to_note` procedure.
-#! - `miden::standards::note::note_creator::create_note` procedure.
-#!
-#! Consumers: unrestricted - any account may take the offered asset in exchange for the requested
-#!   one
-#!
-#! Inputs:  [ARGS]
+#! Inputs:  [num_storage_items]
 #! Outputs: []
+#!
+#! Where:
+#! - num_storage_items is the number of items of the note storage.
 #!
 #! Panics if:
 #! - account does not expose the required wallet procedures.
@@ -151,16 +146,9 @@ end
 #! - account vault does not contain the requested asset.
 #! - adding a fungible asset would result in amount overflow, i.e., the total amount would be
 #!   greater than 2^63.
-@note_script
-pub proc main(args: NoteArgs)
-    # drop note args
-    dropw
-    # => []
-
-    # store note storage into memory starting at STORAGE_PTR
-    push.MAX_NOTE_STORAGE_ITEMS push.STORAGE_PTR exec.active_note::get_bounded_storage
-    # => [num_storage_items]
-
+#!
+#! Invocation: exec
+proc fill(num_storage_items: u32)
     # --- create payback note ---
 
     # Branch on payback note type.
@@ -255,4 +243,88 @@ pub proc main(args: NoteArgs)
         dropw
     end
     # => []
+end
+
+# NOTE SCRIPT
+# =================================================================================================
+
+#! Swap script: adds the note's remaining offered asset into the consumer's account and creates a
+#! sealed payback note carrying the requested asset.
+#!
+#! The payback note type (selected by the creator) determines how the payback recipient is
+#! derived: private uses an opaque precomputed digest, public builds it from the payback script
+#! root, serial number and storage embedded in the note storage. In both modes, the payback note
+#! gets the attachments embedded in the note storage.
+#!
+#! If the note storage sets a reclaim block height and the consuming account is the note's sender,
+#! the sender reclaims the note instead: once the reclaim block height is reached, the note's
+#! assets are added to the sender's account and no payback note is created.
+#!
+#! Requires that the account exposes:
+#! - `miden::standards::wallets::basic::receive_asset` procedure.
+#! - `miden::standards::wallets::basic::move_asset_to_note` procedure.
+#! - `miden::standards::note::note_creator::create_note` procedure.
+#!
+#! Consumers: unrestricted - any account may take the offered asset in exchange for the requested
+#!   one; the note's sender may reclaim a note with a reclaim block height once it is reached
+#!
+#! Inputs:  [ARGS]
+#! Outputs: []
+#!
+#! Panics if:
+#! - account does not expose the required wallet procedures.
+#! - the note is reclaimed before its reclaim block height is reached.
+#! - the note is filled and:
+#!   - the note storage length does not match the declared payback storage and attachments.
+#!   - the payback recipient or attachments are rejected by the kernel.
+#!   - the note does not hold exactly one asset at consumption time.
+#!   - account vault does not contain the requested asset.
+#! - adding a fungible asset would result in amount overflow, i.e., the total amount would be
+#!   greater than 2^63.
+@note_script
+pub proc main(args: NoteArgs)
+    # drop note args
+    dropw
+    # => []
+
+    # store note storage into memory starting at STORAGE_PTR
+    push.MAX_NOTE_STORAGE_ITEMS push.STORAGE_PTR exec.active_note::get_bounded_storage
+    # => [num_storage_items]
+
+    # the note is reclaimed if reclaim is enabled and the consuming account is the note's sender
+    mem_load.RECLAIM_HEIGHT_PTR neq.0
+    # => [is_reclaim_enabled, num_storage_items]
+
+    if.true
+        exec.active_note::get_sender
+        # => [sender_id_suffix, sender_id_prefix, num_storage_items]
+
+        exec.active_account::get_id
+        # => [account_id_suffix, account_id_prefix, sender_id_suffix, sender_id_prefix,
+        #     num_storage_items]
+
+        exec.account_id::eq
+        # => [is_reclaim, num_storage_items]
+    else
+        push.0
+        # => [is_reclaim, num_storage_items]
+    end
+
+    if.true
+        drop
+        # => []
+
+        # the sender takes the note's assets back once the reclaim block height is reached
+        exec.active_note::get_sender mem_load.RECLAIM_HEIGHT_PTR
+        # => [reclaim_block_height, sender_id_suffix, sender_id_prefix]
+
+        exec.note_reclaim::assert_reclaimable
+        # => []
+
+        exec.wallet::move_note_assets_to_account
+        # => []
+    else
+        exec.fill
+        # => []
+    end
 end
