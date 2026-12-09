@@ -1,0 +1,1 @@
+[BREAKING] Added the shared `note_reclaim::reclaim` and `note_reclaim::is_reclaimer` procedures and used them in the `P2IDE`, `FEE_SPONSORSHIP`, `SWAP`, `PSWAP` and `ESCROW` note scripts, which changes their script roots.

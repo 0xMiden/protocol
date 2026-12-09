@@ -123,10 +123,7 @@ pub proc main()
         mem_load.RECLAIM_HEIGHT_ITEM
         # => [reclaim_block_height, reclaimer_id_suffix, reclaimer_id_prefix]
 
-        exec.note_reclaim::assert_reclaimable
-        # => []
-
-        exec.basic_wallet::move_note_assets_to_account
+        exec.note_reclaim::reclaim
         # => []
     end
     # => []

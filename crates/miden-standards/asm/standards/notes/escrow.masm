@@ -1,13 +1,12 @@
 use {NoteArgs} from miden::protocol::types
 use {NOTE_TYPE_PRIVATE} from miden::protocol::note
-use miden::protocol::account_id
-use miden::protocol::active_account
 use miden::protocol::active_note
 use miden::protocol::asset
 use miden::protocol::input_note
 use miden::protocol::note
 use miden::protocol::output_note
 use miden::protocol::tx
+use miden::standards::note::note_reclaim
 use miden::standards::notes::p2id
 use miden::standards::wallets::basic as wallet
 
@@ -134,10 +133,8 @@ pub proc main(note_args: NoteArgs)
     exec.active_note::get_sender
     # => [sender_id_suffix, sender_id_prefix, pad(16)]
 
-    exec.active_account::get_id
-    # => [account_id_suffix, account_id_prefix, sender_id_suffix, sender_id_prefix, pad(16)]
-
-    exec.account_id::eq
+    # the note's sender reclaims the note
+    exec.note_reclaim::is_reclaimer
     # => [is_sender, pad(16)]
 
     if.true
