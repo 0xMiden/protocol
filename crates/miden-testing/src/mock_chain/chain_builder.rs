@@ -889,12 +889,15 @@ impl MockChainBuilder {
     }
 
     /// Adds a public SWAP note to the list of genesis notes.
+    ///
+    /// The `sender` may reclaim the note from `reclaim_height`; `None` disables reclaim.
     pub fn add_swap_note(
         &mut self,
         sender: AccountId,
         offered_asset: Asset,
         requested_asset: Asset,
         payback_note_type: NoteType,
+        reclaim_height: Option<BlockNumber>,
     ) -> anyhow::Result<(Note, NoteDetails)> {
         let swap_note = SwapNote::builder()
             .sender(sender)
@@ -902,6 +905,7 @@ impl MockChainBuilder {
             .requested_asset(requested_asset)
             .note_type(NoteType::Public)
             .payback_note_type(payback_note_type)
+            .maybe_reclaim_height(reclaim_height)
             .generate_serial_number(&mut self.rng)
             .build()?;
 
