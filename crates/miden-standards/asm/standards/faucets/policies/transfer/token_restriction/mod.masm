@@ -10,7 +10,6 @@ use {Bool, NoteRecipient, NoteTag, NoteType, OutputNoteIndex, StorageMapKey}
 use miden::core::crypto::hashes::eidos
 use miden::protocol::active_account
 use miden::protocol::native_account
-use miden::standards::assets::non_fungible_asset
 use miden::standards::faucets::non_fungible
 use {TokenId} from miden::standards::faucets::non_fungible
 
@@ -71,7 +70,7 @@ pub proc get_restriction(token_id: TokenId) -> TokenRestrictionState
     # => [slot_suffix, slot_prefix, KEY]
 
     exec.active_account::get_map_item
-    # => [state, 0, 0, 0]
+    # => [state, replacement_token_id_suffix, replacement_token_id_prefix, 0]
 
     movdn.3 drop drop drop
     # => [state]
@@ -143,21 +142,29 @@ pub proc unfreeze(token_id: TokenId)
     # => []
 end
 
-#! Confiscates the token with the given asset value and issues its replacement token to a new
-#! output note.
+#! Confiscates the token with the given token ID and issues its replacement token to a new output
+#! note.
 #!
 #! The token may be unrestricted or frozen. It becomes confiscated, which is final, and its
 #! restriction records the token ID of the replacement token. The replacement token's asset value
-#! is the hash of the token's asset value under REPLACEMENT_TOKEN_DOMAIN. It is issued without
-#! running the mint policy (see `non_fungible::issue`).
+#! is the hash of [token_id_suffix, token_id_prefix, 0, 0] followed by SALT under
+#! REPLACEMENT_TOKEN_DOMAIN. If that replacement token is already issued, the confiscation fails,
+#! and the token can be confiscated with another salt.
 #!
-#! The note is left unsealed so the caller can add attachments; the caller must seal it.
+#! The replacement token is issued with `non_fungible::issue`, which runs no mint policy. The
+#! caller must check that the confiscation is authorized.
 #!
-#! Inputs:  [TOKEN_VALUE, tag, note_type, RECIPIENT]
+#! The note is left unsealed so the caller can add attachments; the caller must seal it. Sealing
+#! the note runs the faucet's send policy callback, which fails while the faucet is paused.
+#!
+#! Inputs:  [token_id_suffix, token_id_prefix, SALT, tag, note_type, RECIPIENT]
 #! Outputs: [note_idx]
 #!
 #! Where:
-#! - TOKEN_VALUE is the asset value of the token to confiscate.
+#! - token_id_suffix, token_id_prefix are the first two elements of the asset value of the token
+#!   to confiscate.
+#! - SALT is the word chosen by the caller from which, together with the token ID, the replacement
+#!   token is derived.
 #! - tag, note_type configure the output note of the replacement token.
 #! - RECIPIENT is the recipient of the replacement token.
 #! - note_idx is the index of the created note.
@@ -169,40 +176,41 @@ end
 #!
 #! Invocation: exec
 pub proc confiscate(
-    token_value: word,
+    token_id: TokenId,
+    salt: word,
     tag: NoteTag,
     note_type: NoteType,
     recipient: NoteRecipient
 ) -> OutputNoteIndex
+    # keep the token ID below the salt, which the derivation consumes
+    dup.1 dup.1 movdn.7 movdn.7
+    # => [token_id_suffix, token_id_prefix, SALT, token_id_suffix, token_id_prefix, tag,
+    #     note_type, RECIPIENT]
+
+    push.0.0 movdn.3 movdn.3
+    # => [token_id_suffix, token_id_prefix, 0, 0, SALT, token_id_suffix, token_id_prefix, tag,
+    #     note_type, RECIPIENT]
+
     # derive the asset value of the replacement token
-    padw dupw.1
-    # => [TOKEN_VALUE, EMPTY_WORD, TOKEN_VALUE, tag, note_type, RECIPIENT]
-
     push.REPLACEMENT_TOKEN_DOMAIN exec.eidos::hash_double_word_in_domain
-    # => [REPLACEMENT_VALUE, TOKEN_VALUE, tag, note_type, RECIPIENT]
+    # => [REPLACEMENT_VALUE, token_id_suffix, token_id_prefix, tag, note_type, RECIPIENT]
 
-    dupw.1 exec.non_fungible_asset::value_into_asset_class
-    # => [token_id_suffix, token_id_prefix, REPLACEMENT_VALUE, TOKEN_VALUE, tag, note_type,
-    #     RECIPIENT]
+    movup.5 movup.5
+    # => [token_id_suffix, token_id_prefix, REPLACEMENT_VALUE, tag, note_type, RECIPIENT]
 
     dup.1 dup.1 exec.non_fungible::assert_issued
-    # => [token_id_suffix, token_id_prefix, REPLACEMENT_VALUE, TOKEN_VALUE, tag, note_type,
-    #     RECIPIENT]
+    # => [token_id_suffix, token_id_prefix, REPLACEMENT_VALUE, tag, note_type, RECIPIENT]
 
     # build the restriction value [STATE_CONFISCATED, replacement_token_id_suffix,
     # replacement_token_id_prefix, 0] from the first two elements of the replacement value
     push.0 dup.4 dup.4 push.STATE_CONFISCATED
     # => [STATE_CONFISCATED, replacement_token_id_suffix, replacement_token_id_prefix, 0,
-    #     token_id_suffix, token_id_prefix, REPLACEMENT_VALUE, TOKEN_VALUE, tag, note_type,
-    #     RECIPIENT]
+    #     token_id_suffix, token_id_prefix, REPLACEMENT_VALUE, tag, note_type, RECIPIENT]
 
     exec.set_restriction
-    # => [old_state, REPLACEMENT_VALUE, TOKEN_VALUE, tag, note_type, RECIPIENT]
+    # => [old_state, REPLACEMENT_VALUE, tag, note_type, RECIPIENT]
 
     neq.STATE_CONFISCATED assert.err=ERR_TOKEN_RESTRICTION_CONFISCATE_TOKEN_IS_CONFISCATED
-    # => [REPLACEMENT_VALUE, TOKEN_VALUE, tag, note_type, RECIPIENT]
-
-    swapw dropw
     # => [REPLACEMENT_VALUE, tag, note_type, RECIPIENT]
 
     exec.non_fungible::issue
@@ -232,7 +240,7 @@ proc set_restriction(value: word, token_id: TokenId) -> TokenRestrictionState
     # => [slot_suffix, slot_prefix, KEY, VALUE]
 
     exec.native_account::set_map_item
-    # => [old_state, 0, 0, 0]
+    # => [old_state, old_replacement_token_id_suffix, old_replacement_token_id_prefix, 0]
 
     movdn.3 drop drop drop
     # => [old_state]

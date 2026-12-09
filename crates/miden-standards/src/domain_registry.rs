@@ -45,7 +45,8 @@ miden_crypto::eidos_domain_registry! {
                 encoding: FeltSequence,
                 description: "Values of the replacement tokens of confiscated non-fungible tokens.",
                 schema: "param0 = 8 Felts; param1 = param2 = 0; \
-                    asset value of the confiscated token followed by an empty word",
+                    [token_id_suffix, token_id_prefix, 0, 0] of the confiscated token followed \
+                    by the salt chosen by the faucet's authority",
             }
         }
     }

@@ -45,7 +45,7 @@ pub enum TokenRestriction {
     Frozen,
     /// The token is confiscated, which is final, and its replacement token was issued.
     Confiscated {
-        /// The token ID of the replacement token (see
+        /// The token ID of the replacement token issued by the confiscation (see
         /// [`TokenRestrictionManager::replacement_token`]).
         replacement: AssetClass,
     },

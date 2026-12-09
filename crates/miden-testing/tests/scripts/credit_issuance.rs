@@ -560,14 +560,16 @@ impl TestSetup {
     }
 
     /// Executes a transaction of the NFT faucet, signed by the originator, that confiscates the
-    /// bond and issues its replacement bond into the private `replacement_note`, and adds it to
-    /// the chain.
+    /// bond and issues its replacement bond, derived with `salt`, into the private
+    /// `replacement_note`, and adds it to the chain.
     async fn originator_confiscates_bond(
         &self,
         mock_chain: &mut MockChain,
         bond: NonFungibleAsset,
+        salt: Word,
         replacement_note: &Note,
     ) -> anyhow::Result<()> {
+        let bond_id = bond.id().asset_class();
         let tx_script = CodeBuilder::default()
             .with_dynamically_linked_package(TokenRestrictionManager::code())?
             .compile_tx_script(format!(
@@ -576,14 +578,15 @@ impl TestSetup {
 
                 @transaction_script
                 pub proc main
-                    push.{recipient} push.{note_type} push.{tag} push.{bond_value}
-                    # => [BOND_VALUE, tag, note_type, RECIPIENT]
+                    push.{recipient} push.{note_type} push.{tag} push.{salt}
+                    push.{bond_id_prefix} push.{bond_id_suffix}
+                    # => [bond_id_suffix, bond_id_prefix, SALT, tag, note_type, RECIPIENT]
 
                     call.::miden::standards::components::faucets::policies::transfer::token_restriction::manager::confiscate
-                    # => [note_idx, pad(15), pad(10)]
+                    # => [note_idx, pad(15), pad(12)]
 
                     exec.output_note::seal
-                    # => [pad(25)]
+                    # => [pad(27)]
 
                     exec.::miden::core::sys::truncate_stack
                     # => [pad(16)]
@@ -592,7 +595,8 @@ impl TestSetup {
                 recipient = replacement_note.recipient().digest(),
                 note_type = replacement_note.metadata().note_type() as u8,
                 tag = replacement_note.metadata().tag(),
-                bond_value = bond.to_value_word(),
+                bond_id_suffix = bond_id.suffix(),
+                bond_id_prefix = bond_id.prefix(),
             ))?;
 
         let confiscate_tx = self
@@ -1425,8 +1429,8 @@ async fn originator_freezes_bond() -> anyhow::Result<()> {
 ///
 /// The originator first freezes the bond, so that the creditor cannot move it in the meantime.
 /// Confiscating is final: the creditor still holds the confiscated bond but can never transfer
-/// it. The replacement bond is derived from the confiscated bond, so the confiscated bond's
-/// restriction tells anyone which bond replaces it.
+/// it. The replacement bond is derived from the bond's token ID and a salt the originator picks,
+/// and the confiscated bond's restriction records which bond replaces it.
 #[tokio::test]
 async fn originator_confiscates_bond() -> anyhow::Result<()> {
     let (mut mock_chain, mut setup) =
@@ -1448,7 +1452,9 @@ async fn originator_confiscates_bond() -> anyhow::Result<()> {
     // account in a private `P2ID` note
     // --------------------------------------------------------------------------------------------
 
-    let replacement_bond = TokenRestrictionManager::replacement_token(bond);
+    let salt: Word = rand::rng().random();
+    let replacement_bond =
+        TokenRestrictionManager::replacement_token(nft_faucet_id, bond.id().asset_class(), salt);
     let replacement_note: Note = P2idNote::builder()
         .sender(nft_faucet_id)
         .target(setup.recovery.id())
@@ -1458,7 +1464,7 @@ async fn originator_confiscates_bond() -> anyhow::Result<()> {
         .build()?
         .into();
     setup
-        .originator_confiscates_bond(&mut mock_chain, bond, &replacement_note)
+        .originator_confiscates_bond(&mut mock_chain, bond, salt, &replacement_note)
         .await?;
 
     assert_eq!(
