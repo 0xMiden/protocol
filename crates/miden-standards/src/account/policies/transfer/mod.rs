@@ -201,7 +201,9 @@ impl SendPolicy {
     /// updated through a [`TokenRestrictionManager`].
     ///
     /// A custom policy that composes other checks with this one `exec`s
-    /// `token_restriction_policy::check_output_note` with the index of the note being sealed.
+    /// `token_restriction_policy::check_output_note` with the index of the note being sealed. A
+    /// faucet with such a policy must still install the [`TokenRestrictionPolicy`] component, which
+    /// provides the restrictions slot.
     ///
     /// [`BurnPolicy::token_restriction`]: crate::account::policies::BurnPolicy::token_restriction
     pub fn token_restriction() -> Self {

@@ -68,13 +68,13 @@ end
 @account_procedure
 pub proc check_burn_policy(asset: Asset)
     exec.asset::id_into_asset_class
-    # => [token_id_suffix, token_id_prefix, ASSET_VALUE, pad(8)]
+    # => [token_id_suffix, token_id_prefix, ASSET_VALUE, pad(10)]
 
     exec.token_restriction::is_restricted
-    # => [is_restricted, ASSET_VALUE, pad(8)]
+    # => [is_restricted, ASSET_VALUE, pad(11)]
 
     assertz.err=ERR_TOKEN_RESTRICTION_POLICY_BURNED_TOKEN_IS_RESTRICTED
-    # => [ASSET_VALUE, pad(8)]
+    # => [ASSET_VALUE, pad(12)]
 
     dropw
     # => [pad(16)]
@@ -90,7 +90,8 @@ end
 #! after the reference block.
 #!
 #! The send policy runs this check, and a send policy that combines it with other checks can `exec`
-#! it.
+#! it. A faucet with such a send policy must still install the `TokenRestrictionPolicy` component,
+#! which provides the restrictions slot.
 #!
 #! Inputs:  [note_idx]
 #! Outputs: []
