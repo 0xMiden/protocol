@@ -23,7 +23,9 @@ use miden::standards::wallets::basic as wallet
 # - num_payback_storage_items  [18]      (public mode; zero in private mode)
 # - num_payback_attachments    [19]
 # - reclaim_block_height       [20]      (0 = reclaim disabled)
-# - zero padding               [21..24]
+# - reclaimer_suffix           [21]      (zero when reclaim is disabled)
+# - reclaimer_prefix           [22]      (zero when reclaim is disabled)
+# - zero padding               [23]
 # - payback_storage            [24..24+num_payback_storage_items]  (public mode)
 # - zero padding               up to the next word boundary, ATTACHMENTS_START
 # - payback_attachments        [ATTACHMENTS_START..]  (each: a [scheme, num_words, 0, 0] header
@@ -41,6 +43,8 @@ const PAYBACK_TAG_PTR=STORAGE_PTR + 17
 const NUM_PAYBACK_STORAGE_ITEMS_PTR=STORAGE_PTR + 18
 const NUM_PAYBACK_ATTACHMENTS_PTR=STORAGE_PTR + 19
 const RECLAIM_HEIGHT_PTR=STORAGE_PTR + 20
+const RECLAIMER_SUFFIX_PTR=STORAGE_PTR + 21
+const RECLAIMER_PREFIX_PTR=STORAGE_PTR + 22
 const PAYBACK_STORAGE_PTR=STORAGE_PTR + 24
 
 # Offsets within an attachment, relative to its header word. The scheme is at offset 0.
@@ -256,9 +260,9 @@ end
 #! root, serial number and storage embedded in the note storage. In both modes, the payback note
 #! gets the attachments embedded in the note storage.
 #!
-#! If the note storage sets a reclaim block height and the consuming account is the note's sender,
-#! the sender reclaims the note instead: once the reclaim block height is reached, the note's
-#! assets are added to the sender's account and no payback note is created.
+#! If the note storage sets a reclaim block height and the consuming account is the reclaimer from
+#! the note storage, the reclaimer reclaims the note instead: once the reclaim block height is
+#! reached, the note's assets are added to the reclaimer's account and no payback note is created.
 #!
 #! Requires that the account exposes:
 #! - `miden::standards::wallets::basic::receive_asset` procedure.
@@ -266,15 +270,15 @@ end
 #! - `miden::standards::note::note_creator::create_note` procedure.
 #!
 #! Consumers: unrestricted - any account may take the offered asset in exchange for the requested
-#!   one, except the sender of a note with a reclaim block height, which may only reclaim the note
-#!   once that height is reached
+#!   one, except the reclaimer of a note with a reclaim block height, which may only reclaim the
+#!   note once that height is reached
 #!
 #! Inputs:  [ARGS]
 #! Outputs: []
 #!
 #! Panics if:
 #! - account does not expose the required wallet procedures.
-#! - the note has a reclaim block height, the consuming account is the note's sender and the
+#! - the note has a reclaim block height, the consuming account is the note's reclaimer and the
 #!   reclaim block height is not reached yet.
 #! - the note is filled and:
 #!   - the note storage length does not match the declared payback storage and attachments.
@@ -293,16 +297,16 @@ pub proc main(args: NoteArgs)
     push.MAX_NOTE_STORAGE_ITEMS push.STORAGE_PTR exec.active_note::get_bounded_storage
     # => [num_storage_items]
 
-    # the note is reclaimed if reclaim is enabled and the consuming account is the note's sender
+    # the note is reclaimed if reclaim is enabled and the consuming account is the reclaimer
     mem_load.RECLAIM_HEIGHT_PTR neq.0
     # => [is_reclaim_enabled, num_storage_items]
 
     if.true
-        exec.active_note::get_sender
-        # => [sender_id_suffix, sender_id_prefix, num_storage_items]
+        mem_load.RECLAIMER_PREFIX_PTR mem_load.RECLAIMER_SUFFIX_PTR
+        # => [reclaimer_id_suffix, reclaimer_id_prefix, num_storage_items]
 
         exec.active_account::get_id
-        # => [account_id_suffix, account_id_prefix, sender_id_suffix, sender_id_prefix,
+        # => [account_id_suffix, account_id_prefix, reclaimer_id_suffix, reclaimer_id_prefix,
         #     num_storage_items]
 
         exec.account_id::eq
@@ -316,10 +320,10 @@ pub proc main(args: NoteArgs)
         drop
         # => []
 
-        # the reclaimer is the note's sender, which takes the note's assets back once the reclaim
-        # block height is reached
-        exec.active_note::get_sender mem_load.RECLAIM_HEIGHT_PTR
-        # => [reclaim_block_height, sender_id_suffix, sender_id_prefix]
+        # the reclaimer named in the note storage takes the note's assets once the reclaim block
+        # height is reached
+        mem_load.RECLAIMER_PREFIX_PTR mem_load.RECLAIMER_SUFFIX_PTR mem_load.RECLAIM_HEIGHT_PTR
+        # => [reclaim_block_height, reclaimer_id_suffix, reclaimer_id_prefix]
 
         exec.note_reclaim::assert_reclaimable
         # => []

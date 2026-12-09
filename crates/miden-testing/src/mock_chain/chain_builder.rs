@@ -71,7 +71,15 @@ use miden_standards::account::policies::{
     TokenPolicyManager,
 };
 use miden_standards::account::wallets::BasicWallet;
-use miden_standards::note::{BurnNote, MintNote, P2idNote, P2ideNote, SwapNote, TxFeeNote};
+use miden_standards::note::{
+    BurnNote,
+    MintNote,
+    P2idNote,
+    P2ideNote,
+    SwapNote,
+    SwapReclaim,
+    TxFeeNote,
+};
 use miden_standards::testing::account_component::MockAccountComponent;
 use rand::RngExt;
 
@@ -890,14 +898,14 @@ impl MockChainBuilder {
 
     /// Adds a public SWAP note to the list of genesis notes.
     ///
-    /// The `sender` may reclaim the note from `reclaim_height`; `None` disables reclaim.
+    /// A `reclaim` of `None` disables reclaim.
     pub fn add_swap_note(
         &mut self,
         sender: AccountId,
         offered_asset: Asset,
         requested_asset: Asset,
         payback_note_type: NoteType,
-        reclaim_height: Option<BlockNumber>,
+        reclaim: Option<SwapReclaim>,
     ) -> anyhow::Result<(Note, NoteDetails)> {
         let swap_note = SwapNote::builder()
             .sender(sender)
@@ -905,7 +913,7 @@ impl MockChainBuilder {
             .requested_asset(requested_asset)
             .note_type(NoteType::Public)
             .payback_note_type(payback_note_type)
-            .maybe_reclaim_height(reclaim_height)
+            .maybe_reclaim(reclaim)
             .generate_serial_number(&mut self.rng)
             .build()?;
 

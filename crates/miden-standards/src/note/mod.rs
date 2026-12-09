@@ -54,7 +54,7 @@ mod pswap;
 pub use pswap::{PswapNote, PswapNoteAttachment, PswapNoteStorage};
 
 mod swap;
-pub use swap::{SwapNote, SwapNoteStorage, SwapPayback, payback_serial_from_swap};
+pub use swap::{SwapNote, SwapNoteStorage, SwapPayback, SwapReclaim, payback_serial_from_swap};
 
 mod tx_fee;
 pub use tx_fee::TxFeeNote;
