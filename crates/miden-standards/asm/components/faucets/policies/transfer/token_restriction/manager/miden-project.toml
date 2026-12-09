@@ -13,6 +13,6 @@ miden-protocol.workspace  = true
 miden-standards.workspace = true
 
 [package.metadata.account-component]
-description = "Authority-gated freezing of non-fungible tokens by token ID"
+description = "Authority-gated freezing and confiscation of non-fungible tokens"
 name        = "miden::standards::faucets::policies::transfer::token_restriction::manager"
 version     = "1.0.0"

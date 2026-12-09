@@ -1,6 +1,6 @@
 # Authority-gated token restriction component.
 #
-# Re-exports `freeze` and `unfreeze` from
+# Re-exports `freeze`, `unfreeze` and `confiscate` from
 # `miden::standards::faucets::policies::transfer::token_restriction::manager`, which wrap the
 # underlying `Invocation: exec` helpers with `authority::assert_authorized`.
 #
@@ -11,3 +11,4 @@
 
 pub use {freeze} from miden::standards::faucets::policies::transfer::token_restriction::manager
 pub use {unfreeze} from miden::standards::faucets::policies::transfer::token_restriction::manager
+pub use {confiscate} from miden::standards::faucets::policies::transfer::token_restriction::manager

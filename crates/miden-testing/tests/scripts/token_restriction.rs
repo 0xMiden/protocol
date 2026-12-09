@@ -5,11 +5,11 @@
 use miden_protocol::account::{Account, AccountBuilder, AccountId, AccountType};
 use miden_protocol::asset::{Asset, AssetClass, FungibleAsset, NonFungibleAsset, TokenSymbol};
 use miden_protocol::errors::MasmError;
-use miden_protocol::note::{Note, NoteTag};
+use miden_protocol::note::{Note, NoteAssets, NoteTag};
 use miden_protocol::transaction::{ExecutedTransaction, RawOutputNote};
 use miden_protocol::{Felt, Word};
 use miden_standards::account::access::{Authority, Ownable2Step};
-use miden_standards::account::faucets::{NonFungibleFaucet, TokenName};
+use miden_standards::account::faucets::{AssetStatus, NonFungibleFaucet, TokenName};
 use miden_standards::account::policies::{
     BurnPolicy,
     MintPolicy,
@@ -22,18 +22,24 @@ use miden_standards::account::policies::{
 };
 use miden_standards::code_builder::CodeBuilder;
 use miden_standards::errors::standards::{
+    ERR_NFT_ALREADY_ISSUED,
     ERR_NFT_NOT_ISSUED,
     ERR_NOTE_ACTIVE_ACCOUNT_IS_NOT_NETWORK_TARGET_ACCOUNT,
     ERR_SENDER_NOT_OWNER,
     ERR_TOKEN_RESTRICTION_CONFIG_NOTE_IS_NOT_PUBLIC,
     ERR_TOKEN_RESTRICTION_CONFIG_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS,
     ERR_TOKEN_RESTRICTION_CONFIG_UNKNOWN_VARIANT,
+    ERR_TOKEN_RESTRICTION_CONFISCATE_TOKEN_IS_CONFISCATED,
     ERR_TOKEN_RESTRICTION_FREEZE_TOKEN_IS_RESTRICTED,
     ERR_TOKEN_RESTRICTION_POLICY_BURNED_TOKEN_IS_RESTRICTED,
     ERR_TOKEN_RESTRICTION_POLICY_SENT_TOKEN_IS_RESTRICTED,
     ERR_TOKEN_RESTRICTION_UNFREEZE_TOKEN_IS_NOT_FROZEN,
 };
-use miden_standards::note::config::{TokenRestrictionConfig, TokenRestrictionConfigNote};
+use miden_standards::note::config::{
+    ReplacementNote,
+    TokenRestrictionConfig,
+    TokenRestrictionConfigNote,
+};
 use miden_standards::note::{
     BurnNote,
     MintNote,
@@ -41,6 +47,7 @@ use miden_standards::note::{
     NetworkAccountTarget,
     NoteExecutionHint,
     P2idNote,
+    P2idNoteStorage,
 };
 use miden_standards::testing::note::NoteBuilder;
 use miden_testing::{AccountState, Auth, MockChain, assert_transaction_executor_error};
@@ -56,6 +63,9 @@ use crate::into_private_note;
 
 /// Note storage variant of the token restriction config note that freezes a token.
 const VARIANT_FREEZE: u32 = 0;
+
+/// Note storage variant of the token restriction config note that confiscates a token.
+const VARIANT_CONFISCATE: u32 = 2;
 
 // HELPERS
 // ================================================================================================
@@ -152,9 +162,8 @@ impl TestFaucet {
     }
 
     /// Executes a transaction in which the faucet consumes the committed `note`, and commits it.
-    async fn consume_and_commit(&mut self, note: Note) -> anyhow::Result<()> {
-        self.mock_chain.consume_notes_and_commit(self.faucet_id, [note]).await?;
-        Ok(())
+    async fn consume_and_commit(&mut self, note: Note) -> anyhow::Result<ExecutedTransaction> {
+        self.mock_chain.consume_notes_and_commit(self.faucet_id, [note]).await
     }
 
     /// Executes a transaction in which the holder moves the `tokens` from its vault to a new note.
@@ -229,6 +238,12 @@ impl TestFaucet {
         Ok(())
     }
 
+    /// Returns the status of `token` in the faucet's latest committed asset-status registry.
+    fn status(&self, token: NonFungibleAsset) -> anyhow::Result<AssetStatus> {
+        let faucet = self.mock_chain.committed_account(self.faucet_id)?;
+        Ok(NonFungibleFaucet::get_asset_status(faucet.storage(), token.to_value_word())?)
+    }
+
     /// Returns the restriction of `token` in the faucet's latest committed state.
     fn restriction(&self, token: NonFungibleAsset) -> anyhow::Result<TokenRestriction> {
         let faucet = self.mock_chain.committed_account(self.faucet_id)?;
@@ -260,6 +275,17 @@ fn freeze(token: NonFungibleAsset) -> TokenRestrictionConfig {
 /// Returns the config that unfreezes `token`.
 fn unfreeze(token: NonFungibleAsset) -> TokenRestrictionConfig {
     TokenRestrictionConfig::Unfreeze { token_id: token_id(token) }
+}
+
+/// Returns the config that confiscates `token` and issues its replacement token to a private note.
+fn confiscate(token: NonFungibleAsset) -> TokenRestrictionConfig {
+    TokenRestrictionConfig::Confiscate {
+        token,
+        replacement_note: ReplacementNote::Private {
+            recipient_digest: Word::from([1u32; 4]),
+            tag: NoteTag::default(),
+        },
+    }
 }
 
 /// Returns the owner's note that freezes `token` if `is_frozen`, and no note otherwise.
@@ -423,6 +449,7 @@ async fn freeze_burned_token_fails() -> anyhow::Result<()> {
 #[rstest]
 #[case::freeze(false, freeze)]
 #[case::unfreeze(true, unfreeze)]
+#[case::confiscate(false, confiscate)]
 #[tokio::test]
 async fn non_owner_cannot_restrict(
     #[case] is_frozen: bool,
@@ -460,14 +487,20 @@ async fn unknown_variant_fails() -> anyhow::Result<()> {
 }
 
 /// A note whose storage item count does not match the layout is rejected by the count guard.
+#[rstest]
+// Freeze variant but the token ID prefix is missing
+#[case::freeze(&[VARIANT_FREEZE, 1])]
+// Confiscate variant with a private replacement note but its tag is missing
+#[case::confiscate_private(&[VARIANT_CONFISCATE, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8])]
+// Confiscate variant with a public replacement note but its storage is truncated
+#[case::confiscate_public(&[VARIANT_CONFISCATE, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14])]
 #[tokio::test]
-async fn wrong_storage_item_count_fails() -> anyhow::Result<()> {
-    let (faucet, [token], _) = TestFaucet::new([1], |_, _| Ok(vec![])).await?;
+async fn wrong_storage_item_count_fails(#[case] storage: &[u32]) -> anyhow::Result<()> {
+    let (faucet, ..) = TestFaucet::new([1], |_, _| Ok(vec![])).await?;
 
-    // Freeze variant but the token ID prefix is missing
     let note = malformed_token_restriction_config_note(
         faucet.faucet_id,
-        vec![Felt::from(VARIANT_FREEZE), token_id(token).suffix()],
+        storage.iter().copied().map(Felt::from).collect(),
     )?;
     let result = faucet.consume(note).await?;
 
@@ -629,4 +662,180 @@ async fn frozen_token_cannot_be_burned() -> anyhow::Result<()> {
     assert_eq!(faucet.restriction(token)?, TokenRestriction::Frozen);
 
     Ok(())
+}
+
+// CONFISCATION TESTS
+// ================================================================================================
+
+/// Confiscating an unrestricted or a frozen token issues its replacement token to the holder. The
+/// confiscated token can no longer be sent, while the replacement token is unrestricted and can
+/// be sent.
+#[rstest]
+#[case::unrestricted_token(false)]
+#[case::frozen_token(true)]
+#[tokio::test]
+async fn confiscation_issues_replacement_token(#[case] is_frozen: bool) -> anyhow::Result<()> {
+    let (mut faucet, [token], setup_notes) = TestFaucet::new([1], |[token], holder_id| {
+        let mut notes = freeze_notes(is_frozen, *token)?;
+        notes.push(config_note(owner(), *token, confiscate_to(*token, holder_id)?)?);
+        Ok(notes)
+    })
+    .await?;
+    let replacement = TokenRestrictionManager::replacement_token(token);
+    let [setup_notes @ .., confiscation_note] = &setup_notes[..] else {
+        anyhow::bail!("the setup notes must end with the confiscation note");
+    };
+    for note in setup_notes {
+        faucet.consume_and_commit(note.clone()).await?;
+    }
+
+    let confiscation_tx = faucet.consume_and_commit(confiscation_note.clone()).await?;
+
+    // the faucet created the replacement note holding exactly the replacement token
+    let [RawOutputNote::Full(replacement_note)] =
+        confiscation_tx.output_notes().iter().collect::<Vec<_>>()[..]
+    else {
+        anyhow::bail!("confiscating must create exactly the full replacement note");
+    };
+    assert_eq!(replacement_note.assets(), &NoteAssets::new(vec![replacement.into()])?);
+
+    // the restriction of the token links the replacement token, which is issued and unrestricted
+    assert_eq!(
+        faucet.restriction(token)?,
+        TokenRestriction::Confiscated { replacement: token_id(replacement) }
+    );
+    assert_eq!(faucet.status(replacement)?, AssetStatus::Issued);
+    assert_eq!(faucet.restriction(replacement)?, TokenRestriction::Unrestricted);
+
+    // the holder can no longer send the confiscated token
+    let result = faucet.send(&[token]).await?;
+    assert_transaction_executor_error!(
+        result,
+        ERR_TOKEN_RESTRICTION_POLICY_SENT_TOKEN_IS_RESTRICTED
+    );
+
+    // the holder receives the replacement token and can send it
+    faucet.receive(replacement_note.clone()).await?;
+    faucet.send(&[replacement]).await??;
+
+    Ok(())
+}
+
+/// The confiscated token cannot be burned, while its replacement token can.
+#[rstest]
+#[case::confiscated_token(false)]
+#[case::replacement_token(true)]
+#[tokio::test]
+async fn burning_after_confiscation(#[case] burns_replacement: bool) -> anyhow::Result<()> {
+    let (mut faucet, _, setup_notes) = TestFaucet::new([1], |[token], _| {
+        let burned_token = if burns_replacement {
+            TokenRestrictionManager::replacement_token(*token)
+        } else {
+            *token
+        };
+        Ok(vec![
+            config_note(owner(), *token, confiscate(*token))?,
+            burn_note(burned_token)?,
+        ])
+    })
+    .await?;
+    let [confiscation_note, burn_note] = setup_notes.try_into().expect("two setup notes");
+    faucet.consume_and_commit(confiscation_note).await?;
+
+    let result = faucet.consume(burn_note).await?;
+
+    if burns_replacement {
+        result?;
+    } else {
+        assert_transaction_executor_error!(
+            result,
+            ERR_TOKEN_RESTRICTION_POLICY_BURNED_TOKEN_IS_RESTRICTED
+        );
+    }
+
+    Ok(())
+}
+
+/// Confiscating requires an issued token that is not confiscated and a replacement token that is
+/// not issued, and a confiscated token can neither be frozen nor unfrozen.
+#[rstest]
+#[case::confiscate_not_issued_token(false, no_setup, confiscate, ERR_NFT_NOT_ISSUED)]
+#[case::confiscate_confiscated_token(
+    true,
+    confiscation,
+    confiscate,
+    ERR_TOKEN_RESTRICTION_CONFISCATE_TOKEN_IS_CONFISCATED
+)]
+#[case::confiscate_with_issued_replacement_token(
+    true,
+    replacement_issuance,
+    confiscate,
+    ERR_NFT_ALREADY_ISSUED
+)]
+#[case::freeze_confiscated_token(
+    true,
+    confiscation,
+    freeze,
+    ERR_TOKEN_RESTRICTION_FREEZE_TOKEN_IS_RESTRICTED
+)]
+#[case::unfreeze_confiscated_token(
+    true,
+    confiscation,
+    unfreeze,
+    ERR_TOKEN_RESTRICTION_UNFREEZE_TOKEN_IS_NOT_FROZEN
+)]
+#[tokio::test]
+async fn invalid_confiscation_fails(
+    #[case] is_issued: bool,
+    #[case] setup: fn(NonFungibleAsset) -> anyhow::Result<Vec<Note>>,
+    #[case] action: fn(NonFungibleAsset) -> TokenRestrictionConfig,
+    #[case] expected_error: MasmError,
+) -> anyhow::Result<()> {
+    let (mut faucet, [issued_token], setup_notes) =
+        TestFaucet::new([1], |[token], _| setup(*token)).await?;
+    for note in setup_notes {
+        faucet.consume_and_commit(note).await?;
+    }
+    let token = if is_issued {
+        issued_token
+    } else {
+        token(faucet.faucet_id, 2)
+    };
+
+    let result = faucet.consume(config_note(owner(), token, action(token))?).await?;
+
+    assert_transaction_executor_error!(result, expected_error);
+
+    Ok(())
+}
+
+/// Returns no setup notes.
+fn no_setup(_token: NonFungibleAsset) -> anyhow::Result<Vec<Note>> {
+    Ok(vec![])
+}
+
+/// Returns the owner's note that confiscates `token`.
+fn confiscation(token: NonFungibleAsset) -> anyhow::Result<Vec<Note>> {
+    Ok(vec![config_note(owner(), token, confiscate(token))?])
+}
+
+/// Returns the `MINT` note that issues the replacement token of `token`.
+fn replacement_issuance(token: NonFungibleAsset) -> anyhow::Result<Vec<Note>> {
+    Ok(vec![mint_note(TokenRestrictionManager::replacement_token(token))?])
+}
+
+/// Returns the config that confiscates `token` and issues its replacement token to `holder_id` in
+/// a public `P2ID` note.
+fn confiscate_to(
+    token: NonFungibleAsset,
+    holder_id: AccountId,
+) -> anyhow::Result<TokenRestrictionConfig> {
+    let recipient = P2idNoteStorage::new(holder_id).into_recipient(rand::rng().random());
+    Ok(TokenRestrictionConfig::Confiscate {
+        token,
+        replacement_note: ReplacementNote::Public {
+            recipient,
+            tag: NoteTag::with_account_target(holder_id),
+        },
+    })
 }

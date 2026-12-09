@@ -2,7 +2,7 @@ use alloc::vec::Vec;
 
 use miden_protocol::account::AccountId;
 use miden_protocol::assembly::Path;
-use miden_protocol::asset::AssetClass;
+use miden_protocol::asset::{AssetClass, NonFungibleAsset};
 use miden_protocol::errors::NoteError;
 use miden_protocol::note::{
     Note,
@@ -18,12 +18,12 @@ use miden_protocol::note::{
     PartialNoteMetadata,
 };
 use miden_protocol::utils::sync::LazyLock;
-use miden_protocol::{Felt, Word};
+use miden_protocol::{Felt, MAX_NOTE_STORAGE_ITEMS, Word};
 use rand::{Rng, RngExt};
 
 use crate::StandardsLib;
-use crate::note::NetworkAccountTarget;
 use crate::note::costs::{NoteConsumptionCost, TOKEN_RESTRICTION_CONFIG_CONSUMPTION_CYCLES};
+use crate::note::{NetworkAccountTarget, NumStorageItems, P2idNote};
 
 // NOTE SCRIPT
 // ================================================================================================
@@ -48,12 +48,17 @@ static TOKEN_RESTRICTION_CONFIG_SCRIPT: LazyLock<NoteScript> = LazyLock::new(|| 
 ///
 /// The action, together with its arguments, is encoded into the note's storage. A token is
 /// identified by its token ID, the [`AssetClass`] of the asset.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TokenRestrictionConfig {
     /// Freeze the token with the given token ID.
     Freeze { token_id: AssetClass },
     /// Unfreeze the frozen token with the given token ID.
     Unfreeze { token_id: AssetClass },
+    /// Confiscate `token` and issue its replacement token to `replacement_note`.
+    Confiscate {
+        token: NonFungibleAsset,
+        replacement_note: ReplacementNote,
+    },
 }
 
 impl TokenRestrictionConfig {
@@ -63,35 +68,79 @@ impl TokenRestrictionConfig {
     // Config note variants stored in the first storage item.
     const VARIANT_FREEZE: u8 = 0;
     const VARIANT_UNFREEZE: u8 = 1;
+    const VARIANT_CONFISCATE: u8 = 2;
 
     /// Returns the variant encoding this action.
-    const fn variant(self) -> u8 {
+    const fn variant(&self) -> u8 {
         match self {
             TokenRestrictionConfig::Freeze { .. } => Self::VARIANT_FREEZE,
             TokenRestrictionConfig::Unfreeze { .. } => Self::VARIANT_UNFREEZE,
+            TokenRestrictionConfig::Confiscate { .. } => Self::VARIANT_CONFISCATE,
         }
     }
 
-    /// Returns the token ID the action operates on.
-    const fn token_id(self) -> AssetClass {
+    /// Returns the note storage values encoding this action, laid out as:
+    /// - Freeze and Unfreeze: `[variant, token_id_suffix, token_id_prefix]`.
+    /// - Confiscate: `[variant, 0, 0, 0, TOKEN_VALUE]`, followed by the replacement note (see
+    ///   [`ReplacementNote`]).
+    fn to_storage_values(&self) -> Vec<Felt> {
+        let variant = Felt::from(self.variant());
         match self {
             TokenRestrictionConfig::Freeze { token_id }
-            | TokenRestrictionConfig::Unfreeze { token_id } => token_id,
+            | TokenRestrictionConfig::Unfreeze { token_id } => {
+                vec![variant, token_id.suffix(), token_id.prefix()]
+            },
+            TokenRestrictionConfig::Confiscate { token, replacement_note } => {
+                let mut values = vec![variant, Felt::ZERO, Felt::ZERO, Felt::ZERO];
+                values.extend_from_slice(token.to_value_word().as_elements());
+                replacement_note.write_storage_values(&mut values);
+                values
+            },
         }
-    }
-
-    /// Returns the note storage values encoding this action, laid out as `[variant,
-    /// token_id_suffix, token_id_prefix]`.
-    fn to_storage_values(self) -> Vec<Felt> {
-        let token_id = self.token_id();
-        vec![Felt::from(self.variant()), token_id.suffix(), token_id.prefix()]
     }
 }
 
-impl From<TokenRestrictionConfig> for NoteStorage {
-    fn from(config: TokenRestrictionConfig) -> Self {
+impl TryFrom<&TokenRestrictionConfig> for NoteStorage {
+    type Error = NoteError;
+
+    fn try_from(config: &TokenRestrictionConfig) -> Result<Self, Self::Error> {
         NoteStorage::new(config.to_storage_values())
-            .expect("number of storage items should not exceed max storage items")
+    }
+}
+
+// REPLACEMENT NOTE
+// ================================================================================================
+
+/// The output note to which a [`TokenRestrictionConfig::Confiscate`] action issues the replacement
+/// token. It is described like the output note of a `MINT` note.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReplacementNote {
+    /// A private note, described by the digest of its recipient.
+    ///
+    /// Storage layout: `RECIPIENT(4) + tag(1)`.
+    Private { recipient_digest: Word, tag: NoteTag },
+    /// A public note, described by its recipient.
+    ///
+    /// Storage layout: `SCRIPT_ROOT(4) + SERIAL_NUM(4) + tag(1) + padding(3)`, followed by the
+    /// storage of the recipient.
+    Public { recipient: NoteRecipient, tag: NoteTag },
+}
+
+impl ReplacementNote {
+    /// Appends the note storage values describing the note to `values`.
+    fn write_storage_values(&self, values: &mut Vec<Felt>) {
+        match self {
+            ReplacementNote::Private { recipient_digest, tag } => {
+                values.extend_from_slice(recipient_digest.as_elements());
+                values.push((*tag).into());
+            },
+            ReplacementNote::Public { recipient, tag } => {
+                values.extend_from_slice(recipient.script().root().as_elements());
+                values.extend_from_slice(recipient.serial_num().as_elements());
+                values.extend_from_slice(&[(*tag).into(), Felt::ZERO, Felt::ZERO, Felt::ZERO]);
+                values.extend_from_slice(recipient.storage().items());
+            },
+        }
     }
 }
 
@@ -113,6 +162,7 @@ pub struct TokenRestrictionConfigNote {
     sender: AccountId,
     target: AccountId,
     config: TokenRestrictionConfig,
+    storage: NoteStorage,
     serial_number: Word,
     attachments: NoteAttachments,
 }
@@ -125,6 +175,7 @@ impl TokenRestrictionConfigNote {
     ///
     /// Returns an error if:
     /// - `target` is not a public account.
+    /// - the note storage encoding `config` exceeds the maximum number of note storage items.
     /// - the attachments carry a `NetworkAccountTarget` for an account other than `target`.
     /// - the attachments exceed their protocol limit (see [`NoteAttachments::new`]); the target
     ///   attachment occupies one of the available slots when the caller does not supply it.
@@ -146,11 +197,13 @@ impl TokenRestrictionConfigNote {
         })?;
 
         let attachments = NoteAttachments::new(attachments)?;
+        let storage = NoteStorage::try_from(&config)?;
 
         Ok(Self {
             sender,
             target,
             config,
+            storage,
             serial_number,
             attachments,
         })
@@ -161,9 +214,28 @@ impl TokenRestrictionConfigNote {
     // CONSTANTS
     // --------------------------------------------------------------------------------------------
 
-    /// Number of storage items of a TokenRestrictionConfig note: a variant followed by the token ID
-    /// the action operates on.
-    pub const NUM_STORAGE_ITEMS: usize = 3;
+    /// Number of storage items of a TokenRestrictionConfig note that freezes or unfreezes a token:
+    /// a variant followed by the token ID the action operates on.
+    pub const NUM_STORAGE_ITEMS_FREEZE_OR_UNFREEZE: usize = 3;
+
+    /// Number of storage items of a TokenRestrictionConfig note that confiscates a token and
+    /// issues its replacement token to a private note.
+    pub const NUM_STORAGE_ITEMS_CONFISCATE_PRIVATE: usize = 13;
+
+    /// Minimum number of storage items of a TokenRestrictionConfig note that confiscates a token
+    /// and issues its replacement token to a public note. It grows with the storage of the note's
+    /// recipient.
+    pub const MIN_NUM_STORAGE_ITEMS_CONFISCATE_PUBLIC: usize = 20;
+
+    /// The numbers of storage items the TokenRestrictionConfig note script accepts.
+    pub const NUM_STORAGE_ITEMS: NumStorageItems = NumStorageItems::AnyOf(&[
+        NumStorageItems::Exact(Self::NUM_STORAGE_ITEMS_FREEZE_OR_UNFREEZE),
+        NumStorageItems::Exact(Self::NUM_STORAGE_ITEMS_CONFISCATE_PRIVATE),
+        NumStorageItems::Range {
+            min: Self::MIN_NUM_STORAGE_ITEMS_CONFISCATE_PUBLIC,
+            max: MAX_NOTE_STORAGE_ITEMS,
+        },
+    ]);
 
     // PUBLIC ACCESSORS
     // --------------------------------------------------------------------------------------------
@@ -190,8 +262,8 @@ impl TokenRestrictionConfigNote {
     }
 
     /// Returns the admin action carried by the note.
-    pub fn config(&self) -> TokenRestrictionConfig {
-        self.config
+    pub fn config(&self) -> &TokenRestrictionConfig {
+        &self.config
     }
 
     /// Returns the note's serial number.
@@ -249,7 +321,7 @@ impl From<TokenRestrictionConfigNote> for Note {
         let recipient = NoteRecipient::new(
             note.serial_number,
             TokenRestrictionConfigNote::script(),
-            NoteStorage::from(note.config),
+            note.storage,
         );
 
         Note::with_attachments(NoteAssets::default(), metadata, recipient, note.attachments)
@@ -263,6 +335,12 @@ impl NoteConsumptionCost for TokenRestrictionConfigNote {
     fn consumption_cycles() -> u32 {
         TOKEN_RESTRICTION_CONFIG_CONSUMPTION_CYCLES
     }
+
+    /// Consuming a TOKEN_RESTRICTION_CONFIG note that confiscates a token creates the note of the
+    /// replacement token, typically a P2ID note (the replacement note may encode any script).
+    fn created_notes() -> Vec<NoteScriptRoot> {
+        vec![P2idNote::script_root()]
+    }
 }
 
 // TESTS
@@ -274,6 +352,7 @@ mod tests {
     use miden_protocol::crypto::rand::EidosRandomCoin;
 
     use super::*;
+    use crate::note::P2idNoteStorage;
 
     fn account_id(seed: u8) -> AccountId {
         AccountId::builder()
@@ -309,7 +388,7 @@ mod tests {
         assert_eq!(note.assets().num_assets(), 0);
     }
 
-    /// Every action's storage is `[variant, token_id_suffix, token_id_prefix]`.
+    /// Freeze and Unfreeze storage is `[variant, token_id_suffix, token_id_prefix]`.
     #[rstest::rstest]
     #[case::freeze(
         TokenRestrictionConfig::Freeze { token_id: token_id() },
@@ -319,13 +398,69 @@ mod tests {
         TokenRestrictionConfig::Unfreeze { token_id: token_id() },
         TokenRestrictionConfig::VARIANT_UNFREEZE
     )]
-    fn storage_layout(#[case] config: TokenRestrictionConfig, #[case] variant: u8) {
-        let storage = NoteStorage::from(config);
+    fn freeze_and_unfreeze_storage_layout(
+        #[case] config: TokenRestrictionConfig,
+        #[case] variant: u8,
+    ) {
+        let storage = NoteStorage::try_from(&config).unwrap();
 
-        assert_eq!(storage.num_items() as usize, TokenRestrictionConfigNote::NUM_STORAGE_ITEMS);
+        assert_eq!(
+            storage.num_items() as usize,
+            TokenRestrictionConfigNote::NUM_STORAGE_ITEMS_FREEZE_OR_UNFREEZE
+        );
         assert_eq!(
             storage.items(),
             &[Felt::from(variant), token_id().suffix(), token_id().prefix()]
         );
+    }
+
+    /// Confiscate storage is the variant padded to a word and the token value, followed by the
+    /// replacement note laid out like the output note of a `MINT` note.
+    #[test]
+    fn confiscate_storage_layout() {
+        let token = NonFungibleAsset::from_parts(account_id(1), Word::from([5u32, 6, 7, 8]));
+        let tag = NoteTag::new(9);
+        let prefix = [
+            Felt::from(TokenRestrictionConfig::VARIANT_CONFISCATE),
+            Felt::ZERO,
+            Felt::ZERO,
+            Felt::ZERO,
+            Felt::from(5u32),
+            Felt::from(6u32),
+            Felt::from(7u32),
+            Felt::from(8u32),
+        ];
+
+        let recipient_digest = Word::from([1u32, 2, 3, 4]);
+        let private = TokenRestrictionConfig::Confiscate {
+            token,
+            replacement_note: ReplacementNote::Private { recipient_digest, tag },
+        };
+        let storage = NoteStorage::try_from(&private).unwrap();
+        assert_eq!(
+            storage.num_items() as usize,
+            TokenRestrictionConfigNote::NUM_STORAGE_ITEMS_CONFISCATE_PRIVATE
+        );
+        assert_eq!(&storage.items()[..8], &prefix);
+        assert_eq!(&storage.items()[8..12], recipient_digest.as_elements());
+        assert_eq!(storage.items()[12], Felt::from(tag));
+
+        let recipient =
+            P2idNoteStorage::new(account_id(2)).into_recipient(Word::from([10u32, 11, 12, 13]));
+        let public = TokenRestrictionConfig::Confiscate {
+            token,
+            replacement_note: ReplacementNote::Public { recipient: recipient.clone(), tag },
+        };
+        let storage = NoteStorage::try_from(&public).unwrap();
+        assert_eq!(
+            storage.num_items() as usize,
+            TokenRestrictionConfigNote::MIN_NUM_STORAGE_ITEMS_CONFISCATE_PUBLIC
+                + recipient.storage().num_items() as usize
+        );
+        assert_eq!(&storage.items()[..8], &prefix);
+        assert_eq!(&storage.items()[8..12], recipient.script().root().as_elements());
+        assert_eq!(&storage.items()[12..16], recipient.serial_num().as_elements());
+        assert_eq!(storage.items()[16], Felt::from(tag));
+        assert_eq!(&storage.items()[20..], recipient.storage().items());
     }
 }

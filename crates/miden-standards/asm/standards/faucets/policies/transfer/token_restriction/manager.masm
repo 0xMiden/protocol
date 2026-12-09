@@ -8,6 +8,7 @@
 # - `Authority`.
 # - `NonFungibleFaucet`.
 
+use {NoteRecipient, NoteTag, NoteType, OutputNoteIndex} from miden::protocol::types
 use {TokenId} from miden::standards::faucets::non_fungible
 use miden::standards::access::authority
 use miden::standards::faucets::policies::transfer::token_restriction
@@ -58,4 +59,39 @@ pub proc unfreeze(token_id: TokenId)
 
     exec.token_restriction::unfreeze
     # => [pad(16)]
+end
+
+#! Confiscates the token with the given asset value and issues its replacement token to a new
+#! output note.
+#!
+#! The note is left unsealed so the caller can add attachments; the caller must seal it.
+#!
+#! Inputs:  [TOKEN_VALUE, tag, note_type, RECIPIENT, pad(6)]
+#! Outputs: [note_idx, pad(15)]
+#!
+#! Where:
+#! - TOKEN_VALUE is the asset value of the token to confiscate.
+#! - tag, note_type configure the output note of the replacement token.
+#! - RECIPIENT is the recipient of the replacement token.
+#! - note_idx is the index of the created note.
+#!
+#! Panics if:
+#! - the caller is not authorized per the installed `Authority` component.
+#! - the token ID is not in the issued state.
+#! - the token is already confiscated.
+#! - the replacement token has already been issued.
+#!
+#! Invocation: call
+@account_procedure
+pub proc confiscate(
+    token_value: word,
+    tag: NoteTag,
+    note_type: NoteType,
+    recipient: NoteRecipient
+) -> OutputNoteIndex
+    exec.authority::assert_authorized
+    # => [TOKEN_VALUE, tag, note_type, RECIPIENT, pad(6)]
+
+    exec.token_restriction::confiscate
+    # => [note_idx, pad(15)]
 end

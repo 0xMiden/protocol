@@ -281,9 +281,7 @@ impl StandardNote {
             Self::SUPPLY_RESTRICTION_CONFIG => {
                 NumStorageItems::Exact(SupplyRestrictionConfigNote::NUM_STORAGE_ITEMS)
             },
-            Self::TOKEN_RESTRICTION_CONFIG => {
-                NumStorageItems::Exact(TokenRestrictionConfigNote::NUM_STORAGE_ITEMS)
-            },
+            Self::TOKEN_RESTRICTION_CONFIG => TokenRestrictionConfigNote::NUM_STORAGE_ITEMS,
             Self::AUTHORITY_CONFIG => AuthorityConfigNote::NUM_STORAGE_ITEMS,
             Self::NETWORK_ACCOUNT_CONFIG => {
                 NumStorageItems::Exact(NetworkAccountConfigNote::NUM_STORAGE_ITEMS)
