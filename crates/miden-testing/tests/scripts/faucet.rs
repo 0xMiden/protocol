@@ -655,12 +655,13 @@ async fn prove_burning_fungible_asset_on_existing_faucet_succeeds() -> anyhow::R
     // CONSTRUCT AND EXECUTE TX (Success)
     // --------------------------------------------------------------------------------------------
     // Execute the transaction and get the witness
-    let executed_transaction = mock_chain
+    let provable_transaction = mock_chain
         .build_transaction(faucet.id())
         .authenticated_input_note(note.id())
         .build()?
-        .execute()
+        .execute_provable()
         .await?;
+    let executed_transaction = provable_transaction.executed_transaction();
 
     assert_eq!(
         executed_transaction.account_patch().final_nonce(),
@@ -669,7 +670,7 @@ async fn prove_burning_fungible_asset_on_existing_faucet_succeeds() -> anyhow::R
     assert_eq!(executed_transaction.input_notes().get_note(0).id(), note.id());
 
     // Prove, serialize/deserialize and verify the transaction
-    prove_and_verify_transaction_complete(executed_transaction.clone()).await?;
+    prove_and_verify_transaction_complete(provable_transaction).await?;
 
     Ok(())
 }

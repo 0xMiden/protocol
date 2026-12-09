@@ -1,18 +1,12 @@
-use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use miden_processor::{ExecutionOptions, Processor};
 use miden_protocol::PROTOCOL_PROOF_HASH;
-use miden_protocol::account::{AccountPatch, AccountUpdateDetails, PartialAccount};
-use miden_protocol::block::BlockNumber;
+use miden_protocol::account::AccountUpdateDetails;
 use miden_protocol::transaction::{
-    AccountInputs,
-    InputNote,
-    InputNotes,
     ProvenTransaction,
-    RawOutputNotes,
-    TransactionKernel,
-    TransactionOutputs,
+    RawOutputNote,
+    TransactionEffects,
+    TransactionLogDetails,
     TransactionWitness,
     TxAccountUpdate,
 };
@@ -20,10 +14,6 @@ pub use miden_prover::Prover;
 use miden_prover::{ExecutionProof, Word};
 
 use super::TransactionProverError;
-use crate::host::{AccountProcedureIndexMap, ScriptMastForestStore};
-
-mod prover_host;
-pub use prover_host::TransactionProverHost;
 
 mod mast_store;
 pub use mast_store::TransactionMastStore;
@@ -31,18 +21,14 @@ pub use mast_store::TransactionMastStore;
 // LOCAL TRANSACTION PROVER
 // ------------------------------------------------------------------------------------------------
 
-/// Local Transaction prover is a stateless component which is responsible for proving transactions.
+/// The [`LocalTransactionProver`] is a stateless component that proves a transaction from its
+/// [`TransactionWitness`].
 ///
 /// The produced proof covers the VM execution only. Precompile claims are left deferred, because a
 /// batch settles the claims of all its transactions with a single precompile proof.
-///
-/// Each `prove()` call creates a fresh [`TransactionMastStore`] loaded with only the current
-/// transaction's account code, ensuring no state accumulates across calls. This is important
-/// in WASM environments where accumulated MAST forests fragment the linear memory.
 #[derive(Debug, Clone)]
 pub struct LocalTransactionProver {
     prover: Prover,
-    execution_options: ExecutionOptions,
 }
 
 impl Default for LocalTransactionProver {
@@ -52,84 +38,13 @@ impl Default for LocalTransactionProver {
 }
 
 impl LocalTransactionProver {
-    /// Creates a new [LocalTransactionProver] instance with the default [`ExecutionOptions`].
+    /// Creates a new [LocalTransactionProver] instance.
     ///
     /// Uses the protocol proof hash and preserves the supplied prover's other settings.
     pub fn new(prover: Prover) -> Self {
         Self {
             prover: prover.with_hash_fn(PROTOCOL_PROOF_HASH),
-            execution_options: ExecutionOptions::default(),
         }
-    }
-
-    /// Sets the [`ExecutionOptions`] used while proving and returns the resulting prover.
-    ///
-    /// This lets a caller tune the VM limits enforced during proving, so that proving can use the
-    /// same options as execution.
-    ///
-    /// This will overwrite any previously set options.
-    #[must_use]
-    pub fn with_execution_options(mut self, execution_options: ExecutionOptions) -> Self {
-        self.execution_options = execution_options;
-        self
-    }
-
-    /// Returns the [`ExecutionOptions`] this prover uses.
-    pub fn execution_options(&self) -> ExecutionOptions {
-        self.execution_options.clone()
-    }
-
-    fn build_proven_transaction(
-        &self,
-        input_notes: &InputNotes<InputNote>,
-        tx_outputs: TransactionOutputs,
-        account_patch: AccountPatch,
-        account: PartialAccount,
-        ref_block_num: BlockNumber,
-        ref_block_commitment: Word,
-        proof: ExecutionProof,
-    ) -> Result<ProvenTransaction, TransactionProverError> {
-        let expiration_block_num = tx_outputs.expiration_block_num();
-        let (account_header, output_notes, log_details, code_patch) = tx_outputs.into_parts();
-
-        // erase private note information (convert private full notes to just headers)
-        let output_notes: Vec<_> = output_notes
-            .into_iter()
-            .map(|note| note.into_output_note())
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(TransactionProverError::OutputNoteShrinkFailed)?;
-
-        // Compute the commitment of the patch, which goes into the proven transaction since it is
-        // the output of the transaction and so is needed for proof verification.
-        let patch_commitment: Word = account_patch.to_commitment();
-
-        let account_update_details = if account.id().is_public() {
-            AccountUpdateDetails::Public(account_patch)
-        } else {
-            AccountUpdateDetails::Private
-        };
-
-        let account_update = TxAccountUpdate::new(
-            account.id(),
-            account.initial_commitment(),
-            account_header.to_commitment(),
-            patch_commitment,
-            account_update_details,
-        )
-        .map_err(TransactionProverError::ProvenTransactionBuildFailed)?;
-
-        ProvenTransaction::new(
-            account_update,
-            input_notes.iter(),
-            output_notes,
-            ref_block_num,
-            ref_block_commitment,
-            expiration_block_num,
-            proof,
-            log_details,
-            code_patch,
-        )
-        .map_err(TransactionProverError::ProvenTransactionBuildFailed)
     }
 
     /// Proves the transaction described by the provided witness.
@@ -137,103 +52,20 @@ impl LocalTransactionProver {
     /// # Errors
     ///
     /// Returns an error if:
-    /// - The execution of the transaction fails.
-    /// - The output notes of the execution are invalid.
-    /// - The stack outputs of the execution do not match the outputs built from the witness and the
-    ///   execution.
     /// - Proof generation fails.
+    /// - The output notes of the transaction are invalid.
     pub fn prove(
         &self,
         tx_witness: impl Into<TransactionWitness>,
     ) -> Result<ProvenTransaction, TransactionProverError> {
-        let (tx_inputs, final_account, expiration_block_num) = tx_witness.into().into_parts();
-        let (stack_inputs, advice_inputs) = TransactionKernel::prepare_inputs(&tx_inputs);
-
-        // Create a per-call MAST store to avoid accumulating forests across prove
-        // calls. Using the shared self.mast_store would grow monotonically (each
-        // call adds account code that is never removed), fragmenting WASM linear
-        // memory and eventually causing capacity_overflow panics. A per-call store
-        // also avoids races: prove() takes &self, so concurrent calls would
-        // conflict on a shared mutable store.
-        let mast_store = TransactionMastStore::new();
-        mast_store.load_account_code(tx_inputs.account().code());
-        for foreign_account in tx_inputs.foreign_accounts().values() {
-            mast_store.load_account_code(foreign_account.code());
-        }
-
-        let script_mast_store = ScriptMastForestStore::new(
-            tx_inputs.tx_script(),
-            tx_inputs.input_notes().iter().map(|n| n.note().script()),
-        );
-
-        let account_procedure_index_map = AccountProcedureIndexMap::new(
-            tx_inputs
-                .foreign_accounts()
-                .values()
-                .map(AccountInputs::code)
-                .chain([tx_inputs.account().code()]),
-        );
-
-        let block_commitments = tx_inputs.collect_block_commitments();
-        let code_tree = tx_inputs.code_tree().clone();
-
-        let (partial_account, ref_block, _, input_notes, tx_args) = tx_inputs.into_parts();
-        let mut host = TransactionProverHost::new(
-            &partial_account,
-            input_notes,
-            block_commitments,
-            &mast_store,
-            script_mast_store,
-            account_procedure_index_map,
-            code_tree,
-            tx_args.ies_seal_seed().cloned(),
-        )
-        .map_err(|err| TransactionProverError::TransactionHostCreationFailed(Box::new(err)))?;
-
-        let program = TransactionKernel::main();
-        // Keep only the witness. Final advice is not needed for proving.
-        let witness = Processor::new(&program)
-            .with_stack_inputs(stack_inputs)
-            .with_advice(advice_inputs.into_advice_inputs())
-            .with_options(self.execution_options.clone())
-            .record_witness()
-            .run_sync(&mut host)
-            .map_err(TransactionProverError::TransactionProgramExecutionFailed)?
-            .witness;
-
-        let (account_patch, input_notes, output_notes, logs, code_patch) = host.into_parts();
-        let output_notes = RawOutputNotes::new(output_notes)
-            .map_err(TransactionProverError::TransactionOutputConstructionFailed)?;
-        let tx_outputs = TransactionOutputs::new(
-            final_account,
-            account_patch.to_commitment(),
-            output_notes,
-            expiration_block_num,
-            logs,
-            code_patch,
-        );
-
-        // The proof commits to the stack outputs, so checking them against the outputs binds the
-        // witness data and the host-tracked patch and notes to the proof. Check before proving to
-        // fail early.
-        if *witness.claim().stack_outputs() != tx_outputs.to_stack_outputs() {
-            return Err(TransactionProverError::StackOutputsMismatch);
-        }
+        let (effects, witness) = tx_witness.into().into_parts();
 
         let proof = self
             .prover
             .prove(witness)
             .map_err(TransactionProverError::TransactionProofGenerationFailed)?;
 
-        self.build_proven_transaction(
-            &input_notes,
-            tx_outputs,
-            account_patch,
-            partial_account,
-            ref_block.block_num(),
-            ref_block.commitment(),
-            proof,
-        )
+        build_proven_transaction(effects, proof)
     }
 }
 
@@ -277,36 +109,68 @@ impl LocalTransactionProver {
         executed_transaction: miden_protocol::transaction::ExecutedTransaction,
         proof: ExecutionProof,
     ) -> Result<ProvenTransaction, TransactionProverError> {
-        let (tx_inputs, tx_outputs, account_patch, _) = executed_transaction.into_parts();
-
-        let (partial_account, ref_block, _, input_notes, _) = tx_inputs.into_parts();
-
-        self.build_proven_transaction(
-            &input_notes,
-            tx_outputs,
-            account_patch,
-            partial_account,
-            ref_block.block_num(),
-            ref_block.commitment(),
-            proof,
-        )
+        build_proven_transaction(TransactionEffects::from(executed_transaction), proof)
     }
 }
 
-// TESTS
+// HELPER FUNCTIONS
 // ================================================================================================
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// Builds the proven transaction from the effects of the transaction and its proof.
+fn build_proven_transaction(
+    effects: TransactionEffects,
+    proof: ExecutionProof,
+) -> Result<ProvenTransaction, TransactionProverError> {
+    let (
+        initial_state_commitment,
+        final_state_commitment,
+        account_patch,
+        input_notes,
+        output_notes,
+        ref_block_number,
+        ref_block_commitment,
+        expiration_block_num,
+        logs,
+        code_patch,
+    ) = effects.into_parts();
+    let account_id = account_patch.id();
 
-    #[test]
-    fn default_execution_options_are_used_unless_replaced() {
-        let prover = LocalTransactionProver::default();
-        assert_eq!(prover.execution_options(), ExecutionOptions::default());
+    // erase private note information (convert private full notes to just headers)
+    let output_notes: Vec<_> = output_notes
+        .into_iter()
+        .map(RawOutputNote::into_output_note)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(TransactionProverError::OutputNoteShrinkFailed)?;
 
-        let custom_options = ExecutionOptions::default().with_max_advice_size_bytes(1);
-        let prover = prover.with_execution_options(custom_options.clone());
-        assert_eq!(prover.execution_options(), custom_options);
-    }
+    // Compute the commitment of the patch, which goes into the proven transaction since it is
+    // the output of the transaction and so is needed for proof verification.
+    let patch_commitment: Word = account_patch.to_commitment();
+
+    let account_update_details = if account_id.is_public() {
+        AccountUpdateDetails::Public(account_patch)
+    } else {
+        AccountUpdateDetails::Private
+    };
+
+    let account_update = TxAccountUpdate::new(
+        account_id,
+        initial_state_commitment,
+        final_state_commitment,
+        patch_commitment,
+        account_update_details,
+    )
+    .map_err(TransactionProverError::ProvenTransactionBuildFailed)?;
+
+    ProvenTransaction::new(
+        account_update,
+        input_notes,
+        output_notes,
+        ref_block_number,
+        ref_block_commitment,
+        expiration_block_num,
+        proof,
+        TransactionLogDetails::new(account_id, logs),
+        code_patch,
+    )
+    .map_err(TransactionProverError::ProvenTransactionBuildFailed)
 }

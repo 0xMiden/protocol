@@ -1,4 +1,4 @@
-//! Tests that an executed transaction can be proven and re-executed from its inputs alone.
+//! Tests that an executed transaction can be re-executed from its inputs alone.
 
 use alloc::collections::BTreeSet;
 use alloc::string::ToString;
@@ -74,13 +74,13 @@ use rand::rngs::SmallRng;
 use super::test_ies::{SealingAccount, execute_sealing_transaction, secret_key};
 use crate::{AccountState, Auth, MockChain, TestTransactionBuilder};
 
-/// Tests that a transaction which uses FPI and a signature can be re-executed and proven from its
-/// executed inputs without fetching any data again.
+/// Tests that a transaction which uses FPI and a signature can be re-executed from its executed
+/// inputs without fetching any data again.
 ///
 /// The FPI happens through the asset callbacks of a blocklist faucet, which read the faucet's
 /// blocklist storage map lazily.
 #[tokio::test]
-async fn executed_transaction_can_be_proven_and_reexecuted_from_its_inputs() -> anyhow::Result<()> {
+async fn executed_transaction_can_be_reexecuted_from_its_inputs() -> anyhow::Result<()> {
     let mut builder = MockChain::builder();
     let faucet = builder.add_account_from_builder(
         Auth::IncrNonce,
@@ -175,10 +175,6 @@ async fn executed_transaction_can_be_proven_and_reexecuted_from_its_inputs() -> 
         BTreeSet::from([ProtocolLib::procedure_root("miden::protocol::active_account::get_id")])
     );
 
-    // Test that re-execution during proving works as well.
-    // TODO: Remove this once prover re-execution is removed (https://github.com/0xMiden/protocol/issues/3852).
-    LocalTransactionProver::default().prove(executed_tx.clone())?;
-
     // execute_transaction does not take the full tx inputs as a parameter and signatures do not go
     // through the data store, so they need to be added via the transaction arguments.
     // TODO: This should be addressed in https://github.com/0xMiden/protocol/issues/2293.
@@ -205,19 +201,20 @@ async fn executed_transaction_can_be_proven_and_reexecuted_from_its_inputs() -> 
 #[tokio::test]
 async fn sealing_transaction_can_be_reexecuted_from_its_inputs() -> anyhow::Result<()> {
     let recipients = [secret_key(1).public_key(), secret_key(2).public_key()];
-    let executed_tx = execute_sealing_transaction(&recipients, SealingAccount::Native).await?;
+    let provable_tx = execute_sealing_transaction(&recipients, SealingAccount::Native).await?;
+    let executed_tx = provable_tx.executed_transaction();
     let tx_inputs = executed_tx.tx_inputs().clone();
 
     let data_store = TransactionInputsDataStore::new(tx_inputs.clone());
     let reexecuted_tx = TransactionExecutor::<'_, '_, _, UnreachableAuth>::new(&data_store)
-        .execute_transaction(
+        .execute_provable_transaction(
             tx_inputs.account().id(),
             tx_inputs.ref_block(),
             tx_inputs.input_notes().clone(),
             tx_inputs.tx_args().clone(),
         )
         .await?;
-    assert_eq!(reexecuted_tx.id(), executed_tx.id());
+    assert_eq!(reexecuted_tx.executed_transaction().id(), executed_tx.id());
 
     let proven_tx = LocalTransactionProver::default().prove(reexecuted_tx)?;
     assert_eq!(proven_tx.id(), executed_tx.id());
