@@ -21,6 +21,7 @@ use self::config::{
     PauseConfigNote,
     RbacConfigNote,
     SupplyRestrictionConfigNote,
+    TokenRestrictionConfigNote,
 };
 
 pub mod config;
@@ -110,6 +111,7 @@ pub enum StandardNote {
     OWNER_CONFIG,
     RBAC_CONFIG,
     SUPPLY_RESTRICTION_CONFIG,
+    TOKEN_RESTRICTION_CONFIG,
     AUTHORITY_CONFIG,
     NETWORK_ACCOUNT_CONFIG,
     UPGRADE,
@@ -187,6 +189,9 @@ impl StandardNote {
         if root == SupplyRestrictionConfigNote::script_root() {
             return Some(Self::SUPPLY_RESTRICTION_CONFIG);
         }
+        if root == TokenRestrictionConfigNote::script_root() {
+            return Some(Self::TOKEN_RESTRICTION_CONFIG);
+        }
         if root == AuthorityConfigNote::script_root() {
             return Some(Self::AUTHORITY_CONFIG);
         }
@@ -231,6 +236,7 @@ impl StandardNote {
             Self::OWNER_CONFIG => "OWNER_CONFIG",
             Self::RBAC_CONFIG => "RBAC_CONFIG",
             Self::SUPPLY_RESTRICTION_CONFIG => "SUPPLY_RESTRICTION_CONFIG",
+            Self::TOKEN_RESTRICTION_CONFIG => "TOKEN_RESTRICTION_CONFIG",
             Self::AUTHORITY_CONFIG => "AUTHORITY_CONFIG",
             Self::NETWORK_ACCOUNT_CONFIG => "NETWORK_ACCOUNT_CONFIG",
             Self::UPGRADE => "UPGRADE",
@@ -275,6 +281,9 @@ impl StandardNote {
             Self::SUPPLY_RESTRICTION_CONFIG => {
                 NumStorageItems::Exact(SupplyRestrictionConfigNote::NUM_STORAGE_ITEMS)
             },
+            Self::TOKEN_RESTRICTION_CONFIG => {
+                NumStorageItems::Exact(TokenRestrictionConfigNote::NUM_STORAGE_ITEMS)
+            },
             Self::AUTHORITY_CONFIG => AuthorityConfigNote::NUM_STORAGE_ITEMS,
             Self::NETWORK_ACCOUNT_CONFIG => {
                 NumStorageItems::Exact(NetworkAccountConfigNote::NUM_STORAGE_ITEMS)
@@ -309,6 +318,7 @@ impl StandardNote {
             Self::OWNER_CONFIG => OwnerConfigNote::script(),
             Self::RBAC_CONFIG => RbacConfigNote::script(),
             Self::SUPPLY_RESTRICTION_CONFIG => SupplyRestrictionConfigNote::script(),
+            Self::TOKEN_RESTRICTION_CONFIG => TokenRestrictionConfigNote::script(),
             Self::AUTHORITY_CONFIG => AuthorityConfigNote::script(),
             Self::NETWORK_ACCOUNT_CONFIG => NetworkAccountConfigNote::script(),
             Self::UPGRADE => UpgradeNote::script(),
@@ -341,6 +351,7 @@ impl StandardNote {
             Self::OWNER_CONFIG => OwnerConfigNote::script_root(),
             Self::RBAC_CONFIG => RbacConfigNote::script_root(),
             Self::SUPPLY_RESTRICTION_CONFIG => SupplyRestrictionConfigNote::script_root(),
+            Self::TOKEN_RESTRICTION_CONFIG => TokenRestrictionConfigNote::script_root(),
             Self::AUTHORITY_CONFIG => AuthorityConfigNote::script_root(),
             Self::NETWORK_ACCOUNT_CONFIG => NetworkAccountConfigNote::script_root(),
             Self::UPGRADE => UpgradeNote::script_root(),

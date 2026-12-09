@@ -14,7 +14,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::Result;
-use miden_protocol::Word;
 use miden_protocol::account::{
     AccountBuilder,
     AccountCode,
@@ -22,16 +21,23 @@ use miden_protocol::account::{
     AccountId,
     AccountType,
     RoleSymbol,
+    StorageMapKey,
 };
-use miden_protocol::asset::AssetAmount;
+use miden_protocol::asset::{AssetAmount, NonFungibleAsset, TokenSymbol};
 use miden_protocol::crypto::ecdh::ecgfp5::SecretKey;
 use miden_protocol::note::{Note, NoteScriptRoot};
 use miden_protocol::testing::account_id::AccountIdBuilder;
 use miden_protocol::transaction::RawOutputNote;
+use miden_protocol::{Felt, Word};
 use miden_standards::account::access::pausable::{Pausable, PausableManager};
 use miden_standards::account::access::{AccessControl, Authority, Ownable2Step};
 use miden_standards::account::auth::AuthNetworkAccount;
-use miden_standards::account::faucets::{Description, FungibleFaucet, TokenName};
+use miden_standards::account::faucets::{
+    Description,
+    FungibleFaucet,
+    NonFungibleFaucet,
+    TokenName,
+};
 use miden_standards::account::fees::ConstantFeeManager;
 use miden_standards::account::policies::{
     AllowlistManager,
@@ -43,6 +49,7 @@ use miden_standards::account::policies::{
     SupplyRestrictionManager,
     SupplyRestrictionPolicy,
     TokenPolicyManager,
+    TokenRestrictionManager,
 };
 use miden_standards::account::upgrade::UpgradeManager;
 use miden_standards::account::wallets::BasicWallet;
@@ -70,6 +77,8 @@ use miden_standards::note::config::{
     RbacConfigNote,
     SupplyRestrictionConfig,
     SupplyRestrictionConfigNote,
+    TokenRestrictionConfig,
+    TokenRestrictionConfigNote,
 };
 use miden_standards::note::{EncryptedAssetsIssuerKey, UpgradeNote};
 use miden_testing::{AccountState, Auth, MockTransaction};
@@ -514,6 +523,69 @@ pub fn tx_consume_supply_restriction_config_note_network() -> Result<MockTransac
             account: holder,
             amount: AssetAmount::new(100)?,
         })
+        .generate_serial_number(builder.rng_mut())
+        .build()?
+        .into();
+    builder.add_output_note(RawOutputNote::Full(note.clone()));
+
+    let mock_chain = builder.build()?;
+
+    mock_chain
+        .build_transaction(account.id())
+        .authenticated_input_note(note.id())
+        .build()
+}
+
+// TOKEN RESTRICTION CONFIG NOTE SETUP
+// ================================================================================================
+
+/// Returns the transaction context for a network non-fungible faucet consuming a
+/// TOKEN_RESTRICTION_CONFIG note.
+///
+/// The faucet carries the `TokenRestrictionManager` component gated by the owner wallet via
+/// `Authority::OwnerControlled` (mirrors the account fixture of the `token_restriction` test
+/// suite), and has issued the restricted token. The benchmarked action is `Freeze`, the most
+/// expensive selector: on top of the restrictions map write that `Unfreeze` also does, it reads
+/// the asset-status registry.
+pub fn tx_consume_token_restriction_config_note_network() -> Result<MockTransaction> {
+    let mut builder = super::chain_builder(true);
+
+    // the owner wallet authorized to send token restriction config notes
+    let owner = builder.add_existing_wallet(Auth::IncrNonce)?;
+
+    let faucet = NonFungibleFaucet::builder()
+        .name(TokenName::new("NFT")?)
+        .symbol(TokenSymbol::new("NFT")?)
+        .build()?;
+
+    let account_builder = AccountBuilder::new([43; 32])
+        .account_type(AccountType::Public)
+        .with_component(faucet)
+        .with_component(Ownable2Step::new(owner.id()))
+        .with_component(Authority::OwnerControlled)
+        .with_component(TokenRestrictionManager)
+        .with_assets([super::fee_funding_asset()?]);
+    let mut account = builder.add_account_from_builder(
+        super::network_auth([TokenRestrictionConfigNote::script_root()])?,
+        account_builder,
+        AccountState::Exists,
+    )?;
+
+    // the token frozen by the benchmarked action, written to the faucet's asset-status registry
+    // as issued (status 1)
+    let token_value = Word::from([1u32, 2, 3, 4]);
+    let token = NonFungibleAsset::from_parts(account.id(), token_value);
+    account.storage_mut().set_map_item(
+        NonFungibleFaucet::asset_status_slot(),
+        StorageMapKey::new(Word::new([token_value[0], token_value[1], Felt::ZERO, Felt::ZERO])),
+        Word::from([1u32, 0, 0, 0]),
+    )?;
+    builder.add_account(account.clone())?;
+
+    let note: Note = TokenRestrictionConfigNote::builder()
+        .sender(owner.id())
+        .target(account.id())
+        .config(TokenRestrictionConfig::Freeze { token_id: token.id().asset_class() })
         .generate_serial_number(builder.rng_mut())
         .build()?
         .into();
