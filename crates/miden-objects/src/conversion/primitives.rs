@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 use miden_protocol::crypto::dsa::ecdsa_k256_keccak::{PublicKey, Signature};
 use miden_protocol::crypto::merkle::store::MerkleStore;
 use miden_protocol::utils::serde::{Deserializable, DeserializationError, Serializable};
-use miden_protocol::vm::{AdviceInputs, AdviceMap, AdviceStack, ExecutionProof};
+use miden_protocol::vm::{AdviceInputs, AdviceMap, AdviceStack, ExecutionProof, ExecutionWitness};
 use miden_protocol::{Felt, MastForest, Word};
 
 use crate::{ConversionError, proto};
@@ -111,6 +111,38 @@ impl TryFrom<&proto::primitives::ExecutionProof> for ExecutionProof {
     type Error = ConversionError;
 
     fn try_from(value: &proto::primitives::ExecutionProof) -> Result<Self, Self::Error> {
+        value.decode_value(|encoded| Self::read_from_bytes(encoded))
+    }
+}
+
+// EXECUTION WITNESS
+// ================================================================================================
+
+impl From<&ExecutionWitness> for proto::primitives::ExecutionWitness {
+    fn from(value: &ExecutionWitness) -> Self {
+        Self { encoded: value.to_bytes() }
+    }
+}
+
+impl From<ExecutionWitness> for proto::primitives::ExecutionWitness {
+    fn from(value: ExecutionWitness) -> Self {
+        (&value).into()
+    }
+}
+
+impl TryFrom<proto::primitives::ExecutionWitness> for ExecutionWitness {
+    type Error = ConversionError;
+
+    fn try_from(value: proto::primitives::ExecutionWitness) -> Result<Self, Self::Error> {
+        Self::try_from(&value)
+    }
+}
+
+/// Decodes the witness with the reader for untrusted bytes.
+impl TryFrom<&proto::primitives::ExecutionWitness> for ExecutionWitness {
+    type Error = ConversionError;
+
+    fn try_from(value: &proto::primitives::ExecutionWitness) -> Result<Self, Self::Error> {
         value.decode_value(|encoded| Self::read_from_bytes(encoded))
     }
 }
@@ -241,4 +273,9 @@ impl crate::DecodeMessage for proto::primitives::Felt {
 // Canonical representation adapter; domain interpretation is left to the containing record.
 impl crate::DecodeMessage for proto::primitives::ExecutionProof {
     type Decoded = miden_protocol::vm::ExecutionProof;
+}
+
+// Canonical representation adapter; domain interpretation is left to the containing record.
+impl crate::DecodeMessage for proto::primitives::ExecutionWitness {
+    type Decoded = miden_protocol::vm::ExecutionWitness;
 }

@@ -1,12 +1,12 @@
 use miden_processor::{DefaultHost, ExecutionOptions, Processor};
 use miden_protocol::block::{BlockKernel, BlockOutputs, ProposedBlock};
 
-use crate::{BlockProverError, ExecutedBlock};
+use crate::{BlockProverError, ProvableBlock};
 
 // BLOCK EXECUTOR
 // ================================================================================================
 
-/// Executes the block kernel over a [`ProposedBlock`], producing an [`ExecutedBlock`].
+/// Executes the block kernel over a [`ProposedBlock`], producing an [`ProvableBlock`].
 #[derive(Debug, Clone)]
 pub struct BlockExecutor {
     execution_options: ExecutionOptions,
@@ -34,7 +34,7 @@ impl BlockExecutor {
         self.execution_options.clone()
     }
 
-    /// Runs the block kernel over the [`ProposedBlock`], returning an [`ExecutedBlock`] that can be
+    /// Runs the block kernel over the [`ProposedBlock`], returning an [`ProvableBlock`] that can be
     /// passed to [`LocalBlockProver::prove`](crate::LocalBlockProver::prove).
     ///
     /// # Errors
@@ -45,7 +45,7 @@ impl BlockExecutor {
     pub fn execute(
         &self,
         proposed_block: ProposedBlock,
-    ) -> Result<ExecutedBlock, BlockProverError> {
+    ) -> Result<ProvableBlock, BlockProverError> {
         let (stack_inputs, advice_inputs) = BlockKernel::prepare_inputs(&proposed_block);
 
         let program = BlockKernel::main();
@@ -63,7 +63,7 @@ impl BlockExecutor {
         let block_outputs = BlockOutputs::parse(witness.claim().stack_outputs())
             .map_err(BlockProverError::BlockKernelOutputInvalid)?;
 
-        Ok(ExecutedBlock::new(proposed_block, witness, block_outputs))
+        Ok(ProvableBlock::new(proposed_block, witness, block_outputs))
     }
 }
 

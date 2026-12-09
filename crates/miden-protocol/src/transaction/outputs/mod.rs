@@ -3,12 +3,7 @@ use core::fmt::Debug;
 use crate::Word;
 use crate::account::AccountHeader;
 use crate::block::BlockNumber;
-use crate::transaction::{
-    TransactionCodePatch,
-    TransactionKernel,
-    TransactionLogDetails,
-    TransactionLogs,
-};
+use crate::transaction::{TransactionCodePatch, TransactionKernel, TransactionLogs};
 use crate::vm::StackOutputs;
 
 mod notes;
@@ -146,19 +141,11 @@ impl TransactionOutputs {
         )
     }
 
-    /// Consumes self and returns the final account header, output notes, submitted log details and
-    /// code patch.
-    ///
-    /// The log details contain complete logs for a public native account and only their
-    /// commitment for a private native account.
+    /// Consumes self and returns the final account header, output notes, submitted logs and code
+    /// patch.
     pub fn into_parts(
         self,
-    ) -> (AccountHeader, RawOutputNotes, TransactionLogDetails, TransactionCodePatch) {
-        let log_details = if self.account.id().is_public() {
-            TransactionLogDetails::Public(self.logs)
-        } else {
-            TransactionLogDetails::Private(self.logs.commitment())
-        };
-        (self.account, self.output_notes, log_details, self.code_patch)
+    ) -> (AccountHeader, RawOutputNotes, TransactionLogs, TransactionCodePatch) {
+        (self.account, self.output_notes, self.logs, self.code_patch)
     }
 }
