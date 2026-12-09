@@ -8,10 +8,8 @@ use crate::proto;
 impl From<&TransactionWitness> for proto::transaction::TransactionWitnessV1 {
     fn from(witness: &TransactionWitness) -> Self {
         Self {
-            tx_inputs: Some(witness.tx_inputs().into()),
-            final_account: Some(witness.final_account().into()),
-            expiration_block_num: Some(witness.expiration_block_num().into()),
-            code_patch: Some(witness.code_patch().into()),
+            effects: Some(witness.effects().into()),
+            witness: Some(witness.witness().into()),
         }
     }
 }
