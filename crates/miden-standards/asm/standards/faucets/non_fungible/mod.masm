@@ -4,8 +4,9 @@ use {Asset, NoteRecipient, NoteTag, NoteType, OutputNoteIndex, StorageMapKey}
 # miden::standards::faucets::non_fungible
 #
 # Non-fungible (NFT) faucet logic: the token symbol slot and accessor, an asset-status registry
-# keyed by the token ID, and the `mint_and_send` / `receive_and_burn` procedures wrapping the
-# active mint/burn policies from the `TokenPolicyManager`.
+# keyed by the token ID, the `mint_and_send` / `receive_and_burn` procedures wrapping the active
+# mint/burn policies from the `TokenPolicyManager`, and the `issue` procedure that issues a token
+# without a mint policy.
 #
 # Identity model (an off-chain convention, not an enforced property): the asset value is an opaque
 # word supplied by the caller, expected to be the off-chain commitment `hash(user_data, salt)`.
@@ -25,10 +26,12 @@ use {Asset, NoteRecipient, NoteTag, NoteType, OutputNoteIndex, StorageMapKey}
 # `[token_id_suffix, token_id_prefix, 0, 0]`: a token ID can be issued at most once and, once
 # burned, is permanently consumed. The key covers only the first two elements, so two values
 # differing only in elements 2 and 3 share a token ID and only the first can ever be issued.
-# Deciding which values may be issued is the mint policy's job: the policy hook receives the full
-# asset value, so a faucet that needs issuance restricted must install a policy that enforces it.
-# Under a permissive policy such as `allow_all`, any caller can claim any token ID, permanently
-# consuming a commitment another party intended to mint.
+# Deciding which values `mint_and_send` may issue is the mint policy's job: the policy hook
+# receives the full asset value, so a faucet that needs issuance restricted must install a policy
+# that enforces it. Under a permissive policy such as `allow_all`, any caller can claim any token
+# ID, permanently consuming a commitment another party intended to mint. `issue` runs no mint
+# policy, so deciding which values it may issue is the job of the account procedure that execs it,
+# which must check that the caller is authorized.
 #
 # Shared token metadata (name, description, logo_uri, external_uri) lives in the parent
 # `miden::standards::faucets` namespace. The token base URI, which is specific to non-fungible
@@ -325,6 +328,10 @@ pub proc mint_and_send(
 end
 
 #! Issues the token with the provided asset value to a new output note.
+#!
+#! This procedure runs no mint policy, no pause check and no authorization check. It must only be
+#! exec'd from an account procedure that checks that the caller is authorized, and must not be
+#! re-exported as an account procedure.
 #!
 #! The token ID derived from the asset value is marked issued in the status registry (asserting it
 #! was not already issued), and an output note carrying the asset minted for the active faucet is
