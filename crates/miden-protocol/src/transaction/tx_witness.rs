@@ -1,22 +1,19 @@
-use super::{ExecutedTransaction, TransactionInputs};
-use crate::account::AccountHeader;
-use crate::block::BlockNumber;
-use crate::block::code_tree::CodePatch;
+use super::{ProvableTransaction, TransactionEffects};
+use crate::errors::TransactionWitnessError;
+use crate::vm::ExecutionWitness;
 
 // TRANSACTION WITNESS
 // ================================================================================================
 
-/// The data required to prove a transaction.
+/// The data required to prove a transaction without re-executing it.
 ///
-/// The witness contains the inputs to re-execute the transaction and the outputs that the
-/// re-execution cannot reconstruct by itself. A prover rebuilds the remaining outputs from the
-/// re-execution and checks all outputs against the stack outputs before it uses them.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The witness contains the effects of the transaction and the execution witness recorded while
+/// executing it. The prover builds the proof from the execution witness and the proven transaction
+/// from the effects.
+#[derive(Debug)]
 pub struct TransactionWitness {
-    tx_inputs: TransactionInputs,
-    final_account: AccountHeader,
-    expiration_block_num: BlockNumber,
-    code_patch: CodePatch,
+    effects: TransactionEffects,
+    witness: ExecutionWitness,
 }
 
 impl TransactionWitness {
@@ -25,60 +22,51 @@ impl TransactionWitness {
 
     /// Returns a new [`TransactionWitness`] instantiated from the provided parts.
     ///
-    /// This does not check that the final account, expiration block number and code patch are the
-    /// result of executing the inputs. A prover must check this before it uses them.
-    pub fn new_unchecked(
-        tx_inputs: TransactionInputs,
-        final_account: AccountHeader,
-        expiration_block_num: BlockNumber,
-        code_patch: CodePatch,
-    ) -> Self {
-        Self {
-            tx_inputs,
-            final_account,
-            expiration_block_num,
-            code_patch,
+    /// # Errors
+    ///
+    /// Returns an error if the claim of the execution witness does not match the transaction kernel
+    /// claim built from the effects.
+    pub fn new(
+        effects: TransactionEffects,
+        witness: ExecutionWitness,
+    ) -> Result<Self, TransactionWitnessError> {
+        if witness.claim() != effects.to_execution_claim() {
+            return Err(TransactionWitnessError::ExecutionClaimMismatch);
         }
+
+        Ok(Self { effects, witness })
     }
 
     // PUBLIC ACCESSORS
     // --------------------------------------------------------------------------------------------
 
-    /// Returns the inputs required to re-execute the transaction.
-    pub fn tx_inputs(&self) -> &TransactionInputs {
-        &self.tx_inputs
+    /// Returns the effects of the transaction.
+    pub fn effects(&self) -> &TransactionEffects {
+        &self.effects
     }
 
-    /// Returns the header of the account after the transaction is executed.
-    pub fn final_account(&self) -> &AccountHeader {
-        &self.final_account
-    }
-
-    /// Returns the block number at which the transaction expires.
-    pub fn expiration_block_num(&self) -> BlockNumber {
-        self.expiration_block_num
-    }
-
-    /// Returns the code patch of the transaction.
-    pub fn code_patch(&self) -> &CodePatch {
-        &self.code_patch
+    /// Returns the execution witness of the transaction.
+    pub fn witness(&self) -> &ExecutionWitness {
+        &self.witness
     }
 
     // CONVERSIONS
     // --------------------------------------------------------------------------------------------
 
-    /// Consumes self and returns the transaction inputs, the final account header, the expiration
-    /// block number and the code patch.
-    pub fn into_parts(self) -> (TransactionInputs, AccountHeader, BlockNumber, CodePatch) {
-        (self.tx_inputs, self.final_account, self.expiration_block_num, self.code_patch)
+    /// Consumes self and returns the effects and the execution witness of the transaction.
+    pub fn into_parts(self) -> (TransactionEffects, ExecutionWitness) {
+        (self.effects, self.witness)
     }
 }
 
-impl From<ExecutedTransaction> for TransactionWitness {
-    fn from(tx: ExecutedTransaction) -> Self {
-        let (tx_inputs, tx_outputs, ..) = tx.into_parts();
-        let expiration_block_num = tx_outputs.expiration_block_num();
-        let (final_account, _, _, code_patch) = tx_outputs.into_parts();
-        Self::new_unchecked(tx_inputs, final_account, expiration_block_num, code_patch)
+impl From<ProvableTransaction> for TransactionWitness {
+    fn from(tx: ProvableTransaction) -> Self {
+        let (executed_tx, witness) = tx.into_parts();
+        // The provable transaction has already checked the claim against the executed transaction,
+        // from which the effects are derived.
+        Self {
+            effects: TransactionEffects::from(executed_tx),
+            witness,
+        }
     }
 }

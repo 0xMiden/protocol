@@ -66,13 +66,14 @@ pub async fn prove_send_swap_note() -> anyhow::Result<()> {
 
     let tx_script = CodeBuilder::default().compile_tx_script(tx_script_src)?;
 
-    let create_swap_note_tx = mock_chain
+    let provable_create_swap_note_tx = mock_chain
         .build_transaction(sender_account.id())
         .tx_script(tx_script)
         .expected_output_note(RawOutputNote::Full(swap_note.clone()))
         .build()?
-        .execute()
+        .execute_provable()
         .await?;
+    let create_swap_note_tx = provable_create_swap_note_tx.executed_transaction();
 
     sender_account
         .apply_patch(create_swap_note_tx.account_patch())
@@ -92,7 +93,11 @@ pub async fn prove_send_swap_note() -> anyhow::Result<()> {
 
     let swap_output_note = create_swap_note_tx.output_notes().iter().next().unwrap();
     assert_eq!(swap_output_note.assets().iter().next().unwrap(), &offered_asset);
-    assert!(prove_and_verify_transaction_complete(create_swap_note_tx).await.is_ok());
+    assert!(
+        prove_and_verify_transaction_complete(provable_create_swap_note_tx)
+            .await
+            .is_ok()
+    );
 
     Ok(())
 }
@@ -117,12 +122,13 @@ async fn consume_swap_note_private_payback_note() -> anyhow::Result<()> {
     // CONSUME CREATED NOTE
     // --------------------------------------------------------------------------------------------
 
-    let consume_swap_note_tx = mock_chain
+    let provable_consume_swap_note_tx = mock_chain
         .build_transaction(target_account.id())
         .authenticated_input_note(swap_note.id())
         .build()?
-        .execute()
+        .execute_provable()
         .await?;
+    let consume_swap_note_tx = provable_consume_swap_note_tx.executed_transaction();
 
     target_account
         .apply_patch(consume_swap_note_tx.account_patch())
@@ -147,12 +153,13 @@ async fn consume_swap_note_private_payback_note() -> anyhow::Result<()> {
         payback_note.recipient().clone(),
     );
 
-    let consume_payback_tx = mock_chain
+    let provable_consume_payback_tx = mock_chain
         .build_transaction(sender_account.id())
         .unauthenticated_input_note(full_payback_note)
         .build()?
-        .execute()
+        .execute_provable()
         .await?;
+    let consume_payback_tx = provable_consume_payback_tx.executed_transaction();
 
     sender_account
         .apply_patch(consume_payback_tx.account_patch())
@@ -160,11 +167,11 @@ async fn consume_swap_note_private_payback_note() -> anyhow::Result<()> {
 
     assert!(sender_account.vault().assets().any(|asset| asset == requested_asset));
 
-    prove_and_verify_transaction_complete(consume_swap_note_tx)
+    prove_and_verify_transaction_complete(provable_consume_swap_note_tx)
         .await
         .context("failed to prove/verify consume_swap_note_tx")?;
 
-    prove_and_verify_transaction_complete(consume_payback_tx)
+    prove_and_verify_transaction_complete(provable_consume_payback_tx)
         .await
         .context("failed to prove/verify consume_payback_tx")?;
 

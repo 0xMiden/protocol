@@ -482,8 +482,8 @@ where
 
 /// The data the host loaded lazily during transaction execution.
 ///
-/// Adding it to the [`TransactionInputs`] lets the transaction be re-executed (e.g. to prove it)
-/// without fetching the data again.
+/// Adding it to the [`TransactionInputs`] lets the transaction be re-executed without fetching the
+/// data again.
 #[derive(Debug, Default)]
 pub(crate) struct LazyLoadedData {
     /// The foreign accounts the transaction accessed.
