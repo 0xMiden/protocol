@@ -70,6 +70,7 @@ impl_verification_error_from!(
     miden_protocol::errors::TransactionInputError,
     miden_protocol::errors::TransactionOutputError,
     miden_protocol::errors::TransactionSummaryError,
+    miden_protocol::errors::TransactionWitnessError,
     miden_protocol::errors::ValidatorConfigError,
     miden_protocol::utils::serde::DeserializationError,
     miden_protocol::transaction::TransactionLogError,

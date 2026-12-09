@@ -15,7 +15,12 @@ use miden_protocol::testing::account_id::{
     ACCOUNT_ID_REGULAR_PUBLIC_ACCOUNT_IMMUTABLE_CODE,
     ACCOUNT_ID_SENDER,
 };
-use miden_protocol::transaction::{ExecutedTransaction, OutputNote, RawOutputNote};
+use miden_protocol::transaction::{
+    ExecutedTransaction,
+    OutputNote,
+    ProvableTransaction,
+    RawOutputNote,
+};
 use miden_protocol::{Felt, Word};
 use miden_standards::account::access::{Authority, Ownable2Step};
 use miden_standards::account::faucets::{NonFungibleFaucet, TokenName};
@@ -126,7 +131,7 @@ async fn execute_send(
     wallet: &Account,
     faucet_id: AccountId,
     note: &Note,
-) -> anyhow::Result<Result<ExecutedTransaction, TransactionExecutorError>> {
+) -> anyhow::Result<Result<ProvableTransaction, TransactionExecutorError>> {
     let empty_note = NoteBuilder::new(wallet.id(), EidosRandomCoin::new(Word::empty()))
         .note_type(NoteType::Private)
         .build()?;
@@ -141,7 +146,7 @@ async fn execute_send(
         .foreign_accounts([mock_chain.get_foreign_account_inputs(faucet_id)?])
         .expected_output_note(RawOutputNote::Full(note.clone()))
         .build()?
-        .execute()
+        .execute_provable()
         .await)
 }
 
@@ -152,7 +157,7 @@ async fn execute_send(
 /// execution result.
 async fn send_note(
     send_policy: impl FnOnce(AccountId) -> anyhow::Result<SendPolicy>,
-) -> anyhow::Result<(Note, Result<ExecutedTransaction, TransactionExecutorError>)> {
+) -> anyhow::Result<(Note, Result<ProvableTransaction, TransactionExecutorError>)> {
     let mut builder = MockChain::builder();
     // the wallet is created before the faucet so that the send policy can name it
     let mut wallet = builder
@@ -263,13 +268,15 @@ fn add_owned_faucet(builder: &mut MockChainBuilder, owner: AccountId) -> anyhow:
 #[tokio::test]
 async fn issuer_decrypts_attachment_of_proven_private_note() -> anyhow::Result<()> {
     let (note, result) = send_note(|_| Ok(SendPolicy::with_encrypted_assets(issuer_key()))).await?;
-    let executed = result?;
-    let RawOutputNote::Full(full_note) = executed.output_notes().get_note(SEALED_NOTE_IDX) else {
+    let provable = result?;
+    let RawOutputNote::Full(full_note) =
+        provable.executed_transaction().output_notes().get_note(SEALED_NOTE_IDX)
+    else {
         anyhow::bail!("output note should be a full note");
     };
     let nullifier = full_note.nullifier();
 
-    let proven = LocalTransactionProver::default().prove(executed)?;
+    let proven = LocalTransactionProver::default().prove(provable)?;
     let OutputNote::Private(output_note) = proven.output_notes().get_note(SEALED_NOTE_IDX) else {
         anyhow::bail!("output note should be private");
     };
@@ -379,7 +386,7 @@ async fn combined_blocklist_policy_checks_sender_and_returns_attachment(
     if sender_blocked {
         assert_transaction_executor_error!(result, ERR_ACCOUNT_IS_BLOCKED);
     } else {
-        assert_issuer_decrypts_note(&result?, &issuer_secret_key())?;
+        assert_issuer_decrypts_note(result?.executed_transaction(), &issuer_secret_key())?;
     }
 
     Ok(())
@@ -449,10 +456,11 @@ async fn set_send_policy_switches_the_attachment(
     );
 
     let note = p2id_note(wallet.id(), faucet.id(), NoteType::Private, 1)?;
-    let executed = execute_send(&mock_chain, &wallet, faucet.id(), &note).await??;
+    let provable = execute_send(&mock_chain, &wallet, faucet.id(), &note).await??;
+    let executed = provable.executed_transaction();
 
     if expects_attachment {
-        assert_issuer_decrypts_note(&executed, &issuer_secret_key())?;
+        assert_issuer_decrypts_note(executed, &issuer_secret_key())?;
     } else {
         let output_note = executed.output_notes().get_note(SEALED_NOTE_IDX);
         assert!(output_note.attachments().is_empty());
@@ -531,9 +539,10 @@ async fn authority_rotates_issuer_key() -> anyhow::Result<()> {
     consume_note(&mut mock_chain, faucet.id(), &rotation_note).await?;
 
     let note = p2id_note(wallet.id(), faucet.id(), NoteType::Private, 1)?;
-    let executed = execute_send(&mock_chain, &wallet, faucet.id(), &note).await??;
+    let provable = execute_send(&mock_chain, &wallet, faucet.id(), &note).await??;
+    let executed = provable.executed_transaction();
 
-    assert_issuer_decrypts_note(&executed, &new_secret_key)?;
+    assert_issuer_decrypts_note(executed, &new_secret_key)?;
     let sent_note = executed.output_notes().get_note(SEALED_NOTE_IDX);
     assert!(
         EncryptedAssetsAttachment::decrypt_and_verify_note(

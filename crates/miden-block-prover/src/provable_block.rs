@@ -1,22 +1,22 @@
 use miden_processor::ExecutionWitness;
 use miden_protocol::block::{BlockOutputs, ProposedBlock};
 
-// EXECUTED BLOCK
+// PROVABLE BLOCK
 // ================================================================================================
 
 /// A [`ProposedBlock`] whose block kernel has been executed, but not yet proven.
 ///
 /// Produced by [`BlockExecutor::execute`](crate::BlockExecutor::execute) and consumed by
-/// [`LocalBlockProver::prove`](crate::LocalBlockProver::prove). It carries the executed block's
+/// [`LocalBlockProver::prove`](crate::LocalBlockProver::prove). It carries the block kernel's
 /// execution witness so that proving only needs to build the trace and generate the proof.
-pub struct ExecutedBlock {
+pub struct ProvableBlock {
     proposed_block: ProposedBlock,
     witness: ExecutionWitness,
     block_outputs: BlockOutputs,
 }
 
-impl ExecutedBlock {
-    /// Creates a new [`ExecutedBlock`] from the proposed block, the execution witness and the
+impl ProvableBlock {
+    /// Creates a new [`ProvableBlock`] from the proposed block, the execution witness and the
     /// public outputs produced by executing the block kernel over it.
     pub(crate) fn new(
         proposed_block: ProposedBlock,
@@ -36,7 +36,7 @@ impl ExecutedBlock {
         &self.block_outputs
     }
 
-    /// Consumes the executed block, returning the execution witness needed to prove it.
+    /// Consumes the provable block, returning the execution witness needed to prove it.
     pub(crate) fn into_witness(self) -> ExecutionWitness {
         self.witness
     }
