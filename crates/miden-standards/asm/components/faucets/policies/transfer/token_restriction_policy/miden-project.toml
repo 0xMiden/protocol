@@ -1,0 +1,28 @@
+[package]
+name              = "miden-standards-faucets-policies-transfer-token-restriction-policy"
+version.workspace = true
+
+[lib]
+kind      = "account-component"
+namespace = "miden::standards::components::faucets::policies::transfer::token_restriction_policy"
+path      = "token_restriction_policy.masm"
+
+[dependencies]
+miden-core.workspace      = true
+miden-protocol.workspace  = true
+miden-standards.workspace = true
+
+[package.metadata.account-component]
+description = "Send and burn policies rejecting restricted non-fungible tokens"
+name        = "miden::standards::faucets::policies::transfer::token_restriction_policy"
+version     = "1.0.0"
+
+[[package.metadata.account-component.storage.slots]]
+description = "Restriction state per token ID"
+name = "miden::standards::faucets::policies::transfer::token_restriction::restrictions"
+type = { key = "word", value = [
+  { name = "state", type = "felt" },
+  { type = "void" },
+  { type = "void" },
+  { type = "void" },
+] }

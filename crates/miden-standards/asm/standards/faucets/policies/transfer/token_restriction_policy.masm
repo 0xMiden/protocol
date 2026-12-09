@@ -1,0 +1,155 @@
+# miden::standards::faucets::policies::transfer::token_restriction_policy
+#
+# Token restriction send and burn policies: reject output notes holding restricted tokens of the
+# issuing faucet, and reject burning a restricted token.
+#
+# Receiving tokens is never restricted.
+
+use {Asset, NoteAttachmentCount, NoteAttachmentListCommitment, OutputNoteIndex}
+    from miden::protocol::types
+use miden::protocol::account_id
+use miden::protocol::active_account
+use miden::protocol::asset
+use miden::protocol::output_note
+use miden::standards::expiration
+use miden::standards::faucets::policies::transfer::token_restriction
+use {ASSET_SIZE} from miden::protocol::asset
+
+# CONSTANTS
+# ================================================================================================
+
+# Local memory address at which the assets of the output note are written, which fits
+# ASSET_SIZE * MAX_ASSETS_PER_NOTE elements.
+const NOTE_ASSETS_LOC = 0
+
+# ERRORS
+# ================================================================================================
+
+const ERR_TOKEN_RESTRICTION_POLICY_SENT_TOKEN_IS_RESTRICTED = "output note holds a restricted token"
+
+const ERR_TOKEN_RESTRICTION_POLICY_BURNED_TOKEN_IS_RESTRICTED = "token to burn is restricted"
+
+# POLICY PROCEDURES
+# ================================================================================================
+
+#! Send policy that rejects output notes holding a restricted token of the issuing faucet, and
+#! returns no attachment for the accepted ones.
+#!
+#! Inputs:  [note_idx, pad(15)]
+#! Outputs: [0, EMPTY_WORD, pad(11)]
+#!
+#! Where:
+#! - note_idx is the index of the output note being sealed.
+#! - 0 is the number of attachments returned for the note, so the attachment list commitment is
+#!   EMPTY_WORD.
+#!
+#! Panics if:
+#! - the output note holds a token of the issuing faucet that is restricted.
+#!
+#! Invocation: call
+@account_procedure
+pub proc check_send_policy(note_idx: OutputNoteIndex) -> (NoteAttachmentCount, NoteAttachmentListCommitment)
+    exec.check_output_note
+    # => [pad(16)]
+end
+
+#! Burn policy that rejects burning a restricted token.
+#!
+#! Inputs:  [ASSET_ID, ASSET_VALUE, pad(8)]
+#! Outputs: [pad(16)]
+#!
+#! Where:
+#! - ASSET_ID and ASSET_VALUE are the ID and value of the token being burned.
+#!
+#! Panics if:
+#! - the token is restricted.
+#!
+#! Invocation: call
+@account_procedure
+pub proc check_burn_policy(asset: Asset)
+    exec.asset::id_into_asset_class
+    # => [token_id_suffix, token_id_prefix, ASSET_VALUE, pad(8)]
+
+    exec.token_restriction::is_restricted
+    # => [is_restricted, ASSET_VALUE, pad(8)]
+
+    assertz.err=ERR_TOKEN_RESTRICTION_POLICY_BURNED_TOKEN_IS_RESTRICTED
+    # => [ASSET_VALUE, pad(8)]
+
+    dropw
+    # => [pad(16)]
+end
+
+# PUBLIC HELPERS
+# ================================================================================================
+
+#! Asserts that the output note with the given index holds no restricted token of the issuing
+#! faucet. Assets of other faucets are not checked.
+#!
+#! Limits the transaction's expiration to [`expiration::DEFAULT_EXPIRATION_BLOCK_DELTA`] blocks
+#! after the reference block.
+#!
+#! The send policy runs this check, and a send policy that combines it with other checks can `exec`
+#! it.
+#!
+#! Inputs:  [note_idx]
+#! Outputs: []
+#!
+#! Panics if:
+#! - the output note holds a token of the issuing faucet that is restricted.
+#!
+#! Invocation: exec
+@locals(128)
+pub proc check_output_note(note_idx: OutputNoteIndex)
+    exec.expiration::apply_default
+    # => [note_idx]
+
+    locaddr.NOTE_ASSETS_LOC exec.output_note::get_assets
+    # => [num_assets]
+
+    # compute the end pointer of the assets
+    mul.ASSET_SIZE locaddr.NOTE_ASSETS_LOC dup movdn.2 add
+    # => [assets_end_ptr, asset_ptr]
+
+    exec.active_account::get_id movup.2 movup.3
+    # => [asset_ptr, assets_end_ptr, faucet_id_suffix, faucet_id_prefix]
+
+    dup.1 dup.1 neq
+    # => [should_loop, asset_ptr, assets_end_ptr, faucet_id_suffix, faucet_id_prefix]
+
+    while.true
+        padw dup.4 mem_loadw_le
+        # => [ASSET_ID, asset_ptr, assets_end_ptr, faucet_id_suffix, faucet_id_prefix]
+
+        exec.asset::id_to_faucet_id
+        # => [asset_faucet_id_suffix, asset_faucet_id_prefix, ASSET_ID, asset_ptr, assets_end_ptr,
+        #     faucet_id_suffix, faucet_id_prefix]
+
+        dup.9 dup.9 exec.account_id::eq
+        # => [is_issued_by_faucet, ASSET_ID, asset_ptr, assets_end_ptr, faucet_id_suffix,
+        #     faucet_id_prefix]
+
+        if.true
+            exec.asset::id_into_asset_class
+            # => [token_id_suffix, token_id_prefix, asset_ptr, assets_end_ptr, faucet_id_suffix,
+            #     faucet_id_prefix]
+
+            exec.token_restriction::is_restricted
+            assertz.err=ERR_TOKEN_RESTRICTION_POLICY_SENT_TOKEN_IS_RESTRICTED
+            # => [asset_ptr, assets_end_ptr, faucet_id_suffix, faucet_id_prefix]
+        else
+            dropw
+            # => [asset_ptr, assets_end_ptr, faucet_id_suffix, faucet_id_prefix]
+        end
+
+        add.ASSET_SIZE
+        # => [asset_ptr, assets_end_ptr, faucet_id_suffix, faucet_id_prefix]
+
+        dup.1 dup.1 neq
+        # => [should_loop, asset_ptr, assets_end_ptr, faucet_id_suffix, faucet_id_prefix]
+    end
+    # => [asset_ptr, assets_end_ptr, faucet_id_suffix, faucet_id_prefix]
+
+    dropw
+    # => []
+end

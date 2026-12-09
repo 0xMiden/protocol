@@ -81,7 +81,8 @@ static RESTRICTIONS_SLOT_NAME: LazyLock<StorageSlotName> = LazyLock::new(|| {
 /// can be unfrozen.
 ///
 /// This is **not** an installable account component on its own. The component that installs the
-/// storage map ([`TokenRestrictionManager`]) takes the slot from here.
+/// storage map ([`TokenRestrictionPolicy`](crate::account::policies::TokenRestrictionPolicy))
+/// takes the slot from here, and the [`TokenRestrictionManager`] updates it.
 ///
 /// ## Storage
 ///

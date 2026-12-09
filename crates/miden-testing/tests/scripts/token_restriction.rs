@@ -1,8 +1,9 @@
-//! Tests for the [`miden_standards::account::policies::TokenRestrictionManager`] component and the
-//! `TOKEN_RESTRICTION_CONFIG` standard note that dispatches its admin procedures.
+//! Tests for the [`miden_standards::account::policies::TokenRestrictionManager`] component, the
+//! `TOKEN_RESTRICTION_CONFIG` standard note that dispatches its admin procedures, and the
+//! [`miden_standards::account::policies::TokenRestrictionPolicy`] send and burn policies.
 
 use miden_protocol::account::{Account, AccountBuilder, AccountId, AccountType};
-use miden_protocol::asset::{AssetClass, NonFungibleAsset, TokenSymbol};
+use miden_protocol::asset::{Asset, AssetClass, NonFungibleAsset, TokenSymbol};
 use miden_protocol::errors::MasmError;
 use miden_protocol::note::{Note, NoteTag};
 use miden_protocol::transaction::{ExecutedTransaction, RawOutputNote};
@@ -19,6 +20,7 @@ use miden_standards::account::policies::{
     TokenRestrictionManager,
     TokenRestrictionStorage,
 };
+use miden_standards::code_builder::CodeBuilder;
 use miden_standards::errors::standards::{
     ERR_NFT_NOT_ISSUED,
     ERR_NOTE_ACTIVE_ACCOUNT_IS_NOT_NETWORK_TARGET_ACCOUNT,
@@ -27,6 +29,8 @@ use miden_standards::errors::standards::{
     ERR_TOKEN_RESTRICTION_CONFIG_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS,
     ERR_TOKEN_RESTRICTION_CONFIG_UNKNOWN_VARIANT,
     ERR_TOKEN_RESTRICTION_FREEZE_TOKEN_IS_RESTRICTED,
+    ERR_TOKEN_RESTRICTION_POLICY_BURNED_TOKEN_IS_RESTRICTED,
+    ERR_TOKEN_RESTRICTION_POLICY_SENT_TOKEN_IS_RESTRICTED,
     ERR_TOKEN_RESTRICTION_UNFREEZE_TOKEN_IS_NOT_FROZEN,
 };
 use miden_standards::note::config::{TokenRestrictionConfig, TokenRestrictionConfigNote};
@@ -36,6 +40,7 @@ use miden_standards::note::{
     MintNoteStorage,
     NetworkAccountTarget,
     NoteExecutionHint,
+    P2idNote,
 };
 use miden_standards::testing::note::NoteBuilder;
 use miden_testing::{AccountState, Auth, MockChain, assert_transaction_executor_error};
@@ -60,20 +65,26 @@ fn owner() -> AccountId {
 }
 
 /// A non-fungible faucet carrying the [`TokenRestrictionManager`] component, gated by [`owner`]
-/// via `Authority::OwnerControlled`, on a mock chain.
+/// via `Authority::OwnerControlled`, and the token restriction send and burn policies, on a mock
+/// chain with a holder of its tokens.
 struct TestFaucet {
     mock_chain: MockChain,
     faucet_id: AccountId,
+    holder_id: AccountId,
 }
 
 impl TestFaucet {
-    /// Builds the faucet with allow-all policies, and issues a token for each of the given seeds.
+    /// Builds the faucet with the token restriction send and burn policies, and issues a token for
+    /// each of the given seeds. The holder holds the issued tokens.
     ///
-    /// The notes returned by `setup_notes` for the faucet ID and the tokens are committed to the
-    /// chain, so the faucet can consume them in committed transactions.
+    /// The notes returned by `setup_notes` for the tokens and the holder ID are committed to the
+    /// chain, so the faucet and the holder can consume them in committed transactions.
     async fn new<const NUM_TOKENS: usize>(
         seeds: [u32; NUM_TOKENS],
-        setup_notes: impl FnOnce(&[NonFungibleAsset; NUM_TOKENS]) -> anyhow::Result<Vec<Note>>,
+        setup_notes: impl FnOnce(
+            &[NonFungibleAsset; NUM_TOKENS],
+            AccountId,
+        ) -> anyhow::Result<Vec<Note>>,
     ) -> anyhow::Result<(Self, [NonFungibleAsset; NUM_TOKENS], Vec<Note>)> {
         let mut builder = MockChain::builder();
         let faucet = NonFungibleFaucet::builder()
@@ -88,8 +99,8 @@ impl TestFaucet {
             .with_components(
                 TokenPolicyManager::builder()
                     .active_mint_policy(MintPolicy::allow_all())
-                    .active_burn_policy(BurnPolicy::allow_all())
-                    .active_send_policy(SendPolicy::allow_all())
+                    .active_burn_policy(BurnPolicy::token_restriction())
+                    .active_send_policy(SendPolicy::token_restriction())
                     .active_receive_policy(ReceivePolicy::allow_all())
                     .build(),
             )
@@ -101,11 +112,20 @@ impl TestFaucet {
         )?;
 
         let tokens = seeds.map(|seed| token(faucet.id(), seed));
+
+        // the holder holds the tokens from the start, while the faucet issues them below
+        let mut holder = builder.add_existing_mock_account(Auth::IncrNonce)?;
+        for token in tokens {
+            holder.vault_mut().add_asset(token.into())?;
+        }
+        let holder_id = holder.id();
+        builder.add_account(holder)?;
+
         let mint_notes = tokens
             .iter()
             .map(|token| mint_note(*token))
             .collect::<anyhow::Result<Vec<_>>>()?;
-        let setup_notes = setup_notes(&tokens)?;
+        let setup_notes = setup_notes(&tokens, holder_id)?;
         for note in mint_notes.iter().chain(&setup_notes) {
             builder.add_output_note(RawOutputNote::Full(note.clone()));
         }
@@ -113,6 +133,7 @@ impl TestFaucet {
         let mut faucet = Self {
             mock_chain: builder.build()?,
             faucet_id: faucet.id(),
+            holder_id,
         };
         for note in mint_notes {
             faucet.consume_and_commit(note).await?;
@@ -132,6 +153,69 @@ impl TestFaucet {
     /// Executes a transaction in which the faucet consumes the committed `note`, and commits it.
     async fn consume_and_commit(&mut self, note: Note) -> anyhow::Result<()> {
         self.mock_chain.consume_notes_and_commit(self.faucet_id, [note]).await?;
+        Ok(())
+    }
+
+    /// Executes a transaction in which the holder moves the `tokens` from its vault to a new note.
+    ///
+    /// Sealing the note invokes the faucet's send policy, so the faucet is a foreign account of
+    /// the transaction.
+    async fn send(
+        &self,
+        tokens: &[NonFungibleAsset],
+    ) -> anyhow::Result<Result<ExecutedTransaction, TransactionExecutorError>> {
+        let move_tokens: String = tokens
+            .iter()
+            .map(|token| {
+                let token = Asset::from(*token);
+                format!(
+                    "push.{} push.{} dup.8 movdn.8 exec.util::move_asset_to_note\n",
+                    token.to_value_word(),
+                    token.to_id_word()
+                )
+            })
+            .collect();
+        let tx_script = CodeBuilder::with_mock_packages().compile_tx_script(format!(
+            "
+            use miden::protocol::output_note
+            use mock::util
+
+            @transaction_script
+            pub proc main
+                exec.util::create_default_note
+                # => [note_idx]
+
+                {move_tokens}
+                # => [note_idx]
+
+                exec.output_note::seal
+                # => []
+            end
+            "
+        ))?;
+
+        Ok(self
+            .mock_chain
+            .build_transaction(self.holder_id)
+            .tx_script(tx_script)
+            .foreign_accounts(vec![self.mock_chain.get_foreign_account_inputs(self.faucet_id)?])
+            .build()?
+            .execute()
+            .await)
+    }
+
+    /// Executes a transaction in which the holder consumes the committed `note`, and commits it.
+    async fn receive(&mut self, note: Note) -> anyhow::Result<()> {
+        let tx = self
+            .mock_chain
+            .build_transaction(self.holder_id)
+            .authenticated_input_notes([note])
+            .foreign_accounts(vec![self.mock_chain.get_foreign_account_inputs(self.faucet_id)?])
+            .build()?
+            .execute()
+            .await?;
+        self.mock_chain.add_pending_executed_transaction(&tx)?;
+        self.mock_chain.prove_next_block()?;
         Ok(())
     }
 
@@ -170,6 +254,17 @@ fn freeze_notes(is_frozen: bool, token: NonFungibleAsset) -> anyhow::Result<Vec<
     } else {
         Ok(vec![])
     }
+}
+
+/// Returns a `BURN` note that returns `token` to its faucet for burning.
+fn burn_note(token: NonFungibleAsset) -> anyhow::Result<Note> {
+    let note = BurnNote::builder()
+        .sender(owner())
+        .asset(token)
+        .serial_number(rand::rng().random())
+        .build()?
+        .into();
+    Ok(note)
 }
 
 /// Returns a `MINT` note that makes the token's faucet issue the token into a private note.
@@ -237,13 +332,14 @@ fn malformed_token_restriction_config_note(
 /// The note freezes and unfreezes a token, and other tokens are unaffected.
 #[tokio::test]
 async fn freeze_and_unfreeze() -> anyhow::Result<()> {
-    let (mut faucet, [token, other_token], setup_notes) = TestFaucet::new([1, 2], |[token, _]| {
-        Ok(vec![
-            config_note(owner(), *token, freeze(*token))?,
-            config_note(owner(), *token, unfreeze(*token))?,
-        ])
-    })
-    .await?;
+    let (mut faucet, [token, other_token], setup_notes) =
+        TestFaucet::new([1, 2], |[token, _], _| {
+            Ok(vec![
+                config_note(owner(), *token, freeze(*token))?,
+                config_note(owner(), *token, unfreeze(*token))?,
+            ])
+        })
+        .await?;
     let [freeze_note, unfreeze_note] = setup_notes.try_into().expect("two setup notes");
     assert_eq!(faucet.restriction(token)?, TokenRestriction::Unrestricted);
 
@@ -275,7 +371,7 @@ async fn invalid_restriction_change_fails(
     #[case] expected_error: MasmError,
 ) -> anyhow::Result<()> {
     let (mut faucet, [issued_token], setup_notes) =
-        TestFaucet::new([1], |[token]| freeze_notes(is_frozen, *token)).await?;
+        TestFaucet::new([1], |[token], _| freeze_notes(is_frozen, *token)).await?;
     for note in setup_notes {
         faucet.consume_and_commit(note).await?;
     }
@@ -295,16 +391,8 @@ async fn invalid_restriction_change_fails(
 /// A burned token cannot be frozen.
 #[tokio::test]
 async fn freeze_burned_token_fails() -> anyhow::Result<()> {
-    let (mut faucet, [token], setup_notes) = TestFaucet::new([1], |[token]| {
-        let burn_note: Note = BurnNote::builder()
-            .sender(owner())
-            .asset(*token)
-            .serial_number(rand::rng().random())
-            .build()?
-            .into();
-        Ok(vec![burn_note])
-    })
-    .await?;
+    let (mut faucet, [token], setup_notes) =
+        TestFaucet::new([1], |[token], _| Ok(vec![burn_note(*token)?])).await?;
     for note in setup_notes {
         faucet.consume_and_commit(note).await?;
     }
@@ -326,7 +414,7 @@ async fn non_owner_cannot_restrict(
     #[case] action: fn(NonFungibleAsset) -> TokenRestrictionConfig,
 ) -> anyhow::Result<()> {
     let (mut faucet, [token], setup_notes) =
-        TestFaucet::new([1], |[token]| freeze_notes(is_frozen, *token)).await?;
+        TestFaucet::new([1], |[token], _| freeze_notes(is_frozen, *token)).await?;
     for note in setup_notes {
         faucet.consume_and_commit(note).await?;
     }
@@ -341,7 +429,7 @@ async fn non_owner_cannot_restrict(
 /// A note whose variant matches no known action is rejected by the script's dispatch guard.
 #[tokio::test]
 async fn unknown_variant_fails() -> anyhow::Result<()> {
-    let (faucet, [token], _) = TestFaucet::new([1], |_| Ok(vec![])).await?;
+    let (faucet, [token], _) = TestFaucet::new([1], |_, _| Ok(vec![])).await?;
 
     // variant 99 is not a known action
     let token_id = token_id(token);
@@ -359,7 +447,7 @@ async fn unknown_variant_fails() -> anyhow::Result<()> {
 /// A note whose storage item count does not match the layout is rejected by the count guard.
 #[tokio::test]
 async fn wrong_storage_item_count_fails() -> anyhow::Result<()> {
-    let (faucet, [token], _) = TestFaucet::new([1], |_| Ok(vec![])).await?;
+    let (faucet, [token], _) = TestFaucet::new([1], |_, _| Ok(vec![])).await?;
 
     // Freeze variant but the token ID prefix is missing
     let note = malformed_token_restriction_config_note(
@@ -380,7 +468,7 @@ async fn wrong_storage_item_count_fails() -> anyhow::Result<()> {
 /// a note meant for another one.
 #[tokio::test]
 async fn decoy_faucet_cannot_consume_note_of_another_faucet() -> anyhow::Result<()> {
-    let (decoy, [token], _) = TestFaucet::new([1], |_| Ok(vec![])).await?;
+    let (decoy, [token], _) = TestFaucet::new([1], |_, _| Ok(vec![])).await?;
 
     // The note's intended target. It need not be built: the note only references its ID.
     let target = AccountId::mock_public(9);
@@ -399,12 +487,116 @@ async fn decoy_faucet_cannot_consume_note_of_another_faucet() -> anyhow::Result<
 /// before any restriction changes.
 #[tokio::test]
 async fn private_note_cannot_dispatch_the_action() -> anyhow::Result<()> {
-    let (faucet, [token], _) = TestFaucet::new([1], |_| Ok(vec![])).await?;
+    let (faucet, [token], _) = TestFaucet::new([1], |_, _| Ok(vec![])).await?;
 
     let note = config_note(owner(), token, freeze(token))?;
     let result = faucet.consume(into_private_note(note)).await?;
 
     assert_transaction_executor_error!(result, ERR_TOKEN_RESTRICTION_CONFIG_NOTE_IS_NOT_PUBLIC);
+
+    Ok(())
+}
+
+// POLICY TESTS
+// ================================================================================================
+
+/// A note holding a frozen token cannot be created, also if it holds unrestricted tokens too.
+/// Tokens that are not frozen can be sent.
+#[rstest]
+#[case::unrestricted_token(&[0], true)]
+#[case::frozen_token(&[1], false)]
+#[case::frozen_token_among_unrestricted_tokens(&[0, 1, 2], false)]
+#[tokio::test]
+async fn frozen_token_cannot_be_sent(
+    #[case] sent_tokens: &[usize],
+    #[case] is_accepted: bool,
+) -> anyhow::Result<()> {
+    let (mut faucet, tokens, setup_notes) =
+        TestFaucet::new([1, 2, 3], |[_, token, _], _| freeze_notes(true, *token)).await?;
+    for note in setup_notes {
+        faucet.consume_and_commit(note).await?;
+    }
+
+    let sent_tokens: Vec<_> = sent_tokens.iter().map(|index| tokens[*index]).collect();
+    let result = faucet.send(&sent_tokens).await?;
+
+    if is_accepted {
+        result?;
+    } else {
+        assert_transaction_executor_error!(
+            result,
+            ERR_TOKEN_RESTRICTION_POLICY_SENT_TOKEN_IS_RESTRICTED
+        );
+    }
+
+    Ok(())
+}
+
+/// An unfrozen token can be sent again.
+#[tokio::test]
+async fn unfrozen_token_can_be_sent() -> anyhow::Result<()> {
+    let (mut faucet, [token], setup_notes) = TestFaucet::new([1], |[token], _| {
+        Ok(vec![
+            config_note(owner(), *token, freeze(*token))?,
+            config_note(owner(), *token, unfreeze(*token))?,
+        ])
+    })
+    .await?;
+    for note in setup_notes {
+        faucet.consume_and_commit(note).await?;
+    }
+
+    faucet.send(&[token]).await??;
+
+    Ok(())
+}
+
+/// A frozen token can be received.
+#[tokio::test]
+async fn frozen_token_can_be_received() -> anyhow::Result<()> {
+    let (mut faucet, _, setup_notes) = TestFaucet::new([1], |[held_token], holder_id| {
+        // a token the holder does not hold yet, which the faucet issues and freezes
+        let token = token(held_token.faucet_id(), 2);
+        let receive_note: Note = P2idNote::builder()
+            .sender(token.faucet_id())
+            .target(holder_id)
+            .assets([Asset::from(token)])
+            .serial_number(rand::rng().random())
+            .build()?
+            .into();
+        Ok(vec![
+            mint_note(token)?,
+            config_note(owner(), token, freeze(token))?,
+            receive_note,
+        ])
+    })
+    .await?;
+    let [mint_note, freeze_note, receive_note] = setup_notes.try_into().expect("three setup notes");
+    faucet.consume_and_commit(mint_note).await?;
+    faucet.consume_and_commit(freeze_note).await?;
+
+    faucet.receive(receive_note).await?;
+
+    Ok(())
+}
+
+/// A frozen token cannot be burned.
+#[tokio::test]
+async fn frozen_token_cannot_be_burned() -> anyhow::Result<()> {
+    let (mut faucet, [token], setup_notes) = TestFaucet::new([1], |[token], _| {
+        Ok(vec![config_note(owner(), *token, freeze(*token))?, burn_note(*token)?])
+    })
+    .await?;
+    let [freeze_note, burn_note] = setup_notes.try_into().expect("two setup notes");
+    faucet.consume_and_commit(freeze_note).await?;
+
+    let result = faucet.consume(burn_note).await?;
+
+    assert_transaction_executor_error!(
+        result,
+        ERR_TOKEN_RESTRICTION_POLICY_BURNED_TOKEN_IS_RESTRICTED
+    );
+    assert_eq!(faucet.restriction(token)?, TokenRestriction::Frozen);
 
     Ok(())
 }
