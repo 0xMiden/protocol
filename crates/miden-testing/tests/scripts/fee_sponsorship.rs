@@ -134,23 +134,23 @@ async fn network_account_consumes_sponsorship_with_feature_note() -> anyhow::Res
         ..
     } = setup(None, Reclaimer::Sender)?;
 
-    let executed = mock_chain
+    let provable = mock_chain
         .build_transaction(network_account.id())
         .authenticated_input_note(sponsorship_note.id())
         .authenticated_input_note(feature_note.id())
         .tx_script(collect_fee_tx_script(fee_asset)?)
         .build()?
-        .execute()
+        .execute_provable()
         .await?;
 
-    network_account.apply_patch(executed.account_patch())?;
+    network_account.apply_patch(provable.executed_transaction().account_patch())?;
     assert_eq!(
         network_account.vault().get_balance(fee_asset.id())?.as_u64(),
         FEE_AMOUNT,
         "the network account should receive the sponsored fee",
     );
 
-    crate::prove_and_verify_transaction_deferred(executed).await?;
+    crate::prove_and_verify_transaction_deferred(provable).await?;
 
     Ok(())
 }

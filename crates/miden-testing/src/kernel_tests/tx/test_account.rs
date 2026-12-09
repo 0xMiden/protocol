@@ -1278,12 +1278,13 @@ async fn test_account_upgrade_replaces_code(#[case] is_upgrade: bool) -> anyhow:
     );
     let tx_script = CodeBuilder::with_mock_packages().compile_tx_script(tx_script)?;
 
-    let executed_tx = TestTransactionBuilder::new(account.clone())
+    let provable_tx = TestTransactionBuilder::new(account.clone())
         .tx_script(tx_script)
         .account_code_upgrade(AccountCodeUpgrade::new(upgraded_code))
         .build()?
-        .execute()
+        .execute_provable()
         .await?;
+    let executed_tx = provable_tx.executed_transaction();
 
     assert_eq!(executed_tx.final_account().code_commitment(), expected_code.commitment());
     assert_eq!(
@@ -1295,8 +1296,8 @@ async fn test_account_upgrade_replaces_code(#[case] is_upgrade: bool) -> anyhow:
     expected_account.apply_patch(executed_tx.account_patch())?;
     assert_eq!(expected_account.to_commitment(), executed_tx.final_account().to_commitment());
 
-    // Check account upgrades work under the prover's re-execution.
-    LocalTransactionProver::default().prove(executed_tx)?;
+    // Check account upgrades can be proven.
+    LocalTransactionProver::default().prove(provable_tx)?;
 
     Ok(())
 }
@@ -1753,11 +1754,12 @@ async fn prove_account_creation_with_non_empty_storage() -> anyhow::Result<()> {
         ]))
         .build()?;
 
-    let tx = TestTransactionBuilder::new(account)
+    let provable_tx = TestTransactionBuilder::new(account)
         .build()?
-        .execute()
+        .execute_provable()
         .await
         .context("failed to execute account-creating transaction")?;
+    let tx = provable_tx.executed_transaction().clone();
 
     assert_eq!(
         tx.account_patch().final_nonce(),
@@ -1788,7 +1790,7 @@ async fn prove_account_creation_with_non_empty_storage() -> anyhow::Result<()> {
     assert!(tx.account_patch().vault().is_empty());
     assert_eq!(tx.final_account().nonce(), Felt::ONE);
 
-    let proven_tx = LocalTransactionProver::default().prove(tx.clone())?;
+    let proven_tx = LocalTransactionProver::default().prove(provable_tx)?;
 
     // The patch should be present on the proven tx.
     let patch = proven_tx.account_update().details().unwrap_public();
