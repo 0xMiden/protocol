@@ -12,7 +12,7 @@ use miden_protocol::transaction::TransactionKernel;
 use miden_protocol::utils::serde::Serializable;
 use miden_protocol::{CoreLibrary, MastForest, ProtocolLib};
 use miden_standards::StandardsLib;
-use miden_standards::account::components::standard_component_codes;
+use miden_standards::account::components::StandardAccountComponent;
 use miden_usdcx::account::XReserveFaucetExtension;
 use miden_usdcx::account::xreserve::XReserveStablecoinBuilder;
 use miden_usdcx::note::xreserve_admin::XReserveSetAttesterNote;
@@ -138,7 +138,7 @@ fn genesis_code() -> [(&'static str, Vec<Arc<MastForest>>); 7] {
 
 /// Returns the code of every account component in the standards crate.
 fn standard_components() -> Vec<Arc<MastForest>> {
-    standard_component_codes().iter().map(component_forest).collect()
+    StandardAccountComponent::all_codes().iter().map(component_forest).collect()
 }
 
 /// Returns the [`MastForest`] of an account component.

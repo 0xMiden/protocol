@@ -180,12 +180,15 @@ static STANDARD_COMPONENT_CODES: LazyLock<Vec<AccountComponentCode>> = LazyLock:
         .collect()
 });
 
-/// Returns the [`AccountComponentCode`] of every account component shipped by this crate.
-///
-/// The build script generates the underlying list from the components it compiles, so a new
-/// component is included without being listed here.
-pub fn standard_component_codes() -> &'static [AccountComponentCode] {
-    &STANDARD_COMPONENT_CODES
+impl StandardAccountComponent {
+    /// Returns the [`AccountComponentCode`] of every account component shipped by this crate,
+    /// including those without a variant in this enum.
+    ///
+    /// The build script generates the underlying list from the components it compiles, so a new
+    /// component is included without being listed here.
+    pub fn all_codes() -> &'static [AccountComponentCode] {
+        &STANDARD_COMPONENT_CODES
+    }
 }
 
 // TESTS
@@ -197,8 +200,8 @@ mod tests {
 
     /// The generated list holds the same code as the component types expose.
     #[test]
-    fn standard_component_codes_contain_component_code() {
-        let codes = standard_component_codes();
+    fn all_codes_contain_component_code() {
+        let codes = StandardAccountComponent::all_codes();
 
         for code in [BasicWallet::code(), AuthSingleSig::code(), FungibleFaucet::code()] {
             assert!(codes.contains(code));
