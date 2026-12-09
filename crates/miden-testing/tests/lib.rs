@@ -11,12 +11,12 @@ use std::iter;
 use std::sync::Arc;
 
 use miden_objects::prost::Message;
-use miden_objects::{BuildUnchecked, DecodeMessage, proto};
+use miden_objects::{BuildUnchecked, DecodeMessage, Verify, proto};
 use miden_processor::advice::AdviceError;
 use miden_protocol::account::AccountId;
 use miden_protocol::asset::FungibleAsset;
 use miden_protocol::batch::ProposedBatch;
-use miden_protocol::errors::TransactionVerifierError;
+use miden_protocol::errors::{TransactionVerifierError, TransactionWitnessError};
 use miden_protocol::note::{
     Note,
     NoteAssets,
@@ -26,48 +26,74 @@ use miden_protocol::note::{
     PartialNoteMetadata,
 };
 use miden_protocol::testing::account_id::ACCOUNT_ID_SENDER;
-use miden_protocol::transaction::{ExecutedTransaction, ProvenTransaction, TransactionVerifier};
+use miden_protocol::transaction::{
+    ProvableTransaction,
+    ProvenTransaction,
+    TransactionEffects,
+    TransactionHeader,
+    TransactionVerifier,
+    TransactionWitness,
+};
 use miden_protocol::vm::{HashFunction, PrecompileStatus, VerificationOutcome};
-use miden_protocol::{MIN_PROOF_SECURITY_LEVEL, PROTOCOL_PROOF_HASH, Word};
+use miden_protocol::{
+    MAX_TX_EXECUTION_CYCLES,
+    MIN_PROOF_SECURITY_LEVEL,
+    MIN_TX_EXECUTION_CYCLES,
+    PROTOCOL_PROOF_HASH,
+    Word,
+};
 use miden_standards::code_builder::CodeBuilder;
 use miden_testing::{Auth, MockChain};
-use miden_tx::{ExecutionOptions, LocalTransactionProver, Prover, TransactionProverError};
+use miden_tx::auth::BasicAuthenticator;
+use miden_tx::{
+    ExecutionOptions,
+    LocalTransactionProver,
+    Prover,
+    TransactionExecutor,
+    TransactionExecutorError,
+};
 use rstest::rstest;
 
 // HELPER FUNCTIONS
 // ================================================================================================
 
 pub async fn prove_and_verify_transaction_deferred(
-    executed_transaction: ExecutedTransaction,
-) -> Result<(), TransactionVerifierError> {
-    let (_, outcome) = prove_and_verify_transaction(executed_transaction).await?;
+    provable_transaction: ProvableTransaction,
+) -> anyhow::Result<()> {
+    let (_, outcome) = prove_and_verify_transaction(provable_transaction).await?;
     assert!(!outcome.is_complete());
     Ok(())
 }
 
-/// Proves `executed_transaction` locally, round-trips it and verifies it.
+/// Proves `provable_transaction` locally, round-trips it and verifies it.
 pub async fn prove_and_verify_transaction_complete(
-    executed_transaction: ExecutedTransaction,
-) -> Result<(), TransactionVerifierError> {
-    let (_, outcome) = prove_and_verify_transaction(executed_transaction).await?;
+    provable_transaction: ProvableTransaction,
+) -> anyhow::Result<()> {
+    let (_, outcome) = prove_and_verify_transaction(provable_transaction).await?;
     assert!(outcome.is_complete());
     Ok(())
 }
 
-/// Proves `executed_transaction` locally, round-trips it and verifies it, returning the proven
-/// transaction together with its verification outcome.
+/// Round-trips the witness of `provable_transaction` through its transport encoding, proves it
+/// locally, round-trips the proven transaction and verifies it, returning the proven transaction
+/// together with its verification outcome.
 pub async fn prove_and_verify_transaction(
-    executed_transaction: ExecutedTransaction,
-) -> Result<(ProvenTransaction, VerificationOutcome), TransactionVerifierError> {
-    use miden_protocol::transaction::TransactionHeader;
-
+    provable_transaction: ProvableTransaction,
+) -> anyhow::Result<(ProvenTransaction, VerificationOutcome)> {
+    let executed_transaction = provable_transaction.executed_transaction();
     let executed_transaction_id = executed_transaction.id();
-    let executed_tx_header = TransactionHeader::from(&executed_transaction);
-    // Prove the transaction
+    let executed_tx_header = TransactionHeader::from(executed_transaction);
+
+    // Round-trip the witness through its transport encoding, as a remote prover receives it.
+    let tx_witness = TransactionWitness::from(provable_transaction);
+    let encoded = proto::transaction::TransactionWitness::from(&tx_witness).encode_to_vec();
+    let tx_witness = proto::transaction::TransactionWitness::decode(encoded.as_slice())?
+        .decode_fields()?
+        .verify()?;
 
     // Supply a different hash to verify that the protocol wrapper selects Eidos.
     let prover = LocalTransactionProver::new(Prover::new().with_hash_fn(HashFunction::Blake3_256));
-    let proven_transaction = prover.prove(executed_transaction).unwrap();
+    let proven_transaction = prover.prove(tx_witness)?;
     let proven_tx_header = TransactionHeader::from(&proven_transaction);
 
     assert_eq!(proven_transaction.proof().vm().proof.hash_fn(), PROTOCOL_PROOF_HASH);
@@ -78,12 +104,9 @@ pub async fn prove_and_verify_transaction(
 
     // Round-trip the transaction through its transport encoding.
     let encoded = proto::transaction::ProvenTransaction::from(&proven_transaction).encode_to_vec();
-    let proven_transaction = proto::transaction::ProvenTransaction::decode(encoded.as_slice())
-        .unwrap()
-        .decode_fields()
-        .unwrap()
-        .build_unchecked()
-        .unwrap();
+    let proven_transaction = proto::transaction::ProvenTransaction::decode(encoded.as_slice())?
+        .decode_fields()?
+        .build_unchecked()?;
 
     // Verify that the generated proof is valid
     let verifier = TransactionVerifier::new(miden_protocol::MIN_PROOF_SECURITY_LEVEL);
@@ -112,14 +135,14 @@ async fn prove_and_verify_defers_precompile_claims(
     let note = builder.add_p2any_note(account.id(), NoteType::Public, [])?;
     let mock_chain = builder.build()?;
 
-    let executed = mock_chain
+    let provable = mock_chain
         .build_transaction(account.id())
         .authenticated_input_note(note.id())
         .build()?
-        .execute()
+        .execute_provable()
         .await?;
 
-    let (proven_transaction, outcome) = prove_and_verify_transaction(executed).await?;
+    let (proven_transaction, outcome) = prove_and_verify_transaction(provable).await?;
     assert_eq!(outcome.is_complete(), is_complete);
 
     let transactions = vec![Arc::new(proven_transaction)];
@@ -188,8 +211,41 @@ async fn transaction_verifier_rejects_settled_precompile_proofs() -> anyhow::Res
     Ok(())
 }
 
-/// The prover's [`ExecutionOptions`] reach the VM: an advice size limit far below what the kernel
-/// needs makes proving fail while the initial advice inputs are loaded.
+/// A witness is rejected when its execution claim does not belong to the transaction it is paired
+/// with, so a prover never proves an execution that differs from the effects it publishes.
+#[tokio::test]
+async fn witness_of_another_transaction_is_rejected() -> anyhow::Result<()> {
+    let mut builder = MockChain::builder();
+    let account = builder.add_existing_wallet(Auth::basic_ecdsa())?;
+    let note_a = builder.add_p2any_note(account.id(), NoteType::Public, [])?;
+    let note_b = builder.add_p2any_note(account.id(), NoteType::Public, [])?;
+    let mock_chain = builder.build()?;
+
+    let (executed_a, _) = mock_chain
+        .build_transaction(account.id())
+        .authenticated_input_note(note_a.id())
+        .build()?
+        .execute_provable()
+        .await?
+        .into_parts();
+    let (_, witness_b) = mock_chain
+        .build_transaction(account.id())
+        .authenticated_input_note(note_b.id())
+        .build()?
+        .execute_provable()
+        .await?
+        .into_parts();
+
+    let error =
+        TransactionWitness::new(TransactionEffects::from(executed_a), witness_b).unwrap_err();
+    assert_matches::assert_matches!(error, TransactionWitnessError::ExecutionClaimMismatch);
+
+    Ok(())
+}
+
+/// The executor's [`ExecutionOptions`] reach the VM when recording the execution witness: an advice
+/// size limit far below what the kernel needs makes execution fail while the initial advice inputs
+/// are loaded.
 #[tokio::test]
 async fn custom_execution_options_reach_the_vm() -> anyhow::Result<()> {
     let mut builder = MockChain::builder();
@@ -197,20 +253,30 @@ async fn custom_execution_options_reach_the_vm() -> anyhow::Result<()> {
     let note = builder.add_p2any_note(account.id(), NoteType::Public, [])?;
     let mock_chain = builder.build()?;
 
-    let executed = mock_chain
+    let mock_tx = mock_chain
         .build_transaction(account.id())
         .authenticated_input_note(note.id())
-        .build()?
-        .execute()
-        .await?;
+        .build()?;
 
-    let prover = LocalTransactionProver::default()
-        .with_execution_options(ExecutionOptions::default().with_max_advice_size_bytes(1));
-
-    let error = prover.prove(executed).unwrap_err();
+    let options = ExecutionOptions::new(
+        Some(MAX_TX_EXECUTION_CYCLES),
+        MIN_TX_EXECUTION_CYCLES,
+        ExecutionOptions::DEFAULT_CORE_TRACE_FRAGMENT_SIZE,
+    )?
+    .with_max_advice_size_bytes(1);
+    let error = TransactionExecutor::<'_, '_, _, BasicAuthenticator>::new(&mock_tx)
+        .with_options(options)?
+        .execute_provable_transaction(
+            account.id(),
+            mock_tx.tx_inputs().ref_block(),
+            mock_tx.input_notes().clone(),
+            mock_tx.tx_args().clone(),
+        )
+        .await
+        .unwrap_err();
     assert_matches::assert_matches!(
         error,
-        TransactionProverError::TransactionProgramExecutionFailed(error)
+        TransactionExecutorError::TransactionProgramExecutionFailed(error)
             if matches!(error.kind(), miden_processor::ProcessorError::Advice(AdviceError::SizeBudgetExceeded { .. }))
     );
 

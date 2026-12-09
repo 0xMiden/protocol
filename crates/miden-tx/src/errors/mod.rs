@@ -183,22 +183,10 @@ impl TransactionExecutorError {
 
 #[derive(Debug, Error)]
 pub enum TransactionProverError {
-    #[error("failed to construct transaction outputs")]
-    TransactionOutputConstructionFailed(#[source] TransactionOutputError),
-    #[error("stack outputs of the transaction execution do not match the transaction outputs")]
-    StackOutputsMismatch,
     #[error("failed to shrink output note")]
     OutputNoteShrinkFailed(#[source] OutputNoteError),
     #[error("failed to build proven transaction")]
     ProvenTransactionBuildFailed(#[source] ProvenTransactionError),
-    // It is boxed to avoid triggering clippy::result_large_err for functions that return this
-    // type.
-    #[error("failed to create transaction host")]
-    TransactionHostCreationFailed(#[source] Box<TransactionKernelError>),
-    // Print the diagnostic directly instead of returning the source error. In the source error
-    // case, the diagnostic is lost if the execution error is not explicitly unwrapped.
-    #[error("failed to execute transaction kernel program:\n{}", PrintDiagnostic::new(.0))]
-    TransactionProgramExecutionFailed(ExecutionError),
     #[error("failed to generate transaction proof")]
     TransactionProofGenerationFailed(#[source] ProverError),
     /// Custom error variant for errors not covered by the other variants.

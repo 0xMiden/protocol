@@ -28,6 +28,7 @@ use miden_protocol::transaction::{
     InputNote,
     InputNotes,
     PartialBlockchain,
+    ProvableTransaction,
     TransactionArgs,
     TransactionInputs,
 };
@@ -71,14 +72,31 @@ impl MockTransaction {
         let notes = self.tx_inputs().input_notes().clone();
         let tx_args = self.tx_args().clone();
 
-        let mut tx_executor =
-            TransactionExecutor::new(&self).with_source_manager(self.source_manager.clone());
+        self.executor().execute_transaction(account_id, block_num, notes, tx_args).await
+    }
 
-        if let Some(authenticator) = self.authenticator() {
-            tx_executor = tx_executor.with_authenticator(authenticator);
+    /// Executes the transaction through a [TransactionExecutor] and records the execution witness,
+    /// so that the transaction can be proven.
+    pub async fn execute_provable(self) -> Result<ProvableTransaction, TransactionExecutorError> {
+        let account_id = self.account().id();
+        let block_num = self.tx_inputs().block_header().block_num();
+        let notes = self.tx_inputs().input_notes().clone();
+        let tx_args = self.tx_args().clone();
+
+        self.executor()
+            .execute_provable_transaction(account_id, block_num, notes, tx_args)
+            .await
+    }
+
+    /// Returns a [TransactionExecutor] that executes against this mock transaction.
+    fn executor(&self) -> TransactionExecutor<'_, '_, Self, BasicAuthenticator> {
+        let tx_executor =
+            TransactionExecutor::new(self).with_source_manager(self.source_manager.clone());
+
+        match self.authenticator() {
+            Some(authenticator) => tx_executor.with_authenticator(authenticator),
+            None => tx_executor,
         }
-
-        tx_executor.execute_transaction(account_id, block_num, notes, tx_args).await
     }
 
     pub fn account(&self) -> &Account {

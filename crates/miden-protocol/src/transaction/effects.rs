@@ -1,9 +1,12 @@
+use miden_verifier::ExecutionClaim;
+
 use super::{
     ExecutedTransaction,
     InputNote,
     InputNotes,
     RawOutputNotes,
     TransactionId,
+    TransactionKernel,
     TransactionLogs,
 };
 use crate::Word;
@@ -138,21 +141,90 @@ impl TransactionEffects {
     pub fn expiration_block_num(&self) -> BlockNumber {
         self.expiration_block_num
     }
+
+    // CONVERSIONS
+    // --------------------------------------------------------------------------------------------
+
+    /// Returns the claim that executing the transaction kernel with these effects produces.
+    ///
+    /// The claim binds the program and the public inputs and outputs of the transaction to an
+    /// execution witness.
+    pub fn to_execution_claim(&self) -> ExecutionClaim {
+        let stack_inputs = TransactionKernel::build_input_stack(
+            self.account_patch.id(),
+            self.initial_state_commitment,
+            self.input_notes.commitment(),
+            self.ref_block_commitment,
+            self.ref_block_number,
+        );
+        let stack_outputs = TransactionKernel::build_output_stack(
+            self.final_state_commitment,
+            self.account_patch.to_commitment(),
+            self.output_notes.commitment(),
+            self.code_patch.commitment(),
+            self.expiration_block_num,
+            self.logs.commitment(),
+        );
+
+        ExecutionClaim::from_program_info(
+            TransactionKernel::program_info(),
+            stack_inputs,
+            stack_outputs,
+        )
+    }
+
+    /// Consumes self and returns the initial and final state commitments, the account patch, the
+    /// input and output notes, the reference block number and commitment, the expiration block
+    /// number, the logs and the code patch.
+    pub fn into_parts(
+        self,
+    ) -> (
+        Word,
+        Word,
+        AccountPatch,
+        InputNotes<InputNote>,
+        RawOutputNotes,
+        BlockNumber,
+        Word,
+        BlockNumber,
+        TransactionLogs,
+        CodePatch,
+    ) {
+        (
+            self.initial_state_commitment,
+            self.final_state_commitment,
+            self.account_patch,
+            self.input_notes,
+            self.output_notes,
+            self.ref_block_number,
+            self.ref_block_commitment,
+            self.expiration_block_num,
+            self.logs,
+            self.code_patch,
+        )
+    }
 }
 
-impl From<&ExecutedTransaction> for TransactionEffects {
-    fn from(tx: &ExecutedTransaction) -> Self {
+impl From<ExecutedTransaction> for TransactionEffects {
+    fn from(tx: ExecutedTransaction) -> Self {
+        let (tx_inputs, tx_outputs, account_patch, _measurements) = tx.into_parts();
+        let (initial_account, ref_block, _blockchain, input_notes, _tx_args) =
+            tx_inputs.into_parts();
+
+        let expiration_block_num = tx_outputs.expiration_block_num();
+        let (final_account, output_notes, logs, code_patch) = tx_outputs.into_parts();
+
         Self::builder()
-            .initial_state_commitment(tx.initial_account().initial_commitment())
-            .final_state_commitment(tx.final_account().to_commitment())
-            .account_patch(tx.account_patch().clone())
-            .input_notes(tx.input_notes().clone())
-            .output_notes(tx.output_notes().clone())
-            .ref_block_number(tx.tx_inputs().ref_block())
-            .ref_block_commitment(tx.block_header().commitment())
-            .expiration_block_num(tx.expiration_block_num())
-            .logs(tx.logs().clone())
-            .code_patch(tx.code_patch().clone())
+            .initial_state_commitment(initial_account.initial_commitment())
+            .final_state_commitment(final_account.to_commitment())
+            .account_patch(account_patch)
+            .input_notes(input_notes)
+            .output_notes(output_notes)
+            .ref_block_number(ref_block.block_num())
+            .ref_block_commitment(ref_block.commitment())
+            .expiration_block_num(expiration_block_num)
+            .logs(logs)
+            .code_patch(code_patch)
             .build()
     }
 }
