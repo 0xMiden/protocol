@@ -92,8 +92,7 @@ pub proc freeze(token_id: TokenId)
     # => []
 end
 
-#! Unfreezes the frozen token with the given token ID. The token does not need to be issued, so the
-#! entry of a frozen token that was burned can be removed.
+#! Unfreezes the frozen token with the given token ID.
 #!
 #! Inputs:  [token_id_suffix, token_id_prefix]
 #! Outputs: []
