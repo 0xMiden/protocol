@@ -266,14 +266,16 @@ end
 #! - `miden::standards::note::note_creator::create_note` procedure.
 #!
 #! Consumers: unrestricted - any account may take the offered asset in exchange for the requested
-#!   one; the note's sender may reclaim a note with a reclaim block height once it is reached
+#!   one, except the sender of a note with a reclaim block height, which may only reclaim the note
+#!   once that height is reached
 #!
 #! Inputs:  [ARGS]
 #! Outputs: []
 #!
 #! Panics if:
 #! - account does not expose the required wallet procedures.
-#! - the note is reclaimed before its reclaim block height is reached.
+#! - the note has a reclaim block height, the consuming account is the note's sender and the
+#!   reclaim block height is not reached yet.
 #! - the note is filled and:
 #!   - the note storage length does not match the declared payback storage and attachments.
 #!   - the payback recipient or attachments are rejected by the kernel.
@@ -314,7 +316,8 @@ pub proc main(args: NoteArgs)
         drop
         # => []
 
-        # the sender takes the note's assets back once the reclaim block height is reached
+        # the reclaimer is the note's sender, which takes the note's assets back once the reclaim
+        # block height is reached
         exec.active_note::get_sender mem_load.RECLAIM_HEIGHT_PTR
         # => [reclaim_block_height, sender_id_suffix, sender_id_prefix]
 

@@ -569,10 +569,13 @@ async fn swap_note_is_filled_unless_reclaimed_by_sender(
     Ok(())
 }
 
-/// A reclaimable SWAP note is still filled by an account other than the sender after the reclaim
-/// height, creating the payback note.
+/// A reclaimable SWAP note is filled by an account other than the sender before and after the
+/// reclaim height, creating the payback note.
+#[rstest]
+#[case::before_reclaim_height(RECLAIM_HEIGHT - 1)]
+#[case::at_reclaim_height(RECLAIM_HEIGHT)]
 #[tokio::test]
-async fn fill_reclaimable_swap_note() -> anyhow::Result<()> {
+async fn fill_reclaimable_swap_note(#[case] block_height: u32) -> anyhow::Result<()> {
     let SwapTestSetup {
         mut mock_chain,
         mut target_account,
@@ -583,7 +586,7 @@ async fn fill_reclaimable_swap_note() -> anyhow::Result<()> {
         ..
     } = setup_swap_test(NoteType::Private, Some(BlockNumber::from(RECLAIM_HEIGHT)))?;
 
-    mock_chain.prove_until_block(RECLAIM_HEIGHT)?;
+    mock_chain.prove_until_block(block_height)?;
 
     let fill_tx = mock_chain
         .build_transaction(target_account.id())

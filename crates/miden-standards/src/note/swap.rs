@@ -89,6 +89,7 @@ impl SwapNote {
     /// - Either the offered or the requested asset is a zero-amount fungible asset.
     /// - The attachments or payback attachments exceed their protocol limit (see
     ///   [`NoteAttachments::new`]).
+    /// - The reclaim height is [`BlockNumber::GENESIS`].
     /// - The payback configuration does not fit into the note storage.
     #[builder]
     pub fn new(
@@ -117,7 +118,7 @@ impl SwapNote {
         /// Defaults to a tag targeting the `sender`.
         payback_tag: Option<NoteTag>,
         /// The block height from which the `sender` may reclaim the note. Defaults to `None`,
-        /// which disables reclaim.
+        /// which disables reclaim. Must not be [`BlockNumber::GENESIS`].
         reclaim_height: Option<BlockNumber>,
     ) -> Result<Self, NoteError> {
         if requested_asset == offered_asset {
@@ -458,7 +459,10 @@ impl SwapNoteStorage {
     ///
     /// # Errors
     ///
-    /// Returns an error if the storage exceeds [`MAX_NOTE_STORAGE_ITEMS`].
+    /// Returns an error if:
+    /// - The reclaim height is [`BlockNumber::GENESIS`], which the note storage cannot distinguish
+    ///   from a disabled reclaim.
+    /// - The storage exceeds [`MAX_NOTE_STORAGE_ITEMS`].
     pub fn new_private(
         requested_asset: Asset,
         payback_recipient: Word,
@@ -481,7 +485,10 @@ impl SwapNoteStorage {
     ///
     /// # Errors
     ///
-    /// Returns an error if the storage exceeds [`MAX_NOTE_STORAGE_ITEMS`].
+    /// Returns an error if:
+    /// - The reclaim height is [`BlockNumber::GENESIS`], which the note storage cannot distinguish
+    ///   from a disabled reclaim.
+    /// - The storage exceeds [`MAX_NOTE_STORAGE_ITEMS`].
     pub fn new_public(
         requested_asset: Asset,
         payback_recipient: NoteRecipient,
@@ -505,6 +512,10 @@ impl SwapNoteStorage {
         payback: SwapPayback,
         reclaim_height: Option<BlockNumber>,
     ) -> Result<Self, NoteError> {
+        if reclaim_height == Some(BlockNumber::GENESIS) {
+            return Err(NoteError::other("SWAP reclaim height must not be the genesis block"));
+        }
+
         let storage = Self {
             requested_asset,
             payback_tag,
@@ -1021,8 +1032,38 @@ mod tests {
         Ok(())
     }
 
+    /// A reclaim height of zero encodes a disabled reclaim, so the genesis block cannot be one.
     #[test]
-    fn swap_note_storage_rejects_non_zero_reclaim_height_padding() -> anyhow::Result<()> {
+    fn swap_note_storage_rejects_genesis_reclaim_height() {
+        let err = SwapNoteStorage::new_private(
+            fungible_asset(),
+            dummy_recipient_digest(),
+            dummy_payback_tag(),
+            NoteAttachments::empty(),
+            Some(BlockNumber::GENESIS),
+        )
+        .expect_err("a genesis reclaim height must be rejected");
+        assert_matches!(
+            err,
+            NoteError::Other { error_msg, .. }
+                if error_msg == "SWAP reclaim height must not be the genesis block".into()
+        );
+    }
+
+    #[rstest]
+    #[case::padding_item_21(SwapNoteStorage::RECLAIM_HEIGHT_OFFSET + 1, ONE, "SWAP reclaim height padding must be zero")]
+    #[case::padding_item_22(SwapNoteStorage::RECLAIM_HEIGHT_OFFSET + 2, ONE, "SWAP reclaim height padding must be zero")]
+    #[case::padding_item_23(SwapNoteStorage::RECLAIM_HEIGHT_OFFSET + 3, ONE, "SWAP reclaim height padding must be zero")]
+    #[case::height_above_u32(
+        SwapNoteStorage::RECLAIM_HEIGHT_OFFSET,
+        Felt::new_unchecked(u64::from(u32::MAX) + 1),
+        "invalid SWAP reclaim height in note storage"
+    )]
+    fn swap_note_storage_rejects_invalid_reclaim_word(
+        #[case] offset: usize,
+        #[case] item: Felt,
+        #[case] expected_error: &str,
+    ) -> anyhow::Result<()> {
         let mut items: Vec<Felt> = NoteStorage::from(SwapNoteStorage::new_private(
             fungible_asset(),
             dummy_recipient_digest(),
@@ -1033,13 +1074,12 @@ mod tests {
         .items()
         .to_vec();
 
-        items[SwapNoteStorage::RECLAIM_HEIGHT_OFFSET + 1] = ONE;
+        items[offset] = item;
         let err = SwapNoteStorage::try_from(items.as_slice())
-            .expect_err("storage with a non-zero reclaim height padding must be rejected");
+            .expect_err("storage with an invalid reclaim word must be rejected");
         assert_matches!(
             err,
-            NoteError::Other { error_msg, .. }
-                if error_msg == "SWAP reclaim height padding must be zero".into()
+            NoteError::Other { error_msg, .. } if error_msg == expected_error.into()
         );
         Ok(())
     }
