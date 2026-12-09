@@ -591,7 +591,8 @@ pub fn tx_consume_token_restriction_config_note_network() -> Result<MockTransact
         .sender(owner.id())
         .target(account.id())
         .config(TokenRestrictionConfig::Confiscate {
-            token,
+            token_id: token.id().asset_class(),
+            salt: Word::from([6u32; 4]),
             replacement_note: ReplacementNote::Public {
                 recipient: P2idNoteStorage::new(owner.id()).into_recipient(Word::from([5u32; 4])),
                 tag: NoteTag::with_account_target(owner.id()),

@@ -2,7 +2,7 @@ use alloc::vec::Vec;
 
 use miden_protocol::account::AccountId;
 use miden_protocol::assembly::Path;
-use miden_protocol::asset::{AssetClass, NonFungibleAsset};
+use miden_protocol::asset::AssetClass;
 use miden_protocol::errors::NoteError;
 use miden_protocol::note::{
     Note,
@@ -54,9 +54,13 @@ pub enum TokenRestrictionConfig {
     Freeze { token_id: AssetClass },
     /// Unfreeze the frozen token with the given token ID.
     Unfreeze { token_id: AssetClass },
-    /// Confiscate `token` and issue its replacement token to `replacement_note`.
+    /// Confiscate the token with the given token ID and issue its replacement token, derived from
+    /// the token ID and `salt` (see
+    /// [`TokenRestrictionManager::replacement_token`](crate::account::policies::TokenRestrictionManager::replacement_token)),
+    /// to `replacement_note`.
     Confiscate {
-        token: NonFungibleAsset,
+        token_id: AssetClass,
+        salt: Word,
         replacement_note: ReplacementNote,
     },
 }
@@ -81,8 +85,8 @@ impl TokenRestrictionConfig {
 
     /// Returns the note storage values encoding this action, laid out as:
     /// - Freeze and Unfreeze: `[variant, token_id_suffix, token_id_prefix]`.
-    /// - Confiscate: `[variant, 0, 0, 0, TOKEN_VALUE]`, followed by the replacement note (see
-    ///   [`ReplacementNote`]).
+    /// - Confiscate: `[variant, token_id_suffix, token_id_prefix, 0, SALT]`, followed by the
+    ///   replacement note (see [`ReplacementNote`]).
     fn to_storage_values(&self) -> Vec<Felt> {
         let variant = Felt::from(self.variant());
         match self {
@@ -90,9 +94,9 @@ impl TokenRestrictionConfig {
             | TokenRestrictionConfig::Unfreeze { token_id } => {
                 vec![variant, token_id.suffix(), token_id.prefix()]
             },
-            TokenRestrictionConfig::Confiscate { token, replacement_note } => {
-                let mut values = vec![variant, Felt::ZERO, Felt::ZERO, Felt::ZERO];
-                values.extend_from_slice(token.to_value_word().as_elements());
+            TokenRestrictionConfig::Confiscate { token_id, salt, replacement_note } => {
+                let mut values = vec![variant, token_id.suffix(), token_id.prefix(), Felt::ZERO];
+                values.extend_from_slice(salt.as_elements());
                 replacement_note.write_storage_values(&mut values);
                 values
             },
@@ -414,26 +418,27 @@ mod tests {
         );
     }
 
-    /// Confiscate storage is the variant padded to a word and the token value, followed by the
-    /// replacement note laid out like the output note of a `MINT` note.
+    /// Confiscate storage is the variant and the token ID padded to a word and the salt, followed
+    /// by the replacement note laid out like the output note of a `MINT` note.
     #[test]
     fn confiscate_storage_layout() {
-        let token = NonFungibleAsset::from_parts(account_id(1), Word::from([5u32, 6, 7, 8]));
+        let salt = Word::from([7u32, 8, 9, 10]);
         let tag = NoteTag::new(9);
         let prefix = [
             Felt::from(TokenRestrictionConfig::VARIANT_CONFISCATE),
+            token_id().suffix(),
+            token_id().prefix(),
             Felt::ZERO,
-            Felt::ZERO,
-            Felt::ZERO,
-            Felt::from(5u32),
-            Felt::from(6u32),
             Felt::from(7u32),
             Felt::from(8u32),
+            Felt::from(9u32),
+            Felt::from(10u32),
         ];
 
         let recipient_digest = Word::from([1u32, 2, 3, 4]);
         let private = TokenRestrictionConfig::Confiscate {
-            token,
+            token_id: token_id(),
+            salt,
             replacement_note: ReplacementNote::Private { recipient_digest, tag },
         };
         let storage = NoteStorage::try_from(&private).unwrap();
@@ -448,7 +453,8 @@ mod tests {
         let recipient =
             P2idNoteStorage::new(account_id(2)).into_recipient(Word::from([10u32, 11, 12, 13]));
         let public = TokenRestrictionConfig::Confiscate {
-            token,
+            token_id: token_id(),
+            salt,
             replacement_note: ReplacementNote::Public { recipient: recipient.clone(), tag },
         };
         let storage = NoteStorage::try_from(&public).unwrap();

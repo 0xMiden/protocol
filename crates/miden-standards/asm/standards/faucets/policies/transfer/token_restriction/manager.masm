@@ -61,16 +61,23 @@ pub proc unfreeze(token_id: TokenId)
     # => [pad(16)]
 end
 
-#! Confiscates the token with the given asset value and issues its replacement token to a new
-#! output note.
+#! Confiscates the token with the given token ID and issues its replacement token to a new output
+#! note.
 #!
-#! The note is left unsealed so the caller can add attachments; the caller must seal it.
+#! The replacement token is derived from the token ID and SALT, and is the one recorded in the
+#! token's restriction. If the derived replacement token is already issued, the confiscation
+#! fails, and the token can be confiscated with another salt.
 #!
-#! Inputs:  [TOKEN_VALUE, tag, note_type, RECIPIENT, pad(6)]
+#! The note is left unsealed so the caller can add attachments; the caller must seal it. Sealing
+#! the note fails while the faucet is paused.
+#!
+#! Inputs:  [token_id_suffix, token_id_prefix, SALT, tag, note_type, RECIPIENT, pad(4)]
 #! Outputs: [note_idx, pad(15)]
 #!
 #! Where:
-#! - TOKEN_VALUE is the asset value of the token to confiscate.
+#! - token_id_suffix, token_id_prefix are the first two elements of the asset value of the token
+#!   to confiscate.
+#! - SALT is the word from which, together with the token ID, the replacement token is derived.
 #! - tag, note_type configure the output note of the replacement token.
 #! - RECIPIENT is the recipient of the replacement token.
 #! - note_idx is the index of the created note.
@@ -84,13 +91,14 @@ end
 #! Invocation: call
 @account_procedure
 pub proc confiscate(
-    token_value: word,
+    token_id: TokenId,
+    salt: word,
     tag: NoteTag,
     note_type: NoteType,
     recipient: NoteRecipient
 ) -> OutputNoteIndex
     exec.authority::assert_authorized
-    # => [TOKEN_VALUE, tag, note_type, RECIPIENT, pad(6)]
+    # => [token_id_suffix, token_id_prefix, SALT, tag, note_type, RECIPIENT, pad(4)]
 
     exec.token_restriction::confiscate
     # => [note_idx, pad(15)]

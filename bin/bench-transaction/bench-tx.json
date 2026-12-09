@@ -990,12 +990,12 @@
   "consume TOKEN_RESTRICTION_CONFIG note (network account)": {
     "provenance": "producer_measured",
     "prologue": 6076,
-    "total_cycles": 34682,
-    "notes_processing": 7270,
+    "total_cycles": 34674,
+    "notes_processing": 7262,
     "note_execution": [
       {
         "note": "TOKEN_RESTRICTION_CONFIG",
-        "cycles": 7228
+        "cycles": 7220
       }
     ],
     "tx_script_processing": 41,
@@ -1004,14 +1004,14 @@
       "auth_procedure": 11621
     },
     "trace": {
-      "core_rows": 34728,
-      "chiplets_rows": 8151,
-      "eidos_compression_rows": 69984,
+      "core_rows": 34720,
+      "chiplets_rows": 8153,
+      "eidos_compression_rows": 69920,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 5816,
         "bitwise_rows": 174,
-        "memory_rows": 2159,
+        "memory_rows": 2161,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }

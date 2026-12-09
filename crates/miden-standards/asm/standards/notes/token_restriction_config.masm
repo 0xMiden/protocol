@@ -17,14 +17,14 @@ const STORAGE_PTR = 0
 # Memory address of the variant, stored in the first storage item.
 const VARIANT_PTR = STORAGE_PTR
 
-# Memory addresses of the Freeze and Unfreeze note storage.
+# Memory addresses of the token ID, which every action stores after the variant.
 const TOKEN_ID_SUFFIX_PTR = STORAGE_PTR + 1
 const TOKEN_ID_PREFIX_PTR = STORAGE_PTR + 2
 
-# Memory addresses of the Confiscate note storage. The variant is padded with three zeros so the
-# words that follow are word-aligned. The output note of the replacement token is described like
-# the output note of a MINT note.
-const TOKEN_VALUE_PTR = STORAGE_PTR + 4
+# Memory addresses of the Confiscate note storage. The token ID is followed by a zero so the words
+# that follow are word-aligned. The output note of the replacement token is described like the
+# output note of a MINT note.
+const SALT_PTR = STORAGE_PTR + 4
 
 # Confiscate with a private output note (13 items total).
 const PRIVATE_RECIPIENT_PTR = STORAGE_PTR + 8
@@ -66,9 +66,9 @@ const ERR_TOKEN_RESTRICTION_CONFIG_NOTE_IS_NOT_PUBLIC = "token restriction confi
 #! creation:
 #! - Freeze:     `[0, token_id_suffix, token_id_prefix]`.
 #! - Unfreeze:   `[1, token_id_suffix, token_id_prefix]`.
-#! - Confiscate: `[2, 0, 0, 0, TOKEN_VALUE, RECIPIENT, tag]` for a private output note of the
-#!   replacement token, or `[2, 0, 0, 0, TOKEN_VALUE, SCRIPT_ROOT, SERIAL_NUM, tag, 0, 0, 0,
-#!   OUTPUT_NOTE_STORAGE]` for a public one.
+#! - Confiscate: `[2, token_id_suffix, token_id_prefix, 0, SALT, RECIPIENT, tag]` for a private
+#!   output note of the replacement token, or `[2, token_id_suffix, token_id_prefix, 0, SALT,
+#!   SCRIPT_ROOT, SERIAL_NUM, tag, 0, 0, 0, OUTPUT_NOTE_STORAGE]` for a public one.
 #!
 #! The output note of the replacement token is sealed after it is created.
 #!
@@ -168,8 +168,8 @@ proc execute_freeze_or_unfreeze()
     # => []
 end
 
-#! Calls the `confiscate` procedure of the manager for the token value in the note storage, and
-#! seals the output note of the replacement token. Selects the public or private output note
+#! Calls the `confiscate` procedure of the manager for the token ID and salt in the note storage,
+#! and seals the output note of the replacement token. Selects the public or private output note
 #! layout based on the number of note storage items.
 #!
 #! Inputs:  [num_storage_items]
@@ -190,14 +190,14 @@ proc execute_confiscate(num_storage_items: u32)
         # => []
 
         # pad the tail of the `confiscate` input window
-        push.0.0.0.0.0.0
-        # => [pad(6)]
+        padw
+        # => [pad(4)]
 
         padw mem_loadw_le.PRIVATE_RECIPIENT_PTR
-        # => [RECIPIENT, pad(6)]
+        # => [RECIPIENT, pad(4)]
 
         push.NOTE_TYPE_PRIVATE mem_load.PRIVATE_TAG_PTR
-        # => [tag, note_type, RECIPIENT, pad(6)]
+        # => [tag, note_type, RECIPIENT, pad(4)]
     else
         dup u32assert.err=ERR_TOKEN_RESTRICTION_CONFIG_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS
         u32gte.MIN_NUM_ITEMS_CONFISCATE_PUBLIC
@@ -205,32 +205,35 @@ proc execute_confiscate(num_storage_items: u32)
         # => [num_storage_items]
 
         # pad the tail of the `confiscate` input window, keeping num_storage_items on top
-        push.0.0.0.0.0.0 movup.6
-        # => [num_storage_items, pad(6)]
+        padw movup.4
+        # => [num_storage_items, pad(4)]
 
         padw mem_loadw_le.PUBLIC_SCRIPT_ROOT_PTR
-        # => [SCRIPT_ROOT, num_storage_items, pad(6)]
+        # => [SCRIPT_ROOT, num_storage_items, pad(4)]
 
         padw mem_loadw_le.PUBLIC_SERIAL_NUM_PTR
-        # => [SERIAL_NUM, SCRIPT_ROOT, num_storage_items, pad(6)]
+        # => [SERIAL_NUM, SCRIPT_ROOT, num_storage_items, pad(4)]
 
         # compute the variable length storage of the output note
         movup.8 sub.MIN_NUM_ITEMS_CONFISCATE_PUBLIC
-        # => [num_output_note_storage, SERIAL_NUM, SCRIPT_ROOT, pad(6)]
+        # => [num_output_note_storage, SERIAL_NUM, SCRIPT_ROOT, pad(4)]
 
         push.PUBLIC_OUTPUT_NOTE_STORAGE_PTR
-        # => [storage_ptr, num_output_note_storage, SERIAL_NUM, SCRIPT_ROOT, pad(6)]
+        # => [storage_ptr, num_output_note_storage, SERIAL_NUM, SCRIPT_ROOT, pad(4)]
 
         exec.note::compute_and_store_recipient
-        # => [RECIPIENT, pad(6)]
+        # => [RECIPIENT, pad(4)]
 
         push.NOTE_TYPE_PUBLIC mem_load.PUBLIC_TAG_PTR
-        # => [tag, note_type, RECIPIENT, pad(6)]
+        # => [tag, note_type, RECIPIENT, pad(4)]
     end
-    # => [tag, note_type, RECIPIENT, pad(6)]
+    # => [tag, note_type, RECIPIENT, pad(4)]
 
-    padw mem_loadw_le.TOKEN_VALUE_PTR
-    # => [TOKEN_VALUE, tag, note_type, RECIPIENT, pad(6)]
+    padw mem_loadw_le.SALT_PTR
+    # => [SALT, tag, note_type, RECIPIENT, pad(4)]
+
+    mem_load.TOKEN_ID_PREFIX_PTR mem_load.TOKEN_ID_SUFFIX_PTR
+    # => [token_id_suffix, token_id_prefix, SALT, tag, note_type, RECIPIENT, pad(4)]
 
     call.manager::confiscate
     # => [note_idx, pad(15)]

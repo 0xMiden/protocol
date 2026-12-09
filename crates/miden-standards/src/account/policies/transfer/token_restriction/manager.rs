@@ -1,7 +1,7 @@
 use miden_protocol::account::component::{AccountComponentCode, AccountComponentMetadata};
-use miden_protocol::account::{AccountComponent, AccountProcedureRoot};
-use miden_protocol::asset::NonFungibleAsset;
-use miden_protocol::{Hasher, Word};
+use miden_protocol::account::{AccountComponent, AccountId, AccountProcedureRoot};
+use miden_protocol::asset::{AssetClass, NonFungibleAsset};
+use miden_protocol::{Felt, Hasher, Word};
 
 use crate::account::account_component_package;
 use crate::{TOKEN_RESTRICTION_REPLACEMENT_TOKEN_DOMAIN, procedure_root};
@@ -49,8 +49,13 @@ procedure_root!(
 /// The component exposes `freeze`, `unfreeze` and `confiscate` admin procedures gated by the
 /// account-wide [`Authority`](crate::account::access::Authority) component.
 ///
-/// `confiscate` makes a token's restriction final and issues the token's replacement token (see
-/// [`Self::replacement_token`]) to an output note, without running the faucet's mint policy.
+/// `confiscate` makes a token's restriction final and issues a replacement token to an output
+/// note, without running the faucet's mint policy. The replacement token is derived from the token
+/// ID and a salt chosen by the authority (see [`Self::replacement_token`]), and is the one recorded
+/// in [`TokenRestriction::Confiscated`](super::TokenRestriction::Confiscated). If the derived
+/// replacement token is already issued, the confiscation fails, and the token can be confiscated
+/// with another salt. Confiscation fails while the faucet is paused, since sealing the output note
+/// runs the faucet's send policy callback.
 ///
 /// Companion components required:
 /// - [`crate::account::policies::TokenRestrictionPolicy`] - installs the restrictions storage map
@@ -96,16 +101,23 @@ impl TokenRestrictionManager {
         *TOKEN_RESTRICTION_MANAGER_CONFISCATE
     }
 
-    /// Returns the replacement token that confiscating `token` issues.
+    /// Returns the replacement token that confiscating the token with `token_id` of the faucet
+    /// `faucet_id` with `salt` issues.
     ///
-    /// Its asset value is the hash of the asset value of `token`, followed by an empty word, under
-    /// [`TOKEN_RESTRICTION_REPLACEMENT_TOKEN_DOMAIN`]. It is issued by the faucet of `token`.
-    pub fn replacement_token(token: NonFungibleAsset) -> NonFungibleAsset {
+    /// Its asset value is the hash of `[token_id_suffix, token_id_prefix, 0, 0]` followed by
+    /// `salt` under [`TOKEN_RESTRICTION_REPLACEMENT_TOKEN_DOMAIN`].
+    pub fn replacement_token(
+        faucet_id: AccountId,
+        token_id: AssetClass,
+        salt: Word,
+    ) -> NonFungibleAsset {
+        let token_id_word =
+            Word::new([token_id.suffix(), token_id.prefix(), Felt::ZERO, Felt::ZERO]);
         let value = Hasher::hash_double_word_in_domain(
-            &[token.to_value_word(), Word::empty()],
+            &[token_id_word, salt],
             TOKEN_RESTRICTION_REPLACEMENT_TOKEN_DOMAIN,
         );
-        NonFungibleAsset::from_parts(token.faucet_id(), value)
+        NonFungibleAsset::from_parts(faucet_id, value)
     }
 
     /// Returns the [`AccountComponentMetadata`] for this component.
