@@ -74,6 +74,8 @@ impl<'store> MockHost<'store> {
         handled_events.extend(
             [
                 &TransactionEventId::AccountPushProcedureIndex,
+                &TransactionEventId::CodePatchBeforeLoaded,
+                &TransactionEventId::CodePatchBeforeWitnessVerified,
                 &TransactionEventId::AccountPushPatchCommitmentBodyBlockCount,
                 &TransactionEventId::AccountPushDeltaCommitmentBodyBlockCount,
                 &TransactionEventId::InputNoteIndexLookup,
