@@ -314,11 +314,6 @@ impl<'store, STORE> TransactionBaseHost<'store, STORE> {
         )
     }
 
-    /// Returns the code patch that the kernel loads, or `None` before it is known.
-    pub(crate) fn code_patch(&self) -> Option<&CodePatch> {
-        self.code_patch.as_ref()
-    }
-
     /// Returns the complete transaction logs collected during execution.
     pub fn logs(&self) -> &[TransactionLog] {
         &self.logs
