@@ -188,6 +188,11 @@ The standard authentication procedures also include the logs in their signing su
 that construct their own summaries or signature schemes must explicitly bind the logs they authorize.
 Emit all transaction logs before constructing the summary that authorizes them.
 
+A summary binds only the logs emitted before it is constructed. The standard multisig components emit
+one log after that point: the total fee they paid, which their summary caps with a max fee instead of
+binding it (see [Fees](fees.md)). It is the last log of the transaction and is bound by the transaction
+proof, not by the approvers' signatures.
+
 ### Visibility and privacy
 
 Transaction logs are public. A proven transaction submits its complete logs regardless of the type
