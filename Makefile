@@ -191,7 +191,7 @@ bench-note-checker: ## Run note checker benchmarks
 .PHONY: update-generated
 update-generated: ## Regenerate bench-tx.json and the checked-in note consumption cost tables
 	cargo run --release --bin bench-transaction --features concurrent -- update-generated
-	cargo +nightly fmt -p miden-standards -p miden-agglayer
+	cargo +nightly fmt -p miden-standards -p miden-agglayer -p miden-usdcx
 
 # --- installing ----------------------------------------------------------------------------------
 

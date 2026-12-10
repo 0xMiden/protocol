@@ -53,6 +53,11 @@ pub enum ExecutionBenchmark {
     ConsumeDeregisterAggFaucetWithFee,
     ConsumeUpdateGerWithFee,
     ConsumeRemoveGerWithFee,
+    ConsumeXUsdcMintNetwork,
+    ConsumeXUsdcMintMaxHookDataNetwork,
+    ConsumeXUsdcBurnNetwork,
+    ConsumeXReserveSetAttesterEnableNetwork,
+    ConsumeXReserveSetAttesterDisableNetwork,
 }
 
 impl ExecutionBenchmark {
@@ -106,6 +111,11 @@ impl ExecutionBenchmark {
             ExecutionBenchmark::ConsumeDeregisterAggFaucetWithFee,
             ExecutionBenchmark::ConsumeUpdateGerWithFee,
             ExecutionBenchmark::ConsumeRemoveGerWithFee,
+            ExecutionBenchmark::ConsumeXUsdcMintNetwork,
+            ExecutionBenchmark::ConsumeXUsdcMintMaxHookDataNetwork,
+            ExecutionBenchmark::ConsumeXUsdcBurnNetwork,
+            ExecutionBenchmark::ConsumeXReserveSetAttesterEnableNetwork,
+            ExecutionBenchmark::ConsumeXReserveSetAttesterDisableNetwork,
         ]
     }
 }
@@ -253,6 +263,21 @@ impl fmt::Display for ExecutionBenchmark {
             },
             ExecutionBenchmark::ConsumeRemoveGerWithFee => {
                 write!(f, "consume REMOVE_GER note (with fee payment)")
+            },
+            ExecutionBenchmark::ConsumeXUsdcMintNetwork => {
+                write!(f, "consume xUSDC MINT note (empty hook data, network account)")
+            },
+            ExecutionBenchmark::ConsumeXUsdcMintMaxHookDataNetwork => {
+                write!(f, "consume xUSDC MINT note (max hook data, network account)")
+            },
+            ExecutionBenchmark::ConsumeXUsdcBurnNetwork => {
+                write!(f, "consume xUSDC BURN note (network account)")
+            },
+            ExecutionBenchmark::ConsumeXReserveSetAttesterEnableNetwork => {
+                write!(f, "consume XRESERVE_SET_ATTESTER note (enable, network account)")
+            },
+            ExecutionBenchmark::ConsumeXReserveSetAttesterDisableNetwork => {
+                write!(f, "consume XRESERVE_SET_ATTESTER note (disable, network account)")
             },
         }
     }

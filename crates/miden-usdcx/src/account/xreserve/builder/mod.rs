@@ -19,7 +19,8 @@
 //! to the base `Pausable` and `BasicBlocklist` companions; their managers add no storage.
 //!
 //! Fee administration uses a standard [`BasicConstantFeePolicy`] priced by the caller, e.g. with
-//! the `NetworkNotePricer` in `miden-tx` and the xUSDC note costs in [`crate::note::costs`].
+//! the `NetworkNotePricer` in `miden-tx` and the xUSDC note costs from
+//! [`UsdcxNote::note_costs`](crate::note::UsdcxNote::note_costs).
 //!
 //! Domain config is entirely BUILD-SEEDED: `domain` is a required builder input written into its
 //! declared slot at composition time. The faucet identifier has no slot — it is the account's own

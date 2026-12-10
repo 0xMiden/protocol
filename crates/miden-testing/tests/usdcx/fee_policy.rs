@@ -42,11 +42,11 @@ use miden_standards::note::{FeeSponsorshipNote, MintNote, P2idNote, TxFeeNote};
 use miden_testing::{Auth, MockChain, assert_transaction_executor_error};
 use miden_tx::NetworkNotePricer;
 use miden_usdcx::account::xreserve::{XReserveAdminAuthority, XReserveStablecoinBuilder};
+use miden_usdcx::note::UsdcxNote;
 use miden_usdcx::note::costs::{
     XRESERVE_SET_ATTESTER_CONSUMPTION_CYCLES,
     XUSDC_BURN_CONSUMPTION_CYCLES,
     XUSDC_MINT_CONSUMPTION_CYCLES,
-    note_costs,
 };
 use miden_usdcx::note::xreserve_admin::XReserveSetAttesterNote;
 use miden_usdcx::note::xreserve_burn::{
@@ -96,7 +96,7 @@ fn xusdc_fee_policy() -> Result<BasicConstantFeePolicy> {
     Ok(NetworkNotePricer::builder()
         .fee_parameters(fee_parameters())
         .fee_asset_id(fee_asset_id())
-        .note_costs(note_costs())
+        .note_costs(UsdcxNote::note_costs())
         .build()
         .basic_constant_fee_policy(XReserveStablecoinBuilder::allowed_note_scripts())?)
 }

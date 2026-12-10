@@ -31,6 +31,7 @@ use miden_standards::account::fees::{BasicConstantFeePolicy, FeePolicyManager};
 use miden_standards::code_builder::CodeBuilder;
 use miden_standards::interop::eth::EthAddress;
 use miden_testing::{Auth, MockChain, MockChainBuilder, MockTransaction};
+use miden_usdcx::xreserve::encoding::HookData;
 use rand::RngExt;
 
 use crate::cycle_counting_benchmarks::ExecutionBenchmark;
@@ -38,6 +39,7 @@ use crate::cycle_counting_benchmarks::ExecutionBenchmark;
 mod network_config;
 mod network_faucet;
 mod network_wallet;
+mod usdcx_faucet;
 
 /// AggLayer network ID encoded in the bundled claim test vectors. Bridges in these benchmark
 /// setups are created with this value so vector-based claims validate against the configured ID.
@@ -252,6 +254,17 @@ pub async fn build_benchmark_context(bench: ExecutionBenchmark) -> Result<MockTr
         },
         ExecutionBenchmark::ConsumeUpdateGerWithFee => tx_consume_update_ger_note().await,
         ExecutionBenchmark::ConsumeRemoveGerWithFee => tx_consume_remove_ger_note().await,
+        ExecutionBenchmark::ConsumeXUsdcMintNetwork => usdcx_faucet::tx_consume_xusdc_mint_note(0),
+        ExecutionBenchmark::ConsumeXUsdcMintMaxHookDataNetwork => {
+            usdcx_faucet::tx_consume_xusdc_mint_note(HookData::MAX_LEN)
+        },
+        ExecutionBenchmark::ConsumeXUsdcBurnNetwork => usdcx_faucet::tx_consume_xusdc_burn_note(),
+        ExecutionBenchmark::ConsumeXReserveSetAttesterEnableNetwork => {
+            usdcx_faucet::tx_consume_xreserve_set_attester_note(true)
+        },
+        ExecutionBenchmark::ConsumeXReserveSetAttesterDisableNetwork => {
+            usdcx_faucet::tx_consume_xreserve_set_attester_note(false)
+        },
     }
 }
 
