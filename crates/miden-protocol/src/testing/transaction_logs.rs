@@ -108,7 +108,7 @@ mod tests {
     }
 
     #[test]
-    fn mock_public_logs_include_content() {
+    fn mock_transaction_logs_include_content() {
         let public = public_header(1);
         let headers = OrderedTransactionHeaders::new_unchecked(vec![public.clone()]);
         let (headers, logs) = TransactionLogs::mock_for_batch(headers);

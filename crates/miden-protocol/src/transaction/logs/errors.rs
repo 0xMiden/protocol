@@ -8,11 +8,11 @@ use super::{TransactionLog, TransactionLogs};
 #[non_exhaustive]
 pub enum TransactionLogError {
     #[error("public logs exceed their aggregate resource limits")]
-    PublicLogsLimitExceeded,
+    AggregateLimitExceeded,
     #[error("public logs do not match the number of ordered transactions")]
-    PublicLogsAssociationMismatch,
+    TransactionCountMismatch,
     #[error("public logs do not match the transaction commitments")]
-    PublicLogsCommitmentMismatch,
+    CommitmentMismatch,
     /// An individual transaction log content exceeds its word limit.
     #[error(
         "log content has {0} words, exceeding the maximum of {max}",

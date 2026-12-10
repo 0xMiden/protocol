@@ -43,7 +43,7 @@ pub struct ProvenBatch {
     batch_expiration_block_num: BlockNumber,
     transactions: OrderedTransactionHeaders,
     /// The complete logs of each transaction, in the order of `transactions`.
-    public_logs: Vec<TransactionLogs>,
+    transaction_logs: Vec<TransactionLogs>,
     code_patch: BatchCodePatch,
     proof: ExecutionProof,
 }
@@ -79,7 +79,7 @@ impl ProvenBatch {
         output_notes: Vec<OutputNote>,
         batch_expiration_block_num: BlockNumber,
         transactions: OrderedTransactionHeaders,
-        public_logs: Vec<TransactionLogs>,
+        transaction_logs: Vec<TransactionLogs>,
         code_patch: BatchCodePatch,
         proof: ExecutionProof,
     ) -> Result<Self, ProvenBatchError> {
@@ -122,7 +122,10 @@ impl ProvenBatch {
 
         validate_account_updates(&account_updates_by_id, transactions.as_slice())?;
         validate_notes(&input_notes, &output_notes)?;
-        TransactionLogs::validate_against_headers(&public_logs, transactions.as_slice().iter())?;
+        TransactionLogs::validate_against_headers(
+            &transaction_logs,
+            transactions.as_slice().iter(),
+        )?;
 
         let id =
             BatchId::from_ids(transactions.as_slice().iter().map(|tx| (tx.id(), tx.account_id())));
@@ -135,7 +138,7 @@ impl ProvenBatch {
             output_notes,
             batch_expiration_block_num,
             transactions,
-            public_logs,
+            transaction_logs,
             code_patch,
             proof,
         )
@@ -161,7 +164,7 @@ impl ProvenBatch {
         output_notes: Vec<OutputNote>,
         batch_expiration_block_num: BlockNumber,
         transactions: OrderedTransactionHeaders,
-        public_logs: Vec<TransactionLogs>,
+        transaction_logs: Vec<TransactionLogs>,
         code_patch: BatchCodePatch,
         proof: ExecutionProof,
     ) -> Result<Self, ProvenBatchError> {
@@ -182,7 +185,7 @@ impl ProvenBatch {
             output_notes,
             batch_expiration_block_num,
             transactions,
-            public_logs,
+            transaction_logs,
             code_patch,
             proof,
         })
@@ -261,8 +264,8 @@ impl ProvenBatch {
 
     /// Returns the complete logs of each transaction, including empty collections, in the order
     /// of [`Self::transactions`].
-    pub fn public_logs(&self) -> &[TransactionLogs] {
-        &self.public_logs
+    pub fn transaction_logs(&self) -> &[TransactionLogs] {
+        &self.transaction_logs
     }
 
     /// Returns the merged code patch of the transactions in the batch.
@@ -276,7 +279,7 @@ impl ProvenBatch {
     /// Consumes self and returns the contained [`OrderedTransactionHeaders`] of this batch and the
     /// logs of each transaction, in the same order.
     pub fn into_transactions_and_logs(self) -> (OrderedTransactionHeaders, Vec<TransactionLogs>) {
-        (self.transactions, self.public_logs)
+        (self.transactions, self.transaction_logs)
     }
 }
 

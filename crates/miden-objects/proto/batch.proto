@@ -33,7 +33,7 @@ message ProvenBatch {
   repeated TransactionHeader transactions = 7;
   primitives.ExecutionProof proof = 8;
   // The logs of each transaction, in the order of `transactions`, including empty log lists.
-  repeated TransactionLogs public_logs = 9;
+  repeated TransactionLogs transaction_logs = 9;
   BatchCodePatch code_patch = 10;
 }
 

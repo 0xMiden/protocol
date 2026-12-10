@@ -176,7 +176,7 @@ impl ProposedBlock {
 
         check_duplicate_batches(&batches)?;
         check_duplicate_transactions(&batches)?;
-        check_public_logs(&batches)?;
+        check_transaction_logs(&batches)?;
 
         // Check timestamp increases monotonically.
         // --------------------------------------------------------------------------------------------
@@ -707,8 +707,10 @@ fn check_duplicate_transactions(batches: &[ProvenBatch]) -> Result<(), ProposedB
     Ok(())
 }
 
-fn check_public_logs(batches: &[ProvenBatch]) -> Result<(), TransactionLogError> {
-    TransactionLogs::check_aggregate_num_words(batches.iter().flat_map(ProvenBatch::public_logs))
+fn check_transaction_logs(batches: &[ProvenBatch]) -> Result<(), TransactionLogError> {
+    TransactionLogs::check_aggregate_num_words(
+        batches.iter().flat_map(ProvenBatch::transaction_logs),
+    )
 }
 
 fn check_timestamp_increases_monotonically(

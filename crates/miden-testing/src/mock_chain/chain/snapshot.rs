@@ -102,7 +102,7 @@ impl MockChain {
             // Trust the saved body, including MockChainBuilder's unchecked genesis fixtures.
             let body = {
                 let embedded_headers = block.body.transactions.build_unchecked()?;
-                let embedded_logs = block.body.public_logs.verify()?;
+                let embedded_logs = block.body.transaction_logs.verify()?;
                 BlockBody::new_unchecked(
                     block.body.updated_accounts.verify()?,
                     block.body.output_note_batches.verify()?,

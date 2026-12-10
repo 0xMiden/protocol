@@ -85,7 +85,7 @@ impl crate::BuildUnchecked for ProvenBatch {
         let outputs = self.output_notes.verify()?;
         let transactions = self.transactions.build_unchecked()?;
         let transactions = OrderedTransactionHeaders::new_unchecked(transactions);
-        let public_logs = self.public_logs.verify()?;
+        let transaction_logs = self.transaction_logs.verify()?;
         Ok(Self::Output::new(
             self.reference_block_commitment,
             unwrap_infallible(self.reference_block_num.verify()),
@@ -94,7 +94,7 @@ impl crate::BuildUnchecked for ProvenBatch {
             outputs,
             unwrap_infallible(self.expiration_block_num.verify()),
             transactions,
-            public_logs,
+            transaction_logs,
             self.code_patch.verify()?,
             self.proof,
         )?)

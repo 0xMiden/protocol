@@ -12,7 +12,7 @@ use crate::{Auth, MockChain, MockChainBuilder};
 #[case::public_first(AccountType::Public, AccountType::Private)]
 #[case::private_first(AccountType::Private, AccountType::Public)]
 #[tokio::test]
-async fn public_logs_survive_builders_and_snapshot(
+async fn transaction_logs_survive_builders_and_snapshot(
     #[case] first_type: AccountType,
     #[case] second_type: AccountType,
 ) -> anyhow::Result<()> {
@@ -79,9 +79,12 @@ async fn public_logs_survive_builders_and_snapshot(
     chain.add_pending_batch(second);
     let block = chain.prove_next_block()?;
     assert_eq!(block.body().transactions(), expected_transactions);
-    assert_eq!(block.body().public_logs(), expected);
+    assert_eq!(block.body().transaction_logs(), expected);
     let restored_chain = MockChain::try_from_bytes(&chain.to_bytes())?;
     assert_eq!(restored_chain.latest_block().body().transactions(), expected_transactions);
-    assert_eq!(restored_chain.latest_block().body().public_logs(), block.body().public_logs());
+    assert_eq!(
+        restored_chain.latest_block().body().transaction_logs(),
+        block.body().transaction_logs()
+    );
     Ok(())
 }

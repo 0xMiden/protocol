@@ -83,7 +83,7 @@ impl From<&BlockBody> for proto::blockchain::BlockBody {
                 .map(|nullifier| nullifier.as_word().into())
                 .collect(),
             transactions: body.transactions().iter().map(Into::into).collect(),
-            public_logs: body.public_logs().iter().map(Into::into).collect(),
+            transaction_logs: body.transaction_logs().iter().map(Into::into).collect(),
             code_patch: Some(body.code_patch().into()),
         }
     }
