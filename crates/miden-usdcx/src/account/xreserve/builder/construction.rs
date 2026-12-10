@@ -17,14 +17,13 @@ use miden_protocol::account::{
     StorageSlotName,
 };
 use miden_protocol::asset::{AssetAmount, AssetId, TokenSymbol};
-use miden_protocol::block::FeeParameters;
 use miden_protocol::crypto::dsa::ecdsa_k256_keccak::PublicKey;
 use miden_protocol::errors::StorageMapError;
 use miden_protocol::utils::sync::LazyLock;
 use miden_protocol::vm::Package;
 use miden_protocol::{Felt, Word};
 use miden_standards::account::faucets::{FungibleFaucet, TokenName};
-use miden_standards::account::fees::FeePolicyManager;
+use miden_standards::account::fees::{BasicConstantFeePolicy, FeePolicyManager};
 
 use super::{
     USDCX_DECIMALS,
@@ -189,7 +188,7 @@ impl XReserveStablecoinBuilder {
             builder = builder.with_component(component);
         }
         builder = builder
-            .with_components(Self::auth_component(self.fee_parameters.clone(), self.fee_asset_id)?);
+            .with_components(Self::auth_component(self.fee_faucet_id, self.fee_policy.clone())?);
         builder.build().map_err(XReserveStablecoinBuilderError::AccountComposition)
     }
 
@@ -263,8 +262,8 @@ pub fn build_faucet_account(
     pauser_holders: Vec<AccountId>,
     unpauser_holders: Vec<AccountId>,
     blocklist_manager_holders: Vec<AccountId>,
-    fee_parameters: FeeParameters,
-    fee_asset_id: AssetId,
+    fee_faucet_id: AccountId,
+    fee_policy: BasicConstantFeePolicy,
     domain: CircleDomain,
 ) -> Result<Account, XReserveStablecoinBuilderError> {
     XReserveStablecoinBuilder::builder()
@@ -274,8 +273,8 @@ pub fn build_faucet_account(
         .pauser_holders(pauser_holders)
         .unpauser_holders(unpauser_holders)
         .blocklist_manager_holders(blocklist_manager_holders)
-        .fee_parameters(fee_parameters)
-        .fee_asset_id(fee_asset_id)
+        .fee_faucet_id(fee_faucet_id)
+        .fee_policy(fee_policy)
         .domain(domain)
         .build()?
         .build_account(init_seed)

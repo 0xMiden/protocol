@@ -9,7 +9,6 @@ use miden_protocol::errors::{AccountError, StorageMapError};
 use miden_standards::account::auth::NetworkAccountNoteAllowlistError;
 use miden_standards::account::faucets::FungibleFaucetError;
 use miden_standards::account::policies::{BurnPolicyError, MintPolicyError};
-use miden_tx::NotePricingError;
 
 use super::{
     ATTESTATION_MINT_POLICY_PROC_PATH,
@@ -33,8 +32,6 @@ pub enum XReserveStablecoinBuilderError {
     /// the component set (the crate-root `build_account` path). Carries the stock account
     /// error.
     AccountComposition(AccountError),
-    /// The xUSDC fee schedule could not be priced from the supplied network fee parameters.
-    FeePricing(NotePricingError),
     /// The supplied `xreserve` component does not export the attestation mint policy procedure
     /// (assembly/path drift). Carries the expected path for diagnosis.
     AttestationPolicyProcNotFound,
@@ -79,7 +76,6 @@ impl fmt::Display for XReserveStablecoinBuilderError {
             Self::AccountComposition(_) => {
                 write!(f, "the composed faucet account could not be built")
             },
-            Self::FeePricing(_) => write!(f, "the xUSDC fee schedule could not be priced"),
             Self::AttestationPolicyProcNotFound => write!(
                 f,
                 "the xreserve component does not export the attestation mint policy procedure \
@@ -125,7 +121,6 @@ impl core::error::Error for XReserveStablecoinBuilderError {
             Self::FaucetComposition(source) => Some(source),
             Self::NetworkAuth(source) => Some(source),
             Self::AccountComposition(source) => Some(source),
-            Self::FeePricing(source) => Some(source),
             Self::AttesterAllowlist(source) => Some(source),
             _ => None,
         }
@@ -147,11 +142,5 @@ impl From<BurnPolicyError> for XReserveStablecoinBuilderError {
 impl From<NetworkAccountNoteAllowlistError> for XReserveStablecoinBuilderError {
     fn from(source: NetworkAccountNoteAllowlistError) -> Self {
         Self::NetworkAuth(source)
-    }
-}
-
-impl From<NotePricingError> for XReserveStablecoinBuilderError {
-    fn from(source: NotePricingError) -> Self {
-        Self::FeePricing(source)
     }
 }

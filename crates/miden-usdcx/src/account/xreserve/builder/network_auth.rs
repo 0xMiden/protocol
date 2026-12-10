@@ -2,10 +2,10 @@
 
 use std::collections::BTreeSet;
 
-use miden_protocol::asset::AssetId;
-use miden_protocol::block::FeeParameters;
+use miden_protocol::account::AccountId;
 use miden_protocol::note::NoteScriptRoot;
 use miden_standards::account::auth::AuthNetworkAccount;
+use miden_standards::account::fees::{BasicConstantFeePolicy, FeePolicyManager};
 use miden_standards::note::config::{
     BlocklistConfigNote,
     ConstantFeePolicyConfigNote,
@@ -16,7 +16,6 @@ use miden_standards::note::config::{
 };
 use miden_standards::note::{BurnNote, FeeSponsorshipNote, MintNote, UpgradeNote};
 use miden_standards::tx_script::ExpirationTransactionScript;
-use miden_tx::NetworkNotePricer;
 
 use super::{XReserveStablecoinBuilder, XReserveStablecoinBuilderError};
 use crate::note::xreserve_admin::{XReserveMinBurnAmountNote, XReserveSetAttesterNote};
@@ -49,18 +48,17 @@ impl XReserveStablecoinBuilder {
         ])
     }
 
-    /// Builds network-account authorization and fees using the network's fee parameters and asset.
+    /// Builds network-account authorization charging fees from `fee_policy`, denominated in the
+    /// asset issued by `fee_faucet_id`.
     /// A new faucet allows only `ExpirationTransactionScript` as its transaction script.
     pub fn auth_component(
-        fee_parameters: FeeParameters,
-        fee_asset_id: AssetId,
+        fee_faucet_id: AccountId,
+        fee_policy: BasicConstantFeePolicy,
     ) -> Result<AuthNetworkAccount, XReserveStablecoinBuilderError> {
-        let fee_policy_manager = NetworkNotePricer::builder()
-            .fee_parameters(fee_parameters)
-            .fee_asset_id(fee_asset_id)
-            .note_costs(crate::note::costs::note_costs())
-            .build()
-            .basic_constant_fee_policy_manager(Self::allowed_note_scripts())?;
+        let fee_policy_manager = FeePolicyManager::builder()
+            .fee_faucet_id(fee_faucet_id)
+            .active_fee_policy(fee_policy.into())
+            .build();
         Ok(AuthNetworkAccount::custom(Self::allowed_note_scripts(), fee_policy_manager)?
             .with_allowed_tx_scripts(BTreeSet::from([ExpirationTransactionScript::script_root()])))
     }

@@ -40,8 +40,9 @@ impl NoteConsumptionCost for XReserveSetAttesterNote {
     }
 }
 
-/// Returns the xUSDC-specific costs keyed by script root.
-pub(crate) fn note_costs() -> [(NoteScriptRoot, NoteCost); 3] {
+/// Returns the xUSDC-specific costs keyed by script root, to be supplied as overrides when pricing
+/// the xUSDC faucet's fee policy.
+pub fn note_costs() -> [(NoteScriptRoot, NoteCost); 3] {
     [
         (XUsdcMintNote::script_root(), NoteCost::of::<XUsdcMintNote>()),
         (XReserveBurnNote::script_root(), NoteCost::of::<XReserveBurnNote>()),

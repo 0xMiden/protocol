@@ -77,7 +77,7 @@ fn builder_allowlist_includes_network_and_fee_configuration() {
 #[test]
 fn auth_component_materializes_the_exact_fee_enabled_allowlist() -> Result<()> {
     let component: AccountComponent =
-        XReserveStablecoinBuilder::auth_component(test_fee_parameters(), test_fee_asset_id())
+        XReserveStablecoinBuilder::auth_component(test_fee_faucet_id(), test_zero_fee_policy())
             .map_err(|e| anyhow::anyhow!("auth_component() must build: {e}"))?
             .into_iter()
             .next()

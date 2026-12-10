@@ -84,7 +84,7 @@ fn priced_fixture_with(
     let recipient = builder.add_existing_wallet(Auth::IncrNonce)?;
     let producer = add_emitting_wallet(&mut builder, Auth::IncrNonce, [])?;
     let components = production_builder(0, TEST_DOMAIN)?.build_components()?;
-    let faucet = build_network_faucet_account_with_fee_policy_and_assets(
+    let faucet = build_network_faucet_account_with_assets(
         components,
         fee_faucet_id(),
         test_fee_policy(),
@@ -167,7 +167,7 @@ async fn burn_cycles() -> Result<u32> {
         .fee_faucet_id(fee_faucet_id())
         .verification_base_fee(VERIFICATION_BASE_FEE);
     let components = production_builder(BURN_AMOUNT, TEST_DOMAIN)?.build_components()?;
-    let faucet = build_network_faucet_account_with_fee_policy_and_assets(
+    let faucet = build_network_faucet_account_with_assets(
         components,
         fee_faucet_id(),
         test_fee_policy(),

@@ -2890,7 +2890,6 @@ dependencies = [
  "miden-protocol",
  "miden-protocol-build-utils",
  "miden-standards",
- "miden-tx",
  "rand 0.10.3",
  "rstest",
  "serde",

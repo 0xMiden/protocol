@@ -1,8 +1,8 @@
 //! USDCx fee-policy composition and administration.
 //!
-//! The builder constructs the xUSDC fee policy from the network fee parameters, installs the
-//! fee manager and `ConstantFeeManager`, and lets the `ADMIN` role reprice scheduled note roots
-//! through `ConstantFeePolicyConfigNote`.
+//! The xUSDC fee policy is priced from the network fee parameters and the xUSDC note costs; the
+//! builder installs it with the fee manager and `ConstantFeeManager`, and lets the `ADMIN` role
+//! reprice scheduled note roots through `ConstantFeePolicyConfigNote`.
 
 use anyhow::Result;
 use miden_protocol::account::{
@@ -46,6 +46,7 @@ use miden_usdcx::note::costs::{
     XRESERVE_SET_ATTESTER_CONSUMPTION_CYCLES,
     XUSDC_BURN_CONSUMPTION_CYCLES,
     XUSDC_MINT_CONSUMPTION_CYCLES,
+    note_costs,
 };
 use miden_usdcx::note::xreserve_admin::XReserveSetAttesterNote;
 use miden_usdcx::note::xreserve_burn::{
@@ -89,6 +90,17 @@ fn fee_parameters() -> FeeParameters {
     FeeParameters::new(VERIFICATION_BASE_FEE)
 }
 
+/// Prices every allowlisted note of the xUSDC faucet, with the xUSDC costs overriding the
+/// standard ones.
+fn xusdc_fee_policy() -> Result<BasicConstantFeePolicy> {
+    Ok(NetworkNotePricer::builder()
+        .fee_parameters(fee_parameters())
+        .fee_asset_id(fee_asset_id())
+        .note_costs(note_costs())
+        .build()
+        .basic_constant_fee_policy(XReserveStablecoinBuilder::allowed_note_scripts())?)
+}
+
 fn fee_asset_id() -> AssetId {
     AssetId::new_fungible(fee_faucet_id())
 }
@@ -105,8 +117,8 @@ fn production_builder_with_supply(token_supply: AssetAmount) -> Result<XReserveS
         .pauser_holders(vec![test_account_id(2)])
         .unpauser_holders(vec![test_account_id(3)])
         .blocklist_manager_holders(vec![test_account_id(4)])
-        .fee_parameters(fee_parameters())
-        .fee_asset_id(fee_asset_id())
+        .fee_faucet_id(fee_faucet_id())
+        .fee_policy(xusdc_fee_policy()?)
         .domain(TEST_DOMAIN)
         .build()?)
 }
@@ -208,7 +220,7 @@ fn setup_sponsored_config_note(
 ) -> Result<SponsoredConfigFixture> {
     let config_note_fee = note_pricer().price(ConstantFeePolicyConfigNote::script_root())?;
     let components = priced_components()?;
-    let account = build_network_faucet_account(components, fee_parameters(), fee_asset_id())?;
+    let account = build_network_faucet_account(components, fee_faucet_id(), xusdc_fee_policy()?)?;
     let mint_fee =
         AssetAmount::new(scheduled_fee(&account, MintNote::script_root())?[0].as_canonical_u64())?;
     let mut builder = MockChain::builder()
@@ -256,7 +268,7 @@ fn setup_sponsored_mint() -> Result<SponsoredMintFixture> {
     let recipient = builder.add_existing_wallet(Auth::IncrNonce)?;
     let producer = add_emitting_wallet(&mut builder, Auth::IncrNonce, [])?;
     let account =
-        build_network_faucet_account(priced_components()?, fee_parameters(), fee_asset_id())?;
+        build_network_faucet_account(priced_components()?, fee_faucet_id(), xusdc_fee_policy()?)?;
     builder.add_account(account.clone())?;
 
     let payload = super::support::mint_transport::payload_for(
@@ -325,7 +337,7 @@ fn setup_sponsored_burn() -> Result<SponsoredBurnFixture> {
         .fee_faucet_id(fee_faucet_id())
         .verification_base_fee(VERIFICATION_BASE_FEE);
     let components = production_builder_with_supply(amount)?.build_components()?;
-    let account = build_network_faucet_account(components, fee_parameters(), fee_asset_id())?;
+    let account = build_network_faucet_account(components, fee_faucet_id(), xusdc_fee_policy()?)?;
     builder.add_account(account.clone())?;
     let burn_asset = FungibleAsset::new(account.id(), amount.as_u64())?;
     let user = add_emitting_wallet(&mut builder, Auth::IncrNonce, [burn_asset.into()])?;
@@ -372,7 +384,7 @@ fn setup_insufficient_fee(sponsored_amount: Option<u64>) -> Result<InsufficientF
         .fee_faucet_id(fee_faucet_id())
         .verification_base_fee(VERIFICATION_BASE_FEE);
     let account =
-        build_network_faucet_account(priced_components()?, fee_parameters(), fee_asset_id())?;
+        build_network_faucet_account(priced_components()?, fee_faucet_id(), xusdc_fee_policy()?)?;
     builder.add_account(account.clone())?;
     let feature_note = XReserveSetAttesterNote::create(
         test_account_id(1),
@@ -416,7 +428,7 @@ fn production_installs_one_mutable_basic_constant_fee_policy() -> Result<()> {
     );
 
     let auth_components: Vec<AccountComponent> =
-        XReserveStablecoinBuilder::auth_component(fee_parameters(), fee_asset_id())?
+        XReserveStablecoinBuilder::auth_component(fee_faucet_id(), xusdc_fee_policy()?)?
             .into_iter()
             .collect();
     assert_eq!(
@@ -497,7 +509,7 @@ fn production_installs_one_mutable_basic_constant_fee_policy() -> Result<()> {
 #[test]
 fn fee_policy_prices_standard_and_xusdc_execution_paths() -> Result<()> {
     let account =
-        build_network_faucet_account(priced_components()?, fee_parameters(), fee_asset_id())?;
+        build_network_faucet_account(priced_components()?, fee_faucet_id(), xusdc_fee_policy()?)?;
     let pricer = note_pricer();
     let own_fee =
         |cycles| -> Result<u64> { Ok(pricer.fee(TransactionFee::new(cycles)?)?.as_u64()) };
@@ -649,7 +661,7 @@ async fn sponsored_burn_uses_the_installed_xusdc_fee_schedule() -> Result<()> {
 #[tokio::test]
 async fn priced_xusdc_note_requires_complete_sponsorship() -> Result<()> {
     let account =
-        build_network_faucet_account(priced_components()?, fee_parameters(), fee_asset_id())?;
+        build_network_faucet_account(priced_components()?, fee_faucet_id(), xusdc_fee_policy()?)?;
     let required = scheduled_fee_amount(&account, XReserveSetAttesterNote::script_root())?.as_u64();
     assert!(required > 0);
     for sponsored_amount in [None, Some(required - 1)] {

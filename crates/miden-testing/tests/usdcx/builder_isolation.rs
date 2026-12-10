@@ -23,8 +23,8 @@ fn builder_with_holders(
         .pauser_holders(vec![pauser])
         .unpauser_holders(vec![unpauser])
         .blocklist_manager_holders(vec![blk_manager])
-        .fee_parameters(test_fee_parameters())
-        .fee_asset_id(test_fee_asset_id())
+        .fee_faucet_id(test_fee_faucet_id())
+        .fee_policy(test_zero_fee_policy())
         .domain(TEST_DOMAIN)
         .build()
         .context("the fixed-identity USDCx faucet builds")
@@ -112,8 +112,8 @@ fn build_seeds_every_member_of_a_multi_holder_role() -> Result<()> {
         pausers.to_vec(),
         vec![test_account_id(3)],
         vec![test_account_id(4)],
-        test_fee_parameters(),
-        test_fee_asset_id(),
+        test_fee_faucet_id(),
+        test_zero_fee_policy(),
         TEST_DOMAIN,
     )
     .context("a two-pauser composition must build")?;
@@ -140,8 +140,8 @@ fn build_accepts_an_empty_operational_role() -> Result<()> {
         .pauser_holders(Vec::new())
         .unpauser_holders(vec![test_account_id(3)])
         .blocklist_manager_holders(vec![test_account_id(4)])
-        .fee_parameters(test_fee_parameters())
-        .fee_asset_id(test_fee_asset_id())
+        .fee_faucet_id(test_fee_faucet_id())
+        .fee_policy(test_zero_fee_policy())
         .domain(TEST_DOMAIN)
         .build()
         .context("an empty DOM_PAUSER role must construct")?
@@ -160,8 +160,8 @@ fn build_rejects_a_duplicate_role_member() -> Result<()> {
         .pauser_holders(vec![test_account_id(2), test_account_id(2)])
         .unpauser_holders(vec![test_account_id(3)])
         .blocklist_manager_holders(vec![test_account_id(4)])
-        .fee_parameters(test_fee_parameters())
-        .fee_asset_id(test_fee_asset_id())
+        .fee_faucet_id(test_fee_faucet_id())
+        .fee_policy(test_zero_fee_policy())
         .domain(TEST_DOMAIN)
         .build()
         .expect_err("a duplicated role member must be rejected");
@@ -185,8 +185,8 @@ fn build_rejects_a_secondary_pauser_colliding_with_another_role() -> Result<()> 
         .pauser_holders(vec![test_account_id(2), test_account_id(3)])
         .unpauser_holders(vec![test_account_id(3)])
         .blocklist_manager_holders(vec![test_account_id(4)])
-        .fee_parameters(test_fee_parameters())
-        .fee_asset_id(test_fee_asset_id())
+        .fee_faucet_id(test_fee_faucet_id())
+        .fee_policy(test_zero_fee_policy())
         .domain(TEST_DOMAIN)
         .build()
         .context("the two-pauser builder constructs")?
