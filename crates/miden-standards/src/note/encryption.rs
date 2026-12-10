@@ -52,10 +52,11 @@ use super::P2idNoteStorage;
 // CONSTANTS
 // ================================================================================================
 
-/// Maximum batch size accepted by the P2ID encryption sender and verifier.
+/// Maximum batch size accepted by the P2ID encryption sender, verifier, and program.
 ///
-/// The pinned proof program accepts up to eight notes.
-pub const MAX_NOTES_PER_BATCH: usize = 2;
+/// A batch of this many notes, each with the maximum number of assets, proves at the protocol's
+/// minimum conjectured security level.
+pub const MAX_NOTES_PER_BATCH: usize = 8;
 
 /// Wire identifier (format version, profile ID) for the v1 P2ID encryption format.
 /// After release, assign a new pair if the encoding, note script root, proof program root,

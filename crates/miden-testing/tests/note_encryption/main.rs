@@ -53,8 +53,6 @@ use miden_tx::note_encryption::{
 use rand::SeedableRng;
 use rand_chacha::ChaCha20Rng;
 
-const PROGRAM_MAX_NOTES: usize = 8; // MAX_NOTES in the P2ID encryption program.
-
 #[test]
 fn prove_private_p2id_note_round_trip() {
     // The recipient publishes the sealing key in their address and keeps the secret key.
@@ -340,11 +338,20 @@ fn prove_maximum_batch() {
     let max_assets = NoteAssets::MAX_NUM_ASSETS as u8;
     let mut assets = fungible_assets(1..max_assets);
     assets.push(NonFungibleAsset::mock(b"collectible"));
-    let first = p2id_note(assets.clone());
-    assets.reverse();
-    let target = first.target();
-    let notes = [first, p2id_note(assets)].map(Note::from);
-    assert_eq!(notes.len(), MAX_NOTES_PER_BATCH);
+    // The notes share the assets and differ in their serial numbers.
+    let target = ACCOUNT_ID_REGULAR_PRIVATE_ACCOUNT_UPDATABLE_CODE.try_into().unwrap();
+    let mut rng = ChaCha20Rng::from_seed([5; 32]);
+    let notes: [Note; MAX_NOTES_PER_BATCH] = std::array::from_fn(|_| {
+        P2idNote::builder()
+            .sender(ACCOUNT_ID_SENDER.try_into().unwrap())
+            .target(target)
+            .generate_serial_number(&mut rng)
+            .note_type(NoteType::Private)
+            .assets(assets.clone())
+            .build()
+            .unwrap()
+            .into()
+    });
     let secret = secret_key(7);
     let key = secret.public_key();
     let address = address_with_sealing_key(target, key);
@@ -366,12 +373,12 @@ fn prove_maximum_batch() {
 fn program_encrypts_a_full_batch() {
     // Mix short and long notes to exercise buffer reuse.
     let max_assets = NoteAssets::MAX_NUM_ASSETS as u8;
-    let asset_counts: [u8; PROGRAM_MAX_NOTES] =
+    let asset_counts: [u8; MAX_NOTES_PER_BATCH] =
         [1, max_assets, 2, max_assets - 1, 3, max_assets - 2, 4, max_assets - 3];
     let senders = [ACCOUNT_ID_SENDER, ACCOUNT_ID_PRIVATE_SENDER].map(|id| id.try_into().unwrap());
     let target = ACCOUNT_ID_REGULAR_PRIVATE_ACCOUNT_UPDATABLE_CODE.try_into().unwrap();
     let mut rng = ChaCha20Rng::from_seed([42; 32]);
-    let notes: [Note; PROGRAM_MAX_NOTES] = std::array::from_fn(|i| {
+    let notes: [Note; MAX_NOTES_PER_BATCH] = std::array::from_fn(|i| {
         P2idNote::builder()
             .sender(senders[i % senders.len()])
             .target(target)
@@ -429,7 +436,7 @@ fn rust_and_program_enforce_their_batch_limits() {
     // Supply no advice to check that the program rejects invalid counts before reading it.
     for (count, error) in [
         (0, "empty encryption batch"),
-        (PROGRAM_MAX_NOTES + 1, "too many notes in encryption batch"),
+        (MAX_NOTES_PER_BATCH + 1, "too many notes in encryption batch"),
     ] {
         let inputs = StackInputs::new(&[Felt::from_u32(count as u32)]).unwrap();
         let result = Processor::new(program())
