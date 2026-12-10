@@ -167,6 +167,10 @@ fn submitted_transaction_logs_and_headers_roundtrip(#[case] account_type: Accoun
     .unwrap();
     let bytes = proto::transaction::ProvenTransaction::from(&tx).encode_to_vec();
     let message = proto::transaction::ProvenTransaction::decode(bytes.as_slice()).unwrap();
+    // The logs are required for every account type and cannot be omitted.
+    let mut without_logs = message.clone();
+    without_logs.logs = None;
+    assert!(without_logs.decode_fields().is_err());
     assert_eq!(message.decode_fields().unwrap().build_unchecked().unwrap(), tx);
     let header = TransactionHeader::from(&tx);
     let header_bytes = proto::transaction::TransactionHeader::from(&header).encode_to_vec();
