@@ -1,9 +1,8 @@
 //! Build-time assembly of the shipped xUSDC MASM.
 //!
 //! Assembles:
-//! - `asm/xreserve/` into a package,
-//! - `asm/components/` into account components,
-//! - `asm/notes/` into note scripts.
+//! - `asm/xreserve/` into the library package, including the note scripts,
+//! - `asm/components/` into account components.
 //!
 //! It also extracts the MASM error constants into `$OUT_DIR/xreserve_errors.rs`.
 
@@ -35,7 +34,6 @@ use miden_standards::StandardsLib;
 const ASM_DIR: &str = "asm";
 const ASM_XRESERVE_DIR: &str = "xreserve";
 const ASM_COMPONENTS_DIR: &str = "components";
-const ASM_NOTES_DIR: &str = "notes";
 const ASSETS_DIR: &str = "assets";
 
 const XRESERVE_ERRORS_RS_FILE: &str = "xreserve_errors.rs";
@@ -73,8 +71,8 @@ fn main() -> Result<()> {
 
     let mut registry = build_registry()?;
 
-    // The library is assembled first and seeded into the registry: both workspaces below declare it
-    // as a dependency.
+    // The library is assembled first and seeded into the registry: the components workspace below
+    // declares it as a dependency.
     let usdcx_lib = assemble_project(
         source_dir.join(ASM_XRESERVE_DIR).join(PROJECT_MANIFEST),
         ProjectTargetSelector::Library,
@@ -86,17 +84,13 @@ fn main() -> Result<()> {
 
     // Each package is written to a file named after itself (e.g. `xreserve-faucet-extension.masp`),
     // so the package name is the include path the Rust side uses.
-    for workspace_dir in [ASM_COMPONENTS_DIR, ASM_NOTES_DIR] {
-        assemble_workspace(
-            source_dir.join(workspace_dir).join(PROJECT_MANIFEST),
-            &mut registry,
-            &target_dir.join(workspace_dir),
-            skip_assembly,
-            |metadata| {
-                Ok(AccountComponentMetadata::from_toml(metadata).into_diagnostic()?.to_bytes())
-            },
-        )?;
-    }
+    assemble_workspace(
+        source_dir.join(ASM_COMPONENTS_DIR).join(PROJECT_MANIFEST),
+        &mut registry,
+        &target_dir.join(ASM_COMPONENTS_DIR),
+        skip_assembly,
+        |metadata| Ok(AccountComponentMetadata::from_toml(metadata).into_diagnostic()?.to_bytes()),
+    )?;
 
     generate_error_constants(&source_dir, &build_dir)
 }

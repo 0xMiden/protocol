@@ -5,4 +5,5 @@ pub mod deposit_intent
 pub mod domain_config
 pub mod mint_intent
 pub mod mint_policy
+pub mod notes
 pub mod packed_mem
