@@ -3,20 +3,31 @@
 //! The sender encrypts each note's details to its recipient and produces one proof for a batch
 //! of up to [`MAX_NOTES_PER_BATCH`] notes. The note transport service uses
 //! [`verify_note_encryption_batch`] to check that each received envelope encrypts the details
-//! committed to by the corresponding note header under the expected recipient key. The recipient
-//! uses [`decrypt_note`] to recover those details.
+//! committed to by the corresponding note header. The recipient uses [`decrypt_note`] to recover
+//! those details.
+//!
+//! The sender derives each encryption key and nonce from a key agreement with the recipient's key
+//! and supplies them to the program. The program does not check that derivation. The proof
+//! therefore shows that an envelope encrypts the note's details under some key, not that the
+//! recipient can decrypt it.
 //!
 //! The program takes the number of notes as public input. Its public output is a hash of the
-//! ordered list of (note ID, key commitment, envelope commitment) triples. The verifier derives
-//! each note ID from the [`NoteHeader`], which contains public metadata and a commitment to the
-//! note details. It computes the other commitments from the expected key and received envelope.
-//! The transport service also checks note inclusion and authenticates the keys.
+//! ordered list of (note ID, envelope commitment) pairs. The verifier derives each note ID from
+//! the [`NoteHeader`], which contains public metadata and a commitment to the note details. It
+//! computes each envelope commitment from the received envelope. The transport service also checks
+//! note inclusion.
 
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
-use miden_crypto::ecdh::ecgfp5::{PublicKey, SecretKey};
+use miden_crypto::ecdh::ecgfp5::{PublicKey, SecretKey, SharedSecret};
 use miden_crypto::hash::eidos::Eidos;
+use miden_crypto::hash::eidos::domains::{
+    ECGFP5_SEAL_CONTEXT,
+    ECGFP5_SEAL_EXTRACT,
+    ECGFP5_SEAL_KEY,
+    ECGFP5_SEAL_NONCE,
+};
 use miden_crypto::ies::SealedMessage;
 use miden_crypto::ies::ecgfp5_eidos::{self, Envelope};
 use miden_protocol::asset::Asset;
@@ -64,7 +75,7 @@ const MAX_WIRE_LEN: usize = 2 + 1 + 1 + 40 + 2 + 1 + 16 + 8 * MAX_PLAINTEXT_LEN;
 /// Encrypted note details in the v1 P2ID transport format.
 ///
 /// Construction and decoding check the envelope's format and length. Call
-/// [`verify_note_encryption`] to verify that it encrypts the expected note under the expected key.
+/// [`verify_note_encryption`] to verify that it encrypts the expected note.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EncryptedNote {
     envelope: Envelope,
@@ -124,25 +135,29 @@ impl Serializable for EncryptedNote {
 // VERIFICATION
 // ================================================================================================
 
-/// Verifies that the received envelope encrypts the details committed to by the header under
-/// the supplied recipient key. The caller checks header inclusion and supplies the expected key.
-/// See [`verify_note_encryption_batch`] for the proof requirements.
+/// Verifies that the received envelope encrypts, under some key, the details committed to by the
+/// header. The caller checks header inclusion. See [`verify_note_encryption_batch`] for the proof
+/// requirements.
 pub fn verify_note_encryption(
     header: &NoteHeader,
-    key: PublicKey,
     encrypted_note: &EncryptedNote,
     proof: &ExecutionProof,
 ) -> Result<(), NoteEncryptionError> {
-    verify_note_encryption_batch(&[(header, key, encrypted_note)], proof)
+    verify_note_encryption_batch(&[(header, encrypted_note)], proof)
 }
 
-/// Verifies one proof for an ordered batch of headers, expected recipient keys, and received
-/// envelopes. The caller checks each header's inclusion and authenticates each recipient key.
+/// Verifies one proof for an ordered batch of headers and received envelopes. For each pair,
+/// the proof shows that the envelope encrypts the note details committed to by its header.
+/// The caller checks each header's inclusion.
+///
+/// For each note, the sender supplies the encryption key and nonce as advice. The program does
+/// not check their derivation, so a valid proof alone does not establish that the recipient can
+/// decrypt the envelope.
 ///
 /// The proof must use the protocol's transcript hash, contain no precompile work, and meet the
 /// protocol's minimum conjectured security level.
 pub fn verify_note_encryption_batch(
-    entries: &[(&NoteHeader, PublicKey, &EncryptedNote)],
+    entries: &[(&NoteHeader, &EncryptedNote)],
     proof: &ExecutionProof,
 ) -> Result<(), NoteEncryptionError> {
     if proof.has_precompiles() {
@@ -167,9 +182,8 @@ pub fn decrypt_note(
 ) -> Result<NoteDetails, NoteEncryptionError> {
     check_header(header)?;
     let [version, profile] = P2ID_V1_HEADER.map(Felt::from);
-    let [n0, n1, n2, n3] = header.id().as_word().into_elements();
     let plaintext =
-        ecgfp5_eidos::open(key, &[n0, n1, n2, n3, version, profile], &encrypted_note.envelope)
+        ecgfp5_eidos::open(key, &encryption_context(header.id()), &encrypted_note.envelope)
             .map_err(|_| NoteEncryptionError::Authentication)?;
     // The checked length fixes the split. The encrypted header must agree with that layout.
     let (fields, body) = plaintext.split_at(Word::NUM_ELEMENTS);
@@ -211,18 +225,16 @@ pub fn decrypt_note(
 
 include!("encryption/p2id_v1_program_identity.rs");
 
-/// Builds the claim for the v1 P2ID program from the expected headers and keys and the envelopes.
-/// The output commits to the note ID, key commitment, and envelope commitment for each note
-/// in submission order.
+/// Builds the claim for the v1 P2ID program from the expected headers and the envelopes.
+/// The output commits to the note ID and envelope commitment for each note in submission order.
 pub fn p2id_batch_claim(
-    entries: &[(&NoteHeader, PublicKey, &EncryptedNote)],
+    entries: &[(&NoteHeader, &EncryptedNote)],
 ) -> Result<ExecutionClaim, NoteEncryptionError> {
-    let inputs = public_inputs(entries.iter().map(|(header, ..)| header.id()))?;
-    let mut batch_elements = Vec::with_capacity(entries.len() * 3 * Word::NUM_ELEMENTS);
-    for &(header, key, encrypted_note) in entries {
+    let inputs = public_inputs(entries.iter().map(|(header, _)| header.id()))?;
+    let mut batch_elements = Vec::with_capacity(entries.len() * 2 * Word::NUM_ELEMENTS);
+    for &(header, encrypted_note) in entries {
         check_header(header)?;
         batch_elements.extend(header.id().as_word());
-        batch_elements.extend(key.to_commitment());
         batch_elements.extend(encrypted_note.envelope.to_commitment());
     }
     let batch_commitment =
@@ -267,20 +279,31 @@ pub fn program() -> &'static Program {
     &P2ID_V1_PROGRAM
 }
 
-/// Encodes one P2ID note for the advice stack of [`program`].
+/// Builds the private advice that [`program`] uses to encrypt one P2ID note.
 ///
-/// The caller supplies a note with the P2ID storage layout (target account ID suffix and prefix).
-/// This function serializes the note ID, key commitment, asset count, serial number, assets,
-/// storage, and metadata commitment in the order the program reads them.
-pub fn p2id_note_advice(note: &Note, key: PublicKey) -> Vec<Felt> {
+/// Supply a note with P2ID storage (target account ID suffix and prefix) and a fresh ephemeral
+/// secret key for each note. This function derives the encryption key and nonce using the
+/// ephemeral secret key and the recipient's public key.
+///
+/// The advice contains, in order, the note ID, asset count, serial number, assets, P2ID storage,
+/// metadata commitment, encryption key, nonce, and ephemeral public key.
+pub fn p2id_note_advice(note: &Note, recipient: PublicKey, ephemeral: &SecretKey) -> Vec<Felt> {
+    let note_id = note.id();
+    let ephemeral_key = ephemeral.public_key();
+    let shared = ephemeral.diffie_hellman(&recipient);
+    let (encryption_key, nonce) =
+        derive_key_nonce(&shared, ephemeral_key, recipient, &encryption_context(note_id));
+
     let mut advice = Vec::new();
-    advice.extend(note.id().as_word());
-    advice.extend(key.to_commitment());
+    advice.extend(note_id.as_word());
     advice.push(Felt::from_u32(note.assets().num_assets() as u32));
     advice.extend(note.recipient().serial_num());
     advice.extend(note.assets().to_elements());
     advice.extend(note.recipient().storage().items());
     advice.extend(note.metadata().to_commitment());
+    advice.extend(encryption_key);
+    advice.extend(nonce);
+    advice.extend(ephemeral_key.to_elements());
     advice
 }
 
@@ -292,6 +315,44 @@ fn check_header(header: &NoteHeader) -> Result<(), NoteEncryptionError> {
         return Err(NoteEncryptionError::PublicNote);
     }
     Ok(())
+}
+
+/// Key derivation hashes this context. The envelope authenticates the same elements as
+/// associated data.
+fn encryption_context(note_id: NoteId) -> [Felt; 6] {
+    let [version, profile] = P2ID_V1_HEADER.map(Felt::from);
+    let [n0, n1, n2, n3] = note_id.as_word().into_elements();
+    [n0, n1, n2, n3, version, profile]
+}
+
+/// Derives the key and nonce as in [`ecgfp5_eidos::seal_with_scalar`]. The recipient repeats this
+/// derivation in [`ecgfp5_eidos::open`] using the same shared point and encryption context.
+fn derive_key_nonce(
+    shared: &SharedSecret,
+    ephemeral: PublicKey,
+    recipient: PublicKey,
+    context: &[Felt],
+) -> (Word, Word) {
+    // TODO: call the derivation of `ecgfp5_eidos` once miden-crypto exports it.
+
+    // Extract from enc8(S) || enc8(R) || enc8(Q): three five-Felt points, each padded to eight.
+    let mut extraction = [Felt::ZERO; 24];
+    extraction[..5].copy_from_slice(&shared.to_elements());
+    extraction[8..13].copy_from_slice(&ephemeral.to_elements());
+    extraction[16..21].copy_from_slice(&recipient.to_elements());
+
+    // Expand prk || context_digest under separate key and nonce domains.
+    let mut expansion = [Felt::ZERO; 8];
+    expansion[..4].copy_from_slice(
+        Eidos::hash_elements_in_domain(&extraction, ECGFP5_SEAL_EXTRACT).as_elements(),
+    );
+    expansion[4..].copy_from_slice(
+        Eidos::hash_elements_in_domain(context, ECGFP5_SEAL_CONTEXT).as_elements(),
+    );
+    (
+        Eidos::hash_elements_in_domain(&expansion, ECGFP5_SEAL_KEY),
+        Eidos::hash_elements_in_domain(&expansion, ECGFP5_SEAL_NONCE),
+    )
 }
 
 // NOTE ENCRYPTION ERROR

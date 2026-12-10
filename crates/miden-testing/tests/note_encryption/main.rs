@@ -1,8 +1,9 @@
 //! Exercises private P2ID note encryption from proof generation through recipient recovery.
 
+use std::collections::HashSet;
+
 use miden_core::mast::error_code_from_msg;
 use miden_core_lib::CoreLibrary;
-use miden_core_lib::handlers::ecgfp5_eidos::Ecgfp5SealHandler;
 use miden_crypto::ecdh::ecgfp5::{PublicKey, SecretKey};
 use miden_crypto::ies::SealingKey;
 use miden_crypto::ies::ecgfp5_eidos::Envelope;
@@ -71,7 +72,7 @@ fn prove_private_p2id_note_round_trip() {
 
     // The note transport service verifies the encryption proof before storing the encrypted note.
     let received_note = EncryptedNote::read_from_bytes(&bytes).unwrap();
-    verify_note_encryption(header, recipient_key, &received_note, &proof).unwrap();
+    verify_note_encryption(header, &received_note, &proof).unwrap();
 
     // The recipient uses the secret key to recover the original note details.
     let details = decrypt_note(header, &recipient_secret, &received_note).unwrap();
@@ -117,27 +118,15 @@ fn address_with_sealing_key(target: AccountId, key: PublicKey) -> Address {
     )
 }
 
-fn sealing_host(key: PublicKey) -> DefaultHost {
+fn execute_program(note_count: u32, advice: Vec<Felt>) -> Result<ExecutionOutput, ExecutionError> {
     let mut host = DefaultHost::default().with_library(&CoreLibrary::default()).unwrap();
     host.load_library(ProtocolLib::default().mast_forest()).unwrap();
-    let sealing = Ecgfp5SealHandler::new(ChaCha20Rng::from_seed([42; 32])).with_public_key(key);
-    for (event, handler) in sealing.handlers() {
-        host.register_handler(event, handler).unwrap();
-    }
-    host
-}
-
-fn execute_program(
-    note_count: u32,
-    key: PublicKey,
-    advice: Vec<Felt>,
-) -> Result<ExecutionOutput, ExecutionError> {
     let inputs = StackInputs::new(&[Felt::from_u32(note_count)]).unwrap();
     Processor::new(program())
         .with_stack_inputs(inputs)
         .with_advice(AdviceInputs::default().with_stack(advice.into()))
         .execute()
-        .run_sync(&mut sealing_host(key))
+        .run_sync(&mut host)
 }
 
 fn assert_rejected(result: Result<ExecutionOutput, ExecutionError>, message: &str) {
@@ -189,12 +178,14 @@ fn sender_rejects_unsupported_scripts_and_invalid_addresses() {
 fn rejects_incorrect_openings_and_asset_counts() {
     let key = secret_key(7).public_key();
     let note = Note::from(p2id_note(fungible_assets(1..=2)));
-    let advice = p2id_note_advice(&note, key);
-    // The note ID and key commitment precede the asset count and serial number.
-    let num_assets = 2 * Word::NUM_ELEMENTS;
+    let advice = p2id_note_advice(&note, key, &secret_key(11));
+    // The note ID precedes the asset count and serial number.
+    let num_assets = Word::NUM_ELEMENTS;
     let serial_num = num_assets + 1;
-    let first_asset_value = serial_num + DoubleWord::NUM_ELEMENTS;
-    let target_suffix = advice.len() - Word::NUM_ELEMENTS - P2idNote::NUM_STORAGE_ITEMS;
+    let assets_start = serial_num + Word::NUM_ELEMENTS;
+    let first_asset_value = assets_start + Word::NUM_ELEMENTS;
+    let target_suffix = assets_start + note.assets().num_assets() * DoubleWord::NUM_ELEMENTS;
+    let metadata_commitment = target_suffix + P2idNote::NUM_STORAGE_ITEMS;
 
     // Change the serial number, an asset value, the target, and the metadata commitment.
     // Adding 256 to the suffix preserves the account ID's structure.
@@ -202,11 +193,11 @@ fn rejects_incorrect_openings_and_asset_counts() {
         (serial_num, 1),
         (first_asset_value, 1),
         (target_suffix, 256),
-        (advice.len() - 1, 1),
+        (metadata_commitment, 1),
     ] {
         let mut changed = advice.clone();
         changed[index] += Felt::from_u32(delta);
-        assert_rejected(execute_program(1, key, changed), "plaintext does not open the note ID");
+        assert_rejected(execute_program(1, changed), "plaintext does not open the note ID");
     }
 
     for (count, message) in [
@@ -219,13 +210,14 @@ fn rejects_incorrect_openings_and_asset_counts() {
     ] {
         let mut changed = advice.clone();
         changed[num_assets] = count;
-        assert_rejected(execute_program(1, key, changed), message);
+        assert_rejected(execute_program(1, changed), message);
     }
 }
 
 #[test]
 fn validates_the_p2id_target_like_the_rust_decoder() {
-    let key = secret_key(7);
+    let key = secret_key(7).public_key();
+    let ephemeral = secret_key(11);
     let base = p2id_note(fungible_assets([1]));
     let target = base.target();
     let base = Note::from(base);
@@ -258,17 +250,17 @@ fn validates_the_p2id_target_like_the_rust_decoder() {
             NoteStorage::new(storage.to_vec()).unwrap(),
         );
         let note = Note::new(base.assets().clone(), *base.metadata().partial_metadata(), recipient);
-        let advice = p2id_note_advice(&note, key.public_key());
+        let advice = p2id_note_advice(&note, key, &ephemeral);
         if let Some(message) = error {
-            assert_rejected(execute_program(1, key.public_key(), advice), message);
+            assert_rejected(execute_program(1, advice), message);
         } else {
-            execute_program(1, key.public_key(), advice).unwrap();
+            execute_program(1, advice).unwrap();
         }
     }
 }
 
 #[test]
-fn prove_batch_binds_order_keys_and_received_envelopes() {
+fn prove_batch_binds_order_and_received_envelopes() {
     let a = p2id_note(fungible_assets(1..=NoteAssets::MAX_NUM_ASSETS as u8));
     let b = P2idNote::builder()
         .sender(a.sender())
@@ -289,7 +281,7 @@ fn prove_batch_binds_order_keys_and_received_envelopes() {
     let (encrypted_notes, proof) =
         encrypt_and_prove_batch(&[(&a, &addresses[0]), (&b, &addresses[1])], rng).unwrap();
     let [ea, eb]: [EncryptedNote; 2] = encrypted_notes.try_into().unwrap();
-    let entries = [(a.header(), keys[0], &ea), (b.header(), keys[1], &eb)];
+    let entries = [(a.header(), &ea), (b.header(), &eb)];
     verify_note_encryption_batch(&entries, &proof).unwrap();
     for (note, secret, encrypted_note) in [(&a, &sk_a, &ea), (&b, &sk_b, &eb)] {
         assert_eq!(&decrypt_note(note.header(), secret, encrypted_note).unwrap(), note.details());
@@ -311,7 +303,7 @@ fn prove_batch_binds_order_keys_and_received_envelopes() {
         Err(NoteEncryptionError::DuplicateNote)
     ));
     let other_note = Note::from(p2id_note(fungible_assets([2])));
-    // Change one ciphertext limb while holding the header, key, and rest of the envelope fixed.
+    // Change one ciphertext limb while holding the header and rest of the envelope fixed.
     let mut elements = ea.envelope().to_elements();
     let first_ciphertext_limb = elements.len() - ea.envelope().ciphertext().len();
     elements[first_ciphertext_limb] =
@@ -324,10 +316,9 @@ fn prove_batch_binds_order_keys_and_received_envelopes() {
     ));
     for changed in [
         [entries[1], entries[0]],
-        [(a.header(), keys[1], &ea), (b.header(), keys[0], &eb)],
-        [(a.header(), keys[0], &eb), (b.header(), keys[1], &ea)],
-        [(other_note.header(), keys[0], &ea), entries[1]],
-        [(a.header(), keys[0], &changed_ciphertext), entries[1]],
+        [(a.header(), &eb), (b.header(), &ea)],
+        [(other_note.header(), &ea), entries[1]],
+        [(a.header(), &changed_ciphertext), entries[1]],
     ] {
         assert!(matches!(
             verify_note_encryption_batch(&changed, &proof),
@@ -345,7 +336,7 @@ fn prove_and_reject_wrong_program() {
         miden_crypto::ies::ecgfp5_eidos::seal_with_scalar(&key, &[Felt::ZERO; 18], &[], &secret)
             .unwrap();
     let encrypted = EncryptedNote::try_from(envelope).unwrap();
-    let entries = [(note.header(), key, &encrypted)];
+    let entries = [(note.header(), &encrypted)];
 
     // Give the other program the same kernel and public stacks to isolate its program root.
     let expected = p2id_batch_claim(&entries).unwrap();
@@ -371,7 +362,7 @@ fn prove_and_reject_wrong_program() {
 }
 
 #[test]
-fn prove_maximum_batch_with_one_recipient_key() {
+fn prove_maximum_batch() {
     let max_assets = NoteAssets::MAX_NUM_ASSETS as u8;
     let mut assets = fungible_assets(1..max_assets);
     assets.push(NonFungibleAsset::mock(b"collectible"));
@@ -391,10 +382,14 @@ fn prove_maximum_batch_with_one_recipient_key() {
     for (note, encrypted_note) in notes.iter().zip(&encrypted_notes) {
         assert_eq!(&decrypt_note(note.header(), &secret, encrypted_note).unwrap(), note.details());
     }
+    // Each note's key agreement uses its own ephemeral key.
+    let ephemeral_keys: HashSet<_> =
+        encrypted_notes.iter().map(|note| note.envelope().ephemeral_key()).collect();
+    assert_eq!(ephemeral_keys.len(), notes.len());
 }
 
 #[test]
-fn program_seals_a_full_batch() {
+fn program_encrypts_a_full_batch() {
     // Mix short and long notes to exercise buffer reuse.
     let max_assets = NoteAssets::MAX_NUM_ASSETS as u8;
     let asset_counts: [u8; PROGRAM_MAX_NOTES] =
@@ -402,8 +397,13 @@ fn program_seals_a_full_batch() {
     let notes = asset_counts.map(|count| Note::from(p2id_note(fungible_assets(1..=count))));
     let secret = secret_key(7);
     let key = secret.public_key();
-    let advice = notes.iter().flat_map(|note| p2id_note_advice(note, key)).collect();
-    let output = execute_program(notes.len() as u32, key, advice).unwrap();
+    // Each note uses its own ephemeral key.
+    let advice = notes
+        .iter()
+        .zip(11..)
+        .flat_map(|(note, scalar)| p2id_note_advice(note, key, &secret_key(scalar)))
+        .collect();
+    let output = execute_program(notes.len() as u32, advice).unwrap();
 
     let batch_commitment = output.stack.get_word(0).unwrap();
     assert_eq!(output.stack, StackOutputs::new(batch_commitment.as_elements()).unwrap());
@@ -412,15 +412,14 @@ fn program_seals_a_full_batch() {
         Hasher::hash_elements_in_domain(entries, P2ID_ENCRYPTION_BATCH),
         batch_commitment
     );
-    let (entries, remainder) = entries.as_chunks::<{ 3 * Word::NUM_ELEMENTS }>();
+    let (entries, remainder) = entries.as_chunks::<{ DoubleWord::NUM_ELEMENTS }>();
     assert!(remainder.is_empty());
     assert_eq!(entries.len(), notes.len());
 
     for (entry, note) in entries.iter().zip(&notes) {
-        let (words, _) = entry.as_chunks::<{ Word::NUM_ELEMENTS }>();
-        let [note_id, key_commitment, envelope_commitment] = [0, 1, 2].map(|i| Word::new(words[i]));
+        let (note_id, envelope_commitment) =
+            DoubleWord::try_from(entry.as_slice()).unwrap().into_tuple();
         assert_eq!(note_id, note.id().as_word());
-        assert_eq!(key_commitment, key.to_commitment());
         let envelope = output.advice.get_mapped_values(&envelope_commitment).unwrap();
         let envelope = Envelope::from_elements(envelope).unwrap();
         assert_eq!(envelope.to_commitment(), envelope_commitment);

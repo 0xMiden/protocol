@@ -61,7 +61,7 @@ fn decrypt_sealed(note: &Note, plaintext: &[Felt]) -> Result<NoteDetails, NoteEn
 fn recipient_rejects_authenticated_details_for_another_note() {
     let note = note(NoteType::Private);
     let mut plaintext = encode_details(&note);
-    plaintext[Word::NUM_ELEMENTS] += Felt::ONE; // Different serial number, same sealing context.
+    plaintext[Word::NUM_ELEMENTS] += Felt::ONE; // Different serial number, same encryption context.
     assert!(matches!(
         decrypt_sealed(&note, &plaintext),
         Err(NoteEncryptionError::HeaderMismatch)
@@ -99,12 +99,11 @@ fn recipient_rejects_authenticated_invalid_plaintext() {
 #[test]
 fn claim_depends_on_each_envelope_field() {
     let note = note(NoteType::Private);
-    let key = secret_key().public_key();
     let envelope = seal_plaintext(note.header(), &encode_details(&note));
     let claim = |elements: &[Felt]| {
         let encrypted =
             EncryptedNote::try_from(Envelope::from_elements(elements).unwrap()).unwrap();
-        p2id_batch_claim(&[(note.header(), key, &encrypted)]).unwrap()
+        p2id_batch_claim(&[(note.header(), &encrypted)]).unwrap()
     };
     let elements = envelope.to_elements();
     let expected = claim(&elements);
@@ -132,7 +131,7 @@ fn verifier_rejects_precompile_work_and_other_transcript_hashes() {
     let note = note(NoteType::Private);
     let encrypted =
         EncryptedNote::try_from(seal_plaintext(note.header(), &encode_details(&note))).unwrap();
-    let entries = [(note.header(), secret_key().public_key(), &encrypted)];
+    let entries = [(note.header(), &encrypted)];
 
     let (compatibility, mut vm, precompile) = dummy_execution_proof().into_parts();
     vm.proof = StarkProof::new(Vec::new(), HashFunction::Blake3_256);
@@ -151,7 +150,7 @@ fn public_headers_are_rejected_by_claim_construction_and_decryption() {
     let encrypted =
         EncryptedNote::try_from(seal_plaintext(note.header(), &encode_details(&note))).unwrap();
     assert!(matches!(
-        p2id_batch_claim(&[(note.header(), secret_key().public_key(), &encrypted)]),
+        p2id_batch_claim(&[(note.header(), &encrypted)]),
         Err(NoteEncryptionError::PublicNote)
     ));
     assert!(matches!(

@@ -1,17 +1,16 @@
 //! Sender-side proving for private P2ID note transport.
 //!
 //! The production VM prover uses non-hiding trace commitments. Sharing an execution proof
-//! therefore carries no zero-knowledge guarantee for the note details or sealing secrets in
-//! its witness. Deployments that require those values to stay private need a zero-knowledge
-//! proving backend.
+//! therefore carries no zero-knowledge guarantee for the note details, encryption keys, or
+//! nonces in its witness. Deployments that require those values to stay private need a
+//! zero-knowledge proving backend.
 
 use alloc::vec::Vec;
 
 use miden_core_lib::CoreLibrary;
-use miden_core_lib::handlers::ecgfp5_eidos::Ecgfp5SealHandler;
 use miden_processor::{DefaultHost, ExecutionError, HostError, Processor, WitnessOutput};
 use miden_protocol::address::{Address, AddressId};
-use miden_protocol::crypto::ecdh::ecgfp5::PublicKey;
+use miden_protocol::crypto::ecdh::ecgfp5::{PublicKey, SecretKey};
 use miden_protocol::crypto::ies::SealingKey;
 use miden_protocol::crypto::ies::ecgfp5_eidos::Envelope;
 use miden_protocol::note::{Note, NoteType};
@@ -34,7 +33,7 @@ use thiserror::Error;
 pub fn encrypt_and_prove(
     note: &Note,
     address: &Address,
-    rng: impl CryptoRng + Send + Sync + 'static,
+    rng: impl CryptoRng,
 ) -> Result<(EncryptedNote, ExecutionProof), NoteEncryptionProverError> {
     let (mut encrypted_notes, proof) = encrypt_and_prove_batch(&[(note, address)], rng)?;
     Ok((encrypted_notes.pop().expect("one encrypted note"), proof))
@@ -48,23 +47,18 @@ pub fn encrypt_and_prove(
 /// an error reporting the observed and required security levels.
 pub fn encrypt_and_prove_batch(
     entries: &[(&Note, &Address)],
-    rng: impl CryptoRng + Send + Sync + 'static,
+    mut rng: impl CryptoRng,
 ) -> Result<(Vec<EncryptedNote>, ExecutionProof), NoteEncryptionProverError> {
     let inputs = encryption::public_inputs(entries.iter().map(|(note, _)| note.id()))?;
-    let mut keys = Vec::with_capacity(entries.len());
     let mut note_advice = Vec::new();
-    let mut seal_handler = Ecgfp5SealHandler::new(rng);
     for &(note, address) in entries {
-        let key = sealing_key(note, address)?;
-        keys.push(key);
-        seal_handler = seal_handler.with_public_key(key);
-        note_advice.extend(encryption::p2id_note_advice(note, key));
+        let recipient_key = sealing_key(note, address)?;
+        // Each note uses a fresh ephemeral key for the key agreement with its recipient's key.
+        let ephemeral = SecretKey::with_rng(&mut rng);
+        note_advice.extend(encryption::p2id_note_advice(note, recipient_key, &ephemeral));
     }
     let mut host = DefaultHost::default().with_library(&CoreLibrary::default())?;
     host.load_library(ProtocolLib::default().mast_forest())?;
-    for (event, handler) in seal_handler.handlers() {
-        host.register_handler(event, handler)?;
-    }
     let WitnessOutput { claim, witness, advice: output_advice } =
         Processor::new(encryption::program())
             .with_stack_inputs(inputs)
@@ -73,20 +67,19 @@ pub fn encrypt_and_prove_batch(
             .run_sync(&mut host)?;
 
     // The public batch commitment locates the ordered entries in the advice map. Each entry
-    // contains the note ID, key commitment, then the commitment used to look up its envelope.
+    // contains the note ID, then the commitment used to look up its envelope.
     let batch_commitment = claim.stack_outputs().get_word(0).expect("one public output word");
     let batch_elements = output_advice
         .get_mapped_values(&batch_commitment)
         .ok_or(NoteEncryptionProverError::InvalidEnvelope)?;
-    let (batch_entries, remainder) = batch_elements.as_chunks::<{ 3 * Word::NUM_ELEMENTS }>();
+    let (batch_entries, remainder) = batch_elements.as_chunks::<{ 2 * Word::NUM_ELEMENTS }>();
     if batch_entries.len() != entries.len() || !remainder.is_empty() {
         return Err(NoteEncryptionProverError::InvalidEnvelope);
     }
     let mut encrypted_notes = Vec::with_capacity(entries.len());
     for entry in batch_entries {
-        let envelope_commitment = Word::new(
-            entry[2 * Word::NUM_ELEMENTS..].try_into().expect("last word of a batch entry"),
-        );
+        let envelope_commitment =
+            Word::new(entry[Word::NUM_ELEMENTS..].try_into().expect("last word of a batch entry"));
         let envelope_elements = output_advice
             .get_mapped_values(&envelope_commitment)
             .ok_or(NoteEncryptionProverError::InvalidEnvelope)?;
@@ -98,12 +91,11 @@ pub fn encrypt_and_prove_batch(
         );
     }
 
-    // Check the claim using the requested headers and keys and the encrypted notes we will return.
+    // Check the claim using the requested headers and the encrypted notes we will return.
     let records: Vec<_> = entries
         .iter()
-        .zip(&keys)
         .zip(&encrypted_notes)
-        .map(|(((note, _), &key), encrypted_note)| (note.header(), key, encrypted_note))
+        .map(|((note, _), encrypted_note)| (note.header(), encrypted_note))
         .collect();
     if encryption::p2id_batch_claim(&records)? != claim {
         return Err(NoteEncryptionProverError::ClaimMismatch);
@@ -153,7 +145,7 @@ pub enum NoteEncryptionProverError {
     Execution(#[from] ExecutionError),
     #[error("invalid envelope exported by the encryption program")]
     InvalidEnvelope,
-    #[error("the execution claim does not match the requested notes, keys, and exported envelopes")]
+    #[error("the execution claim does not match the requested notes and exported envelopes")]
     ClaimMismatch,
     #[error("note encryption proof generation failed")]
     Proving(#[from] ProverError),

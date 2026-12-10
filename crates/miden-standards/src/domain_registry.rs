@@ -44,8 +44,8 @@ miden_crypto::eidos_domain_registry! {
                 version: DomainVersion::numbered(1),
                 encoding: FeltSequence,
                 description: "Ordered batch of encrypted P2ID notes.",
-                schema: "param0 = 12 * note count; param1 = param2 = 0; payload = ordered \
-                    triples of note ID, public key commitment, and envelope commitment",
+                schema: "param0 = 8 * note count; param1 = param2 = 0; payload = ordered \
+                    pairs of note ID and envelope commitment",
             }
         }
     }
