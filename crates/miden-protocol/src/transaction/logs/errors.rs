@@ -3,13 +3,13 @@ use super::{TransactionLog, TransactionLogs};
 // ERRORS
 // ================================================================================================
 
-/// Errors from validating transaction logs or their submitted data.
+/// Errors from validating transaction logs.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum TransactionLogError {
     #[error("public logs exceed their aggregate resource limits")]
     PublicLogsLimitExceeded,
-    #[error("public log entries do not match the ordered public transactions")]
+    #[error("public logs do not match the number of ordered transactions")]
     PublicLogsAssociationMismatch,
     #[error("public logs do not match the transaction commitments")]
     PublicLogsCommitmentMismatch,
@@ -31,7 +31,4 @@ pub enum TransactionLogError {
         max = TransactionLogs::MAX_NUM_WORDS
     )]
     TooManyTotalContentWords(usize),
-    /// Submitted transaction log visibility differs from the native account.
-    #[error("log data visibility does not match the native account")]
-    VisibilityMismatch,
 }

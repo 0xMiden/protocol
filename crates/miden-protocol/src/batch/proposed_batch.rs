@@ -16,9 +16,8 @@ use crate::transaction::{
     OutputNote,
     PartialBlockchain,
     ProvenTransaction,
-    PublicTransactionLogs,
     TransactionHeader,
-    TransactionLogDetails,
+    TransactionLogs,
     TransactionVerifier,
 };
 use crate::{MAX_ACCOUNTS_PER_BATCH, MAX_INPUT_NOTES_PER_BATCH, MAX_OUTPUT_NOTES_PER_BATCH};
@@ -137,12 +136,7 @@ impl ProposedBatch {
             return Err(ProposedBatchError::EmptyTransactionBatch);
         }
 
-        PublicTransactionLogs::check_num_content_words(transactions.iter().filter_map(|tx| {
-            match tx.log_details() {
-                TransactionLogDetails::Public(logs) => Some(logs),
-                TransactionLogDetails::Private(_) => None,
-            }
-        }))?;
+        TransactionLogs::check_aggregate_num_words(transactions.iter().map(|tx| tx.logs()))?;
 
         let mut transaction_set = BTreeSet::new();
         for tx in transactions.iter() {
