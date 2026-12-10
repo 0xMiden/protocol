@@ -12,6 +12,8 @@
 //! `xreserve::deposit_intent::rebuild`. What binds the two is the round trip, not a
 //! field-by-field comparison.
 
+use alloc::vec::Vec;
+
 use miden_protocol::Felt;
 use miden_protocol::account::AccountId;
 use miden_protocol::asset::AssetAmount;

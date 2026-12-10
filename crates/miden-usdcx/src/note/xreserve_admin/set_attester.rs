@@ -1,3 +1,5 @@
+use alloc::vec::Vec;
+
 use miden_protocol::account::AccountId;
 use miden_protocol::errors::NoteError;
 use miden_protocol::note::{Note, NoteScript, NoteScriptRoot};

@@ -1,6 +1,8 @@
 //! Benchmarked consumption costs for notes whose execution on the xUSDC faucet differs from the
 //! corresponding standard note.
 
+use alloc::vec::Vec;
+
 use miden_protocol::note::NoteScriptRoot;
 use miden_standards::note::P2idNote;
 use miden_standards::note::costs::{NoteConsumptionCost, NoteCost};

@@ -19,7 +19,7 @@
 //! unmapped setters. Rotating it is a grant to the incoming account then a revoke from the
 //! outgoing one, both through the standard role-action note.
 
-use std::collections::BTreeMap;
+use alloc::collections::BTreeMap;
 
 use miden_protocol::account::{AccountComponent, AccountProcedureRoot, RoleSymbol};
 use miden_standards::account::access::{Authority, PausableManager};

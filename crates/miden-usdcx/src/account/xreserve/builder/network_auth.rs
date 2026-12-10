@@ -1,6 +1,6 @@
 //! The faucet's note allowlist, transaction-script allowlist, and fee configuration.
 
-use std::collections::BTreeSet;
+use alloc::collections::BTreeSet;
 
 use miden_protocol::account::AccountId;
 use miden_protocol::note::NoteScriptRoot;

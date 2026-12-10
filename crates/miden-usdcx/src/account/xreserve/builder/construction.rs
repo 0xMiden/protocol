@@ -5,6 +5,8 @@
 //! composing the components vs. turning them into the deployable `Account` — live apart and each
 //! file stays within the Rust file-size ceiling.
 
+use alloc::vec::Vec;
+
 use miden_protocol::account::component::{AccountComponentCode, AccountComponentMetadata};
 use miden_protocol::account::{
     Account,

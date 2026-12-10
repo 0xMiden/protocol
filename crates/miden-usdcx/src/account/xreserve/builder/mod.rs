@@ -27,6 +27,9 @@
 //! The attester allowlist can be build-seeded the same way: the optional `attesters` input
 //! allowlists keys at composition time, so their attestations mint without a `set_attester` note.
 
+use alloc::collections::BTreeSet;
+use alloc::vec::Vec;
+
 use bon::bon;
 use miden_protocol::account::{AccountComponent, AccountId, RoleSymbol};
 use miden_protocol::asset::AssetAmount;
@@ -222,7 +225,7 @@ impl XReserveStablecoinBuilder {
             ("DOM_UNPAUSER", &unpauser_holders),
             ("BLK_MANAGER", &blocklist_manager_holders),
         ] {
-            let mut seen = std::collections::BTreeSet::new();
+            let mut seen = BTreeSet::new();
             if !members.iter().all(|member| seen.insert(member)) {
                 return Err(XReserveStablecoinBuilderError::DuplicateRoleMember { role });
             }
