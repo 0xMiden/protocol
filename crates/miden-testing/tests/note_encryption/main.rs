@@ -175,31 +175,7 @@ fn sender_rejects_unsupported_scripts_and_invalid_addresses() {
 }
 
 #[test]
-fn rejects_incorrect_openings_and_asset_counts() {
-    let key = secret_key(7).public_key();
-    let note = Note::from(p2id_note(fungible_assets(1..=2)));
-    let advice = p2id_note_advice(&note, key, &secret_key(11));
-    // The note ID precedes the asset count and serial number.
-    let num_assets = Word::NUM_ELEMENTS;
-    let serial_num = num_assets + 1;
-    let assets_start = serial_num + Word::NUM_ELEMENTS;
-    let first_asset_value = assets_start + Word::NUM_ELEMENTS;
-    let target_suffix = assets_start + note.assets().num_assets() * DoubleWord::NUM_ELEMENTS;
-    let metadata_commitment = target_suffix + P2idNote::NUM_STORAGE_ITEMS;
-
-    // Change the serial number, an asset value, the target, and the metadata commitment.
-    // Adding 256 to the suffix preserves the account ID's structure.
-    for (index, delta) in [
-        (serial_num, 1),
-        (first_asset_value, 1),
-        (target_suffix, 256),
-        (metadata_commitment, 1),
-    ] {
-        let mut changed = advice.clone();
-        changed[index] += Felt::from_u32(delta);
-        assert_rejected(execute_program(1, changed), "plaintext does not open the note ID");
-    }
-
+fn rejects_out_of_range_asset_counts() {
     for (count, message) in [
         (Felt::ZERO, "a P2ID note must contain at least one asset"),
         (
@@ -208,9 +184,7 @@ fn rejects_incorrect_openings_and_asset_counts() {
         ),
         (Felt::try_from(1u64 << 32).unwrap(), "number of assets must fit in a u32"),
     ] {
-        let mut changed = advice.clone();
-        changed[num_assets] = count;
-        assert_rejected(execute_program(1, changed), message);
+        assert_rejected(execute_program(1, vec![count]), message);
     }
 }
 
@@ -394,7 +368,20 @@ fn program_encrypts_a_full_batch() {
     let max_assets = NoteAssets::MAX_NUM_ASSETS as u8;
     let asset_counts: [u8; PROGRAM_MAX_NOTES] =
         [1, max_assets, 2, max_assets - 1, 3, max_assets - 2, 4, max_assets - 3];
-    let notes = asset_counts.map(|count| Note::from(p2id_note(fungible_assets(1..=count))));
+    let senders = [ACCOUNT_ID_SENDER, ACCOUNT_ID_PRIVATE_SENDER].map(|id| id.try_into().unwrap());
+    let target = ACCOUNT_ID_REGULAR_PRIVATE_ACCOUNT_UPDATABLE_CODE.try_into().unwrap();
+    let mut rng = ChaCha20Rng::from_seed([42; 32]);
+    let notes: [Note; PROGRAM_MAX_NOTES] = std::array::from_fn(|i| {
+        P2idNote::builder()
+            .sender(senders[i % senders.len()])
+            .target(target)
+            .generate_serial_number(&mut rng)
+            .note_type(NoteType::Private)
+            .assets(fungible_assets(1..=asset_counts[i]))
+            .build()
+            .unwrap()
+            .into()
+    });
     let secret = secret_key(7);
     let key = secret.public_key();
     // Each note uses its own ephemeral key.

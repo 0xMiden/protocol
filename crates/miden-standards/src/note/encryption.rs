@@ -285,17 +285,15 @@ pub fn program() -> &'static Program {
 /// secret key for each note. This function derives the encryption key and nonce using the
 /// ephemeral secret key and the recipient's public key.
 ///
-/// The advice contains, in order, the note ID, asset count, serial number, assets, P2ID storage,
-/// metadata commitment, encryption key, nonce, and ephemeral public key.
+/// The advice contains, in order, the asset count, serial number, assets, P2ID storage, metadata
+/// commitment, encryption key, nonce, and ephemeral public key.
 pub fn p2id_note_advice(note: &Note, recipient: PublicKey, ephemeral: &SecretKey) -> Vec<Felt> {
-    let note_id = note.id();
     let ephemeral_key = ephemeral.public_key();
     let shared = ephemeral.diffie_hellman(&recipient);
     let (encryption_key, nonce) =
-        derive_key_nonce(&shared, ephemeral_key, recipient, &encryption_context(note_id));
+        derive_key_nonce(&shared, ephemeral_key, recipient, &encryption_context(note.id()));
 
     let mut advice = Vec::new();
-    advice.extend(note_id.as_word());
     advice.push(Felt::from_u32(note.assets().num_assets() as u32));
     advice.extend(note.recipient().serial_num());
     advice.extend(note.assets().to_elements());

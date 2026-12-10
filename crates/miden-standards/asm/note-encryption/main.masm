@@ -1,8 +1,8 @@
-#! Encrypts a batch of private P2ID notes after checking their IDs.
+#! Encrypts a batch of private P2ID notes and commits to each note's ID and envelope.
 #!
-#! For each note, recompute its ID from the supplied details and metadata commitment. After
-#! checking the ID, encrypt those same details under an encryption key and nonce supplied through
-#! advice. The encryption context contains the note ID, format version, and profile.
+#! For each note, compute its ID from the supplied details and metadata commitment, and encrypt
+#! those same details under an encryption key and nonce supplied through advice. The encryption
+#! context contains the note ID, format version, and profile.
 #!
 #! The sender derives the encryption key and nonce outside this program, from a key agreement
 #! between an ephemeral key and the recipient's key. It also supplies the ephemeral public key
@@ -15,7 +15,7 @@
 #!
 #! BATCH_COMMITMENT hashes the ordered list of (note ID, envelope commitment) pairs. The sender
 #! reads the pairs from the advice map under BATCH_COMMITMENT and retrieves each envelope under
-#! its own commitment. The verifier rebuilds the batch commitment from the expected note IDs and
+#! its own commitment. The verifier rebuilds the batch commitment from the note headers and
 #! received envelopes.
 #!
 #! The transport service checks note inclusion. The transaction kernel validates the assets of
@@ -71,7 +71,7 @@ const MAX_NOTES = 8
 const ENTRY_LEN = 2 * WORD_NUM_ELEMENTS
 const ENTRIES_PTR = CIPHERTEXT_PTR + 2 * (PLAINTEXT_FIXED_LEN + ASSET_SIZE * MAX_ASSETS_PER_NOTE)
 
-# Writes the plaintext and returns the storage and asset commitments needed to check the note ID.
+# Writes the plaintext and returns the storage and asset commitments needed for the note ID.
 # Advice: [num_assets, SERIAL_NUM(4), ASSETS(8 * num_assets), target_suffix, target_prefix]
 # The format word is [version, profile, num_assets, storage_count].
 proc load_plaintext() -> (NoteStorageCommitment, NoteAssetsCommitment)
@@ -115,7 +115,7 @@ proc validate_target(target: AccountId)
     exec.account_id::validate_structure
 end
 
-# Recomputes the note ID from the plaintext and its public metadata commitment.
+# Computes the note ID from the plaintext and its public metadata commitment.
 # Advice: [METADATA_COMMITMENT(4)]
 proc compute_note_id(
     storage_commitment: NoteStorageCommitment,
@@ -138,7 +138,8 @@ proc compute_note_id(
     # => [NOTE_ID(4), ...]
 end
 
-# Encrypts the checked plaintext, writes the envelope, and exports it under its commitment.
+# Encrypts the plaintext with the computed note ID in the encryption context and exports the
+# envelope under its commitment.
 # Advice: [KEY(4), NONCE(4), R(5)]
 # The program copies the sender's ephemeral public key R into the header without checking the point.
 # The envelope commitment covers all five elements of R. The decoder checks that R is a canonical
@@ -172,19 +173,14 @@ proc encrypt_plaintext(note_id: NoteId) -> eidos::Digest
     movup.4 drop movup.4 drop
 end
 
-# Checks a note ID, encrypts its details, and writes the batch entry.
-# Advice: [EXPECTED_NOTE_ID(4), plaintext advice, METADATA_COMMITMENT(4), KEY(4), NONCE(4), R(5)]
+# Computes a note's ID, encrypts its details, and writes the batch entry.
+# Advice: [plaintext advice, METADATA_COMMITMENT(4), KEY(4), NONCE(4), R(5)]
 # load_plaintext consumes the plaintext advice in the order documented above.
 proc encrypt_note(entry_ptr: ptr<felt>) -> ptr<felt>
-    adv_pushw dup.4 mem_storew_le
-    # => [EXPECTED_NOTE_ID(4), entry_ptr, ...]
-
     exec.load_plaintext
     exec.compute_note_id
-    # => [COMPUTED_NOTE_ID(4), EXPECTED_NOTE_ID(4), entry_ptr, ...]
-
-    dupw.1 assert_eqw.err="plaintext does not open the note ID"
-    # => [EXPECTED_NOTE_ID(4), entry_ptr, ...]
+    dup.4 mem_storew_le
+    # => [NOTE_ID(4), entry_ptr, ...]
 
     exec.encrypt_plaintext
     # => [ENVELOPE_COMMITMENT(4), entry_ptr, ...]
