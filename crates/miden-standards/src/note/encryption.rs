@@ -37,15 +37,8 @@ use miden_protocol::note::{Note, NoteAssets, NoteDetails, NoteHeader, NoteId, No
 use miden_protocol::utils::serde::{ByteWriter, Deserializable, Serializable};
 use miden_protocol::utils::sync::LazyLock;
 use miden_protocol::vm::{ExecutionProof, Package, Program, StackInputs, StackOutputs};
-use miden_protocol::{
-    DoubleWord,
-    ExecutionProofVerifier,
-    Felt,
-    MIN_PROOF_SECURITY_LEVEL,
-    Word,
-    word,
-};
-use miden_verifier::{ExecutionClaim, KernelDescriptor, VerificationError};
+use miden_protocol::{DoubleWord, ExecutionProofVerifier, Felt, MIN_PROOF_SECURITY_LEVEL, Word};
+use miden_verifier::{ExecutionClaim, VerificationError};
 use thiserror::Error;
 
 use super::P2idNoteStorage;
@@ -242,9 +235,10 @@ impl EncryptedNoteBatch {
         verify_batch_proof(headers, &self.encrypted_notes, proof)
     }
 
-    /// Builds the claim for the v1 P2ID program from the note headers, in batch order, and the
-    /// envelopes. The output commits to the note ID and envelope commitment for each note in batch
-    /// order.
+    /// Builds the execution claim for the [embedded v1 P2ID program](program).
+    ///
+    /// Supply one header per encrypted note, in batch order. The public input is the note count.
+    /// The public output commits to the sequence of (note ID, envelope commitment) pairs.
     pub fn claim(&self, headers: &[&NoteHeader]) -> Result<ExecutionClaim, NoteEncryptionError> {
         batch_claim(headers, &self.encrypted_notes)
     }
@@ -252,8 +246,6 @@ impl EncryptedNoteBatch {
 
 // PROOF CLAIM AND PROGRAM INTERFACE
 // ================================================================================================
-
-include!("encryption/p2id_v1_program_identity.rs");
 
 /// Verifies one proof for the headers and encrypted notes, paired by position.
 fn verify_batch_proof(
@@ -292,9 +284,7 @@ fn batch_claim(
         Eidos::hash_elements_in_domain(&batch_elements, crate::P2ID_ENCRYPTION_BATCH);
     let outputs = StackOutputs::new(batch_commitment.as_elements())
         .expect("one word fits on the output stack");
-    let kernel = KernelDescriptor::new(&P2ID_V1_KERNEL_PROCEDURES)
-        .expect("one kernel procedure is a valid kernel descriptor");
-    Ok(ExecutionClaim::new(P2ID_V1_PROGRAM_ROOT, kernel, inputs, outputs))
+    Ok(ExecutionClaim::from_program_info(program().to_info(), inputs, outputs))
 }
 
 /// Checks that the batch contains between one and [`MAX_NOTES_PER_BATCH`] distinct note IDs

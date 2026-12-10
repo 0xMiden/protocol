@@ -2,15 +2,14 @@ use std::env;
 use std::path::Path;
 use std::process::Command;
 
+use miden_assembly::ProjectTargetSelector;
 use miden_assembly::diagnostics::{IntoDiagnostic, Result, WrapErr};
-use miden_assembly::{ProjectTargetSelector, Report};
 use miden_core_lib::CoreLibrary;
 use miden_package_registry::{InMemoryPackageRegistry, PackageCache};
+use miden_protocol::ProtocolLib;
 use miden_protocol::account::component::AccountComponentMetadata;
 use miden_protocol::transaction::TransactionKernel;
 use miden_protocol::utils::serde::Serializable;
-use miden_protocol::vm::Program;
-use miden_protocol::{ProtocolLib, Word, word};
 use miden_protocol_build_utils::{
     ErrorModule,
     PROJECT_MANIFEST,
@@ -31,8 +30,6 @@ const ASM_COMPONENTS_DIR: &str = "components";
 const STANDARDS_ERRORS_RS_FILE: &str = "standards_errors.rs";
 const STANDARDS_ERRORS_ARRAY_NAME: &str = "STANDARDS_ERRORS";
 
-include!("src/note/encryption/p2id_v1_program_identity.rs");
-
 // PRE-PROCESSING
 // ================================================================================================
 
@@ -41,7 +38,6 @@ include!("src/note/encryption/p2id_v1_program_identity.rs");
 fn main() -> Result<()> {
     // re-build when the MASM code changes
     println!("cargo::rerun-if-changed={ASM_DIR}/");
-    println!("cargo::rerun-if-changed=src/note/encryption/p2id_v1_program_identity.rs");
     println!("cargo::rerun-if-env-changed=MIDEN_STANDARDS_MASP_DIR");
 
     let crate_dir = env::var("CARGO_MANIFEST_DIR").unwrap();
@@ -95,16 +91,14 @@ fn main() -> Result<()> {
     )?;
     registry.cache_package(package).into_diagnostic()?;
 
-    // compile the P2ID encryption executable. Its verifier builds claims from the pinned program
-    // identity, so the build fails if the assembled executable differs from that identity.
-    let package = assemble_project(
+    // `note::encryption` embeds this executable from `OUT_DIR/assets`.
+    assemble_project(
         source_dir.join("note-encryption").join(PROJECT_MANIFEST),
         ProjectTargetSelector::Executable("p2id-envelope"),
         &mut registry,
         &target_dir,
         skip_assembly,
     )?;
-    check_p2id_encryption_program(&package.unwrap_program())?;
 
     // compile account components (each member of the components workspace becomes its own package)
     // and embed each component's manifest metadata into its package. Parsing the metadata here
@@ -119,24 +113,6 @@ fn main() -> Result<()> {
 
     generate_error_constants(&source_dir, &build_dir)?;
 
-    Ok(())
-}
-
-/// Checks that the assembled program has the identity the P2ID encryption verifier accepts: the
-/// approved root and kernel procedures.
-fn check_p2id_encryption_program(program: &Program) -> Result<()> {
-    let kernel = program.kernel().proc_hashes();
-    if program.hash() != P2ID_V1_PROGRAM_ROOT || kernel != P2ID_V1_KERNEL_PROCEDURES {
-        let hex = |words: &[Word]| words.iter().map(Word::to_hex).collect::<Vec<_>>();
-        return Err(Report::msg(format!(
-            "the P2ID encryption program has root {} and kernel procedures {:?}, but its verifier \
-             accepts root {P2ID_V1_PROGRAM_ROOT} and kernel procedures {:?}; update \
-             src/note/encryption/p2id_v1_program_identity.rs only for a deliberate profile change",
-            program.hash(),
-            hex(kernel),
-            hex(&P2ID_V1_KERNEL_PROCEDURES),
-        )));
-    }
     Ok(())
 }
 
