@@ -22,6 +22,12 @@ use miden_standards::StandardsLib;
 /// a procedure which it doesn't have the code for. Thus, to execute a program which makes
 /// references to external procedures, the store must be loaded with [MastForest]s containing these
 /// procedures.
+///
+/// The store keeps the debug info of its packages, so a data store should resolve code from it
+/// before the code registry (see
+/// [`DataStore::get_mast_forest`](crate::DataStore::get_mast_forest)). Users can load their own
+/// packages with [`Self::insert_package`], including packages that are already registered, so that
+/// their code also executes with debug info.
 pub struct TransactionMastStore {
     mast_forests: RwLock<BTreeMap<Word, LoadedMastForest>>,
 }
