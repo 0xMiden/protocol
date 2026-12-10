@@ -45,7 +45,7 @@ pub use miden_core_lib::CoreLibrary;
 pub use miden_crypto::hash::eidos::Eidos as Hasher;
 pub use miden_crypto::word;
 pub use miden_crypto::word::{Word, WordError};
-pub use proof::verify_execution_proof;
+pub use proof::ExecutionProofVerifier;
 pub use protocol::ProtocolLib;
 pub use script::MastForestScriptError;
 pub use types::DoubleWord;

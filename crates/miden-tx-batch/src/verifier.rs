@@ -1,7 +1,7 @@
 use miden_protocol::batch::{BatchKernel, BatchOutputs, ProvenBatch};
 use miden_protocol::block::BlockNumber;
 use miden_protocol::vm::ProgramInfo;
-use miden_protocol::{Word, verify_execution_proof};
+use miden_protocol::{ExecutionProofVerifier, Word};
 use miden_verifier::{ExecutionClaim, ExecutionProof};
 
 use crate::BatchVerifierError;
@@ -28,14 +28,15 @@ use crate::BatchVerifierError;
 /// The proof also does not cover the precompile claims of the batch's transactions.
 pub struct BatchVerifier {
     batch_program_info: ProgramInfo,
-    proof_security_level: u32,
+    proof_verifier: ExecutionProofVerifier,
 }
 
 impl BatchVerifier {
     /// Returns a new [`BatchVerifier`] instantiated with the specified minimum security level.
     pub fn new(proof_security_level: u32) -> Self {
         let batch_program_info = BatchKernel::program_info();
-        Self { batch_program_info, proof_security_level }
+        let proof_verifier = ExecutionProofVerifier::new(proof_security_level);
+        Self { batch_program_info, proof_verifier }
     }
 
     /// Verifies the provided [`ProvenBatch`]'s execution proof against the batch kernel.
@@ -65,7 +66,7 @@ impl BatchVerifier {
             stack_inputs,
             stack_outputs,
         );
-        let outcome = verify_execution_proof(&claim, batch.proof(), self.proof_security_level)?;
+        let outcome = self.proof_verifier.verify(&claim, batch.proof())?;
         if !outcome.is_complete() {
             return Err(BatchVerifierError::IncompleteProof);
         }

@@ -54,46 +54,44 @@ fn encode_details(note: &Note) -> Vec<Felt> {
 /// Seals `plaintext` under the note's header and returns what the recipient decrypts.
 fn decrypt_sealed(note: &Note, plaintext: &[Felt]) -> Result<NoteDetails, NoteEncryptionError> {
     let encrypted = EncryptedNote::try_from(seal_plaintext(note.header(), plaintext)).unwrap();
-    decrypt_note(note.header(), &secret_key(), &encrypted)
+    encrypted.decrypt(note.header(), &secret_key())
 }
 
 #[test]
-fn recipient_rejects_authenticated_details_for_another_note() {
-    let note = note(NoteType::Private);
-    let mut plaintext = encode_details(&note);
-    plaintext[Word::NUM_ELEMENTS] += Felt::ONE; // Different serial number, same encryption context.
-    assert!(matches!(
-        decrypt_sealed(&note, &plaintext),
-        Err(NoteEncryptionError::HeaderMismatch)
-    ));
-}
-
-#[test]
-fn recipient_rejects_authenticated_invalid_plaintext() {
+fn recipient_rejects_authenticated_plaintext_for_other_or_invalid_details() {
     let note = note(NoteType::Private);
     let plaintext = encode_details(&note);
-    let assert_invalid = |changed: &[Felt]| {
-        assert!(matches!(
-            decrypt_sealed(&note, changed),
-            Err(NoteEncryptionError::InvalidDetails)
-        ));
-    };
 
-    // Version, profile, asset count, and storage count must agree with the supported layout.
+    // A different serial number gives valid details under the same encryption context.
+    let mut other_details = plaintext.clone();
+    other_details[Word::NUM_ELEMENTS] += Felt::ONE;
+    assert!(matches!(
+        decrypt_sealed(&note, &other_details),
+        Err(NoteEncryptionError::HeaderMismatch)
+    ));
+
+    // Version, profile, asset count, and storage count must agree with the supported layout, and
+    // the assets and P2ID target must decode.
+    let mut invalid = Vec::new();
     for field in 0..Word::NUM_ELEMENTS {
         let mut changed = plaintext.clone();
         changed[field] += Felt::ONE;
-        assert_invalid(&changed);
+        invalid.push(changed);
     }
     let mut invalid_asset = plaintext.clone();
     invalid_asset[2 * Word::NUM_ELEMENTS..2 * Word::NUM_ELEMENTS + DoubleWord::NUM_ELEMENTS]
         .fill(Felt::ZERO);
-    assert_invalid(&invalid_asset);
-
+    invalid.push(invalid_asset);
     let mut invalid_target = plaintext;
     let storage_start = invalid_target.len() - P2idNoteStorage::NUM_ITEMS;
     invalid_target[storage_start] += Felt::ONE;
-    assert_invalid(&invalid_target);
+    invalid.push(invalid_target);
+    for changed in invalid {
+        assert!(matches!(
+            decrypt_sealed(&note, &changed),
+            Err(NoteEncryptionError::InvalidDetails)
+        ));
+    }
 }
 
 #[test]
@@ -103,7 +101,10 @@ fn claim_depends_on_each_envelope_field() {
     let claim = |elements: &[Felt]| {
         let encrypted =
             EncryptedNote::try_from(Envelope::from_elements(elements).unwrap()).unwrap();
-        p2id_batch_claim(&[(note.header(), &encrypted)]).unwrap()
+        EncryptedNoteBatch::new(vec![encrypted])
+            .unwrap()
+            .claim(&[note.header()])
+            .unwrap()
     };
     let elements = envelope.to_elements();
     let expected = claim(&elements);
@@ -131,14 +132,12 @@ fn verifier_rejects_precompile_work_and_other_transcript_hashes() {
     let note = note(NoteType::Private);
     let encrypted =
         EncryptedNote::try_from(seal_plaintext(note.header(), &encode_details(&note))).unwrap();
-    let entries = [(note.header(), &encrypted)];
-
     let (compatibility, mut vm, precompile) = dummy_execution_proof().into_parts();
     vm.proof = StarkProof::new(Vec::new(), HashFunction::Blake3_256);
     let other_hash = ExecutionProof::from_parts(compatibility, vm, precompile);
     for proof in [dummy_deferred_execution_proof(), other_hash] {
         assert!(matches!(
-            verify_note_encryption_batch(&entries, &proof),
+            encrypted.verify(note.header(), &proof),
             Err(NoteEncryptionError::UnsupportedProof)
         ));
     }
@@ -150,11 +149,13 @@ fn public_headers_are_rejected_by_claim_construction_and_decryption() {
     let encrypted =
         EncryptedNote::try_from(seal_plaintext(note.header(), &encode_details(&note))).unwrap();
     assert!(matches!(
-        p2id_batch_claim(&[(note.header(), &encrypted)]),
+        EncryptedNoteBatch::new(vec![encrypted.clone()])
+            .unwrap()
+            .claim(&[note.header()]),
         Err(NoteEncryptionError::PublicNote)
     ));
     assert!(matches!(
-        decrypt_note(note.header(), &secret_key(), &encrypted),
+        encrypted.decrypt(note.header(), &secret_key()),
         Err(NoteEncryptionError::PublicNote)
     ));
 }

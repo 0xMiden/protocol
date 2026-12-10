@@ -1,8 +1,8 @@
 use miden_verifier::{ExecutionClaim, ExecutionProof, PrecompileStatus, VerificationOutcome};
 
+use crate::ExecutionProofVerifier;
 use crate::errors::TransactionVerifierError;
 use crate::transaction::{ProvenTransaction, TransactionKernel};
-use crate::verify_execution_proof;
 use crate::vm::ProgramInfo;
 
 // TRANSACTION VERIFIER
@@ -15,14 +15,15 @@ use crate::vm::ProgramInfo;
 /// level that the transaction proof must have in order to be considered valid.
 pub struct TransactionVerifier {
     tx_program_info: ProgramInfo,
-    proof_security_level: u32,
+    proof_verifier: ExecutionProofVerifier,
 }
 
 impl TransactionVerifier {
     /// Returns a new [TransactionVerifier] instantiated with the specified security level.
     pub fn new(proof_security_level: u32) -> Self {
         let tx_program_info = TransactionKernel::program_info();
-        Self { tx_program_info, proof_security_level }
+        let proof_verifier = ExecutionProofVerifier::new(proof_security_level);
+        Self { tx_program_info, proof_verifier }
     }
 
     /// Verifies the provided [`ProvenTransaction`] against the transaction kernel and returns its
@@ -67,7 +68,7 @@ impl TransactionVerifier {
             stack_inputs,
             stack_outputs,
         );
-        Ok(verify_execution_proof(&claim, transaction.proof(), self.proof_security_level)?)
+        Ok(self.proof_verifier.verify(&claim, transaction.proof())?)
     }
 }
 

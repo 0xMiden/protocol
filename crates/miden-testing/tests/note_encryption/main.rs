@@ -33,15 +33,12 @@ use miden_protocol::{DoubleWord, Felt, Hasher, PROTOCOL_PROOF_HASH, ProtocolLib,
 use miden_standards::P2ID_ENCRYPTION_BATCH;
 use miden_standards::note::encryption::{
     EncryptedNote,
+    EncryptedNoteBatch,
     MAX_NOTES_PER_BATCH,
     NoteEncryptionError,
-    decrypt_note,
-    p2id_batch_claim,
     p2id_note_advice,
     program,
     public_inputs,
-    verify_note_encryption,
-    verify_note_encryption_batch,
 };
 use miden_standards::note::{P2idNote, P2idNoteStorage};
 use miden_tx::Prover;
@@ -70,10 +67,10 @@ fn prove_private_p2id_note_round_trip() {
 
     // The note transport service verifies the encryption proof before storing the encrypted note.
     let received_note = EncryptedNote::read_from_bytes(&bytes).unwrap();
-    verify_note_encryption(header, &received_note, &proof).unwrap();
+    received_note.verify(header, &proof).unwrap();
 
     // The recipient uses the secret key to recover the original note details.
-    let details = decrypt_note(header, &recipient_secret, &received_note).unwrap();
+    let details = received_note.decrypt(header, &recipient_secret).unwrap();
     assert_eq!(&details, note.details());
 }
 
@@ -253,28 +250,31 @@ fn prove_batch_binds_order_and_received_envelopes() {
     ];
     let [a, b] = [a, b].map(Note::from);
     let rng = ChaCha20Rng::from_seed([23; 32]);
-    let (encrypted_notes, proof) =
+    let (batch, proof) =
         encrypt_and_prove_batch(&[(&a, &addresses[0]), (&b, &addresses[1])], rng).unwrap();
-    let [ea, eb]: [EncryptedNote; 2] = encrypted_notes.try_into().unwrap();
-    let entries = [(a.header(), &ea), (b.header(), &eb)];
-    verify_note_encryption_batch(&entries, &proof).unwrap();
-    for (note, secret, encrypted_note) in [(&a, &sk_a, &ea), (&b, &sk_b, &eb)] {
-        assert_eq!(&decrypt_note(note.header(), secret, encrypted_note).unwrap(), note.details());
+    let headers = [a.header(), b.header()];
+    batch.verify(&headers, &proof).unwrap();
+    let [ea, eb] = batch.encrypted_notes() else {
+        panic!("expected two encrypted notes");
+    };
+    for (note, secret, encrypted_note) in [(&a, &sk_a, ea), (&b, &sk_b, eb)] {
+        assert_eq!(&encrypted_note.decrypt(note.header(), secret).unwrap(), note.details());
     }
     assert!(matches!(
-        decrypt_note(a.header(), &sk_b, &ea),
+        ea.decrypt(a.header(), &sk_b),
         Err(NoteEncryptionError::Authentication)
     ));
     assert!(matches!(
-        decrypt_note(b.header(), &sk_a, &ea),
+        ea.decrypt(b.header(), &sk_a),
         Err(NoteEncryptionError::Authentication)
     ));
+    assert!(matches!(ea.verify(a.header(), &proof), Err(NoteEncryptionError::Proof(_))));
     assert!(matches!(
-        verify_note_encryption_batch(&entries[..1], &proof),
-        Err(NoteEncryptionError::Proof(_))
+        batch.verify(&headers[..1], &proof),
+        Err(NoteEncryptionError::HeaderCountMismatch)
     ));
     assert!(matches!(
-        verify_note_encryption_batch(&[entries[0], entries[0]], &proof),
+        batch.verify(&[a.header(), a.header()], &proof),
         Err(NoteEncryptionError::DuplicateNote)
     ));
     let other_note = Note::from(p2id_note(fungible_assets([2])));
@@ -286,19 +286,17 @@ fn prove_batch_binds_order_and_received_envelopes() {
     let changed_ciphertext =
         EncryptedNote::try_from(Envelope::from_elements(&elements).unwrap()).unwrap();
     assert!(matches!(
-        decrypt_note(a.header(), &sk_a, &changed_ciphertext),
+        changed_ciphertext.decrypt(a.header(), &sk_a),
         Err(NoteEncryptionError::Authentication)
     ));
-    for changed in [
-        [entries[1], entries[0]],
-        [(a.header(), &eb), (b.header(), &ea)],
-        [(other_note.header(), &ea), entries[1]],
-        [(a.header(), &changed_ciphertext), entries[1]],
+    for (headers, encrypted_notes) in [
+        ([b.header(), a.header()], [eb, ea]),
+        ([a.header(), b.header()], [eb, ea]),
+        ([other_note.header(), b.header()], [ea, eb]),
+        ([a.header(), b.header()], [&changed_ciphertext, eb]),
     ] {
-        assert!(matches!(
-            verify_note_encryption_batch(&changed, &proof),
-            Err(NoteEncryptionError::Proof(_))
-        ));
+        let changed = EncryptedNoteBatch::new(encrypted_notes.map(Clone::clone).into()).unwrap();
+        assert!(matches!(changed.verify(&headers, &proof), Err(NoteEncryptionError::Proof(_))));
     }
 }
 
@@ -311,10 +309,10 @@ fn prove_and_reject_wrong_program() {
         miden_crypto::ies::ecgfp5_eidos::seal_with_scalar(&key, &[Felt::ZERO; 18], &[], &secret)
             .unwrap();
     let encrypted = EncryptedNote::try_from(envelope).unwrap();
-    let entries = [(note.header(), &encrypted)];
 
     // Give the other program the same kernel and public stacks to isolate its program root.
-    let expected = p2id_batch_claim(&entries).unwrap();
+    let batch = EncryptedNoteBatch::new(vec![encrypted]).unwrap();
+    let expected = batch.claim(&[note.header()]).unwrap();
     let other = TransactionKernel::assembler()
         .assemble_program("echo", "begin adv_loadw end")
         .unwrap()
@@ -331,7 +329,7 @@ fn prove_and_reject_wrong_program() {
     assert_eq!(claim.kernel(), expected.kernel());
     let proof = Prover::new().with_hash_fn(PROTOCOL_PROOF_HASH).prove_full(witness).unwrap();
     assert!(matches!(
-        verify_note_encryption_batch(&entries, &proof),
+        batch.verify(&[note.header()], &proof),
         Err(NoteEncryptionError::Proof(_))
     ));
 }
@@ -361,10 +359,11 @@ fn prove_maximum_batch() {
     let entries = notes.each_ref().map(|note| (note, &address));
     let rng = ChaCha20Rng::from_seed([23; 32]);
     // The sender verifies the proof against the protocol's security floor before returning it.
-    let (encrypted_notes, _) = encrypt_and_prove_batch(&entries, rng).unwrap();
+    let (batch, _) = encrypt_and_prove_batch(&entries, rng).unwrap();
+    let encrypted_notes = batch.encrypted_notes();
     assert_eq!(encrypted_notes.len(), notes.len());
-    for (note, encrypted_note) in notes.iter().zip(&encrypted_notes) {
-        assert_eq!(&decrypt_note(note.header(), &secret, encrypted_note).unwrap(), note.details());
+    for (note, encrypted_note) in notes.iter().zip(encrypted_notes) {
+        assert_eq!(&encrypted_note.decrypt(note.header(), &secret).unwrap(), note.details());
     }
     // Each note's key agreement uses its own ephemeral key.
     let ephemeral_keys: HashSet<_> =
@@ -421,7 +420,7 @@ fn program_encrypts_a_full_batch() {
         let envelope = Envelope::from_elements(envelope).unwrap();
         assert_eq!(envelope.to_commitment(), envelope_commitment);
         let encrypted_note = EncryptedNote::try_from(envelope).unwrap();
-        assert_eq!(&decrypt_note(note.header(), &secret, &encrypted_note).unwrap(), note.details());
+        assert_eq!(&encrypted_note.decrypt(note.header(), &secret).unwrap(), note.details());
     }
 }
 
@@ -430,9 +429,22 @@ fn rust_and_program_enforce_their_batch_limits() {
     let note_ids = |count| {
         (0..count).map(|i| NoteId::from_raw(Word::new([i as u32, 0, 0, 0].map(Felt::from_u32))))
     };
+    let secret = secret_key(7);
+    let envelope = miden_crypto::ies::ecgfp5_eidos::seal_with_scalar(
+        &secret.public_key(),
+        &[Felt::ZERO; 18],
+        &[],
+        &secret,
+    )
+    .unwrap();
+    let encrypted = EncryptedNote::try_from(envelope).unwrap();
     for count in [0, MAX_NOTES_PER_BATCH + 1] {
         assert!(matches!(
             public_inputs(note_ids(count)),
+            Err(NoteEncryptionError::InvalidBatchSize)
+        ));
+        assert!(matches!(
+            EncryptedNoteBatch::new(vec![encrypted.clone(); count]),
             Err(NoteEncryptionError::InvalidBatchSize)
         ));
     }

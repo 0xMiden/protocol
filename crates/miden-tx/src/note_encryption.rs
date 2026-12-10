@@ -17,7 +17,7 @@ use miden_protocol::note::{Note, NoteType};
 use miden_protocol::vm::{AdviceInputs, ExecutionProof};
 use miden_protocol::{PROTOCOL_PROOF_HASH, ProtocolLib, Word};
 use miden_prover::{Prover, ProverError};
-use miden_standards::note::encryption::EncryptedNote;
+use miden_standards::note::encryption::{EncryptedNote, EncryptedNoteBatch};
 use miden_standards::note::{P2idNote, P2idNoteStorage, encryption};
 use rand::CryptoRng;
 use thiserror::Error;
@@ -35,8 +35,8 @@ pub fn encrypt_and_prove(
     address: &Address,
     rng: impl CryptoRng,
 ) -> Result<(EncryptedNote, ExecutionProof), NoteEncryptionProverError> {
-    let (mut encrypted_notes, proof) = encrypt_and_prove_batch(&[(note, address)], rng)?;
-    Ok((encrypted_notes.pop().expect("one encrypted note"), proof))
+    let (batch, proof) = encrypt_and_prove_batch(&[(note, address)], rng)?;
+    Ok((batch.into_encrypted_notes().pop().expect("one encrypted note"), proof))
 }
 
 /// Proves encryption for one to [`encryption::MAX_NOTES_PER_BATCH`] distinct private P2ID notes.
@@ -48,7 +48,7 @@ pub fn encrypt_and_prove(
 pub fn encrypt_and_prove_batch(
     entries: &[(&Note, &Address)],
     mut rng: impl CryptoRng,
-) -> Result<(Vec<EncryptedNote>, ExecutionProof), NoteEncryptionProverError> {
+) -> Result<(EncryptedNoteBatch, ExecutionProof), NoteEncryptionProverError> {
     let inputs = encryption::public_inputs(entries.iter().map(|(note, _)| note.id()))?;
     let mut note_advice = Vec::new();
     for &(note, address) in entries {
@@ -92,18 +92,15 @@ pub fn encrypt_and_prove_batch(
     }
 
     // Check the claim using the requested headers and the encrypted notes we will return.
-    let records: Vec<_> = entries
-        .iter()
-        .zip(&encrypted_notes)
-        .map(|((note, _), encrypted_note)| (note.header(), encrypted_note))
-        .collect();
-    if encryption::p2id_batch_claim(&records)? != claim {
+    let batch = EncryptedNoteBatch::new(encrypted_notes)?;
+    let headers: Vec<_> = entries.iter().map(|(note, _)| note.header()).collect();
+    if batch.claim(&headers)? != claim {
         return Err(NoteEncryptionProverError::ClaimMismatch);
     }
     let proof = Prover::new().with_hash_fn(PROTOCOL_PROOF_HASH).prove_full(witness)?.into();
     // The verifier checks the security level at the actual trace height.
-    encryption::verify_note_encryption_batch(&records, &proof)?;
-    Ok((encrypted_notes, proof))
+    batch.verify(&headers, &proof)?;
+    Ok((batch, proof))
 }
 
 // HELPER FUNCTIONS

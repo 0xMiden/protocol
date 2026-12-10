@@ -2,9 +2,9 @@
 //!
 //! The sender encrypts each note's details to its recipient and produces one proof for a batch
 //! of up to [`MAX_NOTES_PER_BATCH`] notes. The note transport service uses
-//! [`verify_note_encryption_batch`] to check that each received envelope encrypts the details
-//! committed to by the corresponding note header. The recipient uses [`decrypt_note`] to recover
-//! those details.
+//! [`EncryptedNoteBatch::verify`] to check that each received envelope encrypts the details
+//! committed to by the corresponding note header. The recipient uses [`EncryptedNote::decrypt`] to
+//! recover those details.
 //!
 //! The sender derives each encryption key and nonce from a key agreement with the recipient's key
 //! and supplies them to the program. The program does not check that derivation. The proof
@@ -19,6 +19,7 @@
 
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
+use core::slice;
 
 use miden_crypto::ecdh::ecgfp5::{PublicKey, SecretKey, SharedSecret};
 use miden_crypto::hash::eidos::Eidos;
@@ -38,10 +39,10 @@ use miden_protocol::utils::sync::LazyLock;
 use miden_protocol::vm::{ExecutionProof, Package, Program, StackInputs, StackOutputs};
 use miden_protocol::{
     DoubleWord,
+    ExecutionProofVerifier,
     Felt,
     MIN_PROOF_SECURITY_LEVEL,
     Word,
-    verify_execution_proof,
     word,
 };
 use miden_verifier::{ExecutionClaim, KernelDescriptor, VerificationError};
@@ -76,7 +77,7 @@ const MAX_WIRE_LEN: usize = 2 + 1 + 1 + 40 + 2 + 1 + 16 + 8 * MAX_PLAINTEXT_LEN;
 /// Encrypted note details in the v1 P2ID transport format.
 ///
 /// Construction and decoding check the envelope's format and length. Call
-/// [`verify_note_encryption`] to verify that it encrypts the expected note.
+/// [`EncryptedNote::verify`] to verify that it encrypts the expected note.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EncryptedNote {
     envelope: Envelope,
@@ -106,6 +107,65 @@ impl EncryptedNote {
             Envelope::try_from(message).map_err(|_| NoteEncryptionError::InvalidEncoding)?;
         Self::try_from(envelope)
     }
+
+    /// Verifies a proof produced for this note alone: the envelope encrypts, under some key, the
+    /// details committed to by the header. The caller checks header inclusion.
+    ///
+    /// For a proof covering several notes, use [`EncryptedNoteBatch::verify`] with all headers in
+    /// batch order. That method also states the proof requirements.
+    pub fn verify(
+        &self,
+        header: &NoteHeader,
+        proof: &ExecutionProof,
+    ) -> Result<(), NoteEncryptionError> {
+        verify_batch_proof(&[header], slice::from_ref(self), proof)
+    }
+
+    /// Authenticates the envelope and returns the decoded details after checking the header
+    /// commitment.
+    pub fn decrypt(
+        &self,
+        header: &NoteHeader,
+        key: &SecretKey,
+    ) -> Result<NoteDetails, NoteEncryptionError> {
+        check_header(header)?;
+        let [version, profile] = P2ID_V1_HEADER.map(Felt::from);
+        let plaintext = ecgfp5_eidos::open(key, &encryption_context(header.id()), &self.envelope)
+            .map_err(|_| NoteEncryptionError::Authentication)?;
+        // The checked length fixes the split. The encrypted header must agree with that layout.
+        let (fields, body) = plaintext.split_at(Word::NUM_ELEMENTS);
+        let (serial, body) = body.split_first_chunk::<4>().expect("checked plaintext length");
+        let (assets, storage) = body.split_at(body.len() - P2idNoteStorage::NUM_ITEMS);
+        let (assets, _) = assets.as_chunks::<{ DoubleWord::NUM_ELEMENTS }>();
+        if fields
+            != [
+                version,
+                profile,
+                Felt::from_u32(assets.len() as u32),
+                Felt::from_u32(storage.len() as u32),
+            ]
+        {
+            return Err(NoteEncryptionError::InvalidDetails);
+        }
+        let assets = assets
+            .iter()
+            .map(|asset| {
+                let words = DoubleWord::try_from(asset.as_slice()).expect("one asset double word");
+                Asset::from_id_and_value_words(words.lo(), words.hi())
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| NoteEncryptionError::InvalidDetails)?;
+        let details = NoteDetails::new(
+            NoteAssets::new(assets).map_err(|_| NoteEncryptionError::InvalidDetails)?,
+            P2idNoteStorage::try_from(storage)
+                .map_err(|_| NoteEncryptionError::InvalidDetails)?
+                .into_recipient(Word::new(*serial)),
+        );
+        if details.commitment() != header.details_commitment() {
+            return Err(NoteEncryptionError::HeaderMismatch);
+        }
+        Ok(details)
+    }
 }
 
 impl TryFrom<Envelope> for EncryptedNote {
@@ -133,92 +193,61 @@ impl Serializable for EncryptedNote {
     }
 }
 
-// VERIFICATION
+// ENCRYPTED NOTE BATCH
 // ================================================================================================
 
-/// Verifies that the received envelope encrypts, under some key, the details committed to by the
-/// header. The caller checks header inclusion. See [`verify_note_encryption_batch`] for the proof
-/// requirements.
-pub fn verify_note_encryption(
-    header: &NoteHeader,
-    encrypted_note: &EncryptedNote,
-    proof: &ExecutionProof,
-) -> Result<(), NoteEncryptionError> {
-    verify_note_encryption_batch(&[(header, encrypted_note)], proof)
+/// An ordered batch of one to [`MAX_NOTES_PER_BATCH`] encrypted notes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EncryptedNoteBatch {
+    encrypted_notes: Vec<EncryptedNote>,
 }
 
-/// Verifies one proof for an ordered batch of headers and received envelopes. For each pair,
-/// the proof shows that the envelope encrypts the note details committed to by its header.
-/// The caller checks each header's inclusion.
-///
-/// For each note, the sender supplies the encryption key and nonce as advice. The program does
-/// not check their derivation, so a valid proof alone does not establish that the recipient can
-/// decrypt the envelope.
-///
-/// The proof must use the protocol's transcript hash, contain no precompile work, and meet the
-/// protocol's minimum conjectured security level.
-pub fn verify_note_encryption_batch(
-    entries: &[(&NoteHeader, &EncryptedNote)],
-    proof: &ExecutionProof,
-) -> Result<(), NoteEncryptionError> {
-    if proof.has_precompiles() {
-        return Err(NoteEncryptionError::UnsupportedProof);
+impl EncryptedNoteBatch {
+    /// Returns a batch of the encrypted notes in the given order.
+    ///
+    /// # Errors
+    /// Returns an error if the batch has no notes or more than [`MAX_NOTES_PER_BATCH`] notes.
+    pub fn new(encrypted_notes: Vec<EncryptedNote>) -> Result<Self, NoteEncryptionError> {
+        if !(1..=MAX_NOTES_PER_BATCH).contains(&encrypted_notes.len()) {
+            return Err(NoteEncryptionError::InvalidBatchSize);
+        }
+        Ok(Self { encrypted_notes })
     }
-    let claim = p2id_batch_claim(entries)?;
-    let outcome = verify_execution_proof(&claim, proof, MIN_PROOF_SECURITY_LEVEL)?;
-    if !outcome.is_complete() {
-        return Err(NoteEncryptionError::UnsupportedProof);
-    }
-    Ok(())
-}
 
-// DECRYPTION
-// ================================================================================================
+    /// Returns the encrypted notes in batch order.
+    pub fn encrypted_notes(&self) -> &[EncryptedNote] {
+        &self.encrypted_notes
+    }
 
-/// Authenticates the envelope and returns the decoded details after checking the header commitment.
-pub fn decrypt_note(
-    header: &NoteHeader,
-    key: &SecretKey,
-    encrypted_note: &EncryptedNote,
-) -> Result<NoteDetails, NoteEncryptionError> {
-    check_header(header)?;
-    let [version, profile] = P2ID_V1_HEADER.map(Felt::from);
-    let plaintext =
-        ecgfp5_eidos::open(key, &encryption_context(header.id()), &encrypted_note.envelope)
-            .map_err(|_| NoteEncryptionError::Authentication)?;
-    // The checked length fixes the split. The encrypted header must agree with that layout.
-    let (fields, body) = plaintext.split_at(Word::NUM_ELEMENTS);
-    let (serial, body) = body.split_first_chunk::<4>().expect("checked plaintext length");
-    let (assets, storage) = body.split_at(body.len() - P2idNoteStorage::NUM_ITEMS);
-    let (assets, _) = assets.as_chunks::<{ DoubleWord::NUM_ELEMENTS }>();
-    if fields
-        != [
-            version,
-            profile,
-            Felt::from_u32(assets.len() as u32),
-            Felt::from_u32(storage.len() as u32),
-        ]
-    {
-        return Err(NoteEncryptionError::InvalidDetails);
+    /// Consumes the batch and returns the encrypted notes in batch order.
+    pub fn into_encrypted_notes(self) -> Vec<EncryptedNote> {
+        self.encrypted_notes
     }
-    let assets = assets
-        .iter()
-        .map(|asset| {
-            let words = DoubleWord::try_from(asset.as_slice()).expect("one asset double word");
-            Asset::from_id_and_value_words(words.lo(), words.hi())
-        })
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|_| NoteEncryptionError::InvalidDetails)?;
-    let details = NoteDetails::new(
-        NoteAssets::new(assets).map_err(|_| NoteEncryptionError::InvalidDetails)?,
-        P2idNoteStorage::try_from(storage)
-            .map_err(|_| NoteEncryptionError::InvalidDetails)?
-            .into_recipient(Word::new(*serial)),
-    );
-    if details.commitment() != header.details_commitment() {
-        return Err(NoteEncryptionError::HeaderMismatch);
+
+    /// Verifies one proof for the batch, given the note headers in batch order. For each note,
+    /// the proof shows that the envelope encrypts the note details committed to by its header.
+    /// The caller checks each header's inclusion.
+    ///
+    /// For each note, the sender supplies the encryption key and nonce as advice. The program does
+    /// not check their derivation, so a valid proof alone does not establish that the recipient
+    /// can decrypt the envelope.
+    ///
+    /// The proof must use the protocol's transcript hash, contain no precompile work, and meet the
+    /// protocol's minimum conjectured security level.
+    pub fn verify(
+        &self,
+        headers: &[&NoteHeader],
+        proof: &ExecutionProof,
+    ) -> Result<(), NoteEncryptionError> {
+        verify_batch_proof(headers, &self.encrypted_notes, proof)
     }
-    Ok(details)
+
+    /// Builds the claim for the v1 P2ID program from the note headers, in batch order, and the
+    /// envelopes. The output commits to the note ID and envelope commitment for each note in batch
+    /// order.
+    pub fn claim(&self, headers: &[&NoteHeader]) -> Result<ExecutionClaim, NoteEncryptionError> {
+        batch_claim(headers, &self.encrypted_notes)
+    }
 }
 
 // PROOF CLAIM AND PROGRAM INTERFACE
@@ -226,14 +255,35 @@ pub fn decrypt_note(
 
 include!("encryption/p2id_v1_program_identity.rs");
 
-/// Builds the claim for the v1 P2ID program from the expected headers and the envelopes.
-/// The output commits to the note ID and envelope commitment for each note in submission order.
-pub fn p2id_batch_claim(
-    entries: &[(&NoteHeader, &EncryptedNote)],
+/// Verifies one proof for the headers and encrypted notes, paired by position.
+fn verify_batch_proof(
+    headers: &[&NoteHeader],
+    encrypted_notes: &[EncryptedNote],
+    proof: &ExecutionProof,
+) -> Result<(), NoteEncryptionError> {
+    if proof.has_precompiles() {
+        return Err(NoteEncryptionError::UnsupportedProof);
+    }
+    let outcome = ExecutionProofVerifier::new(MIN_PROOF_SECURITY_LEVEL)
+        .verify(&batch_claim(headers, encrypted_notes)?, proof)?;
+    if !outcome.is_complete() {
+        return Err(NoteEncryptionError::UnsupportedProof);
+    }
+    Ok(())
+}
+
+/// Builds the claim for the v1 P2ID program from the headers and encrypted notes, paired by
+/// position.
+fn batch_claim(
+    headers: &[&NoteHeader],
+    encrypted_notes: &[EncryptedNote],
 ) -> Result<ExecutionClaim, NoteEncryptionError> {
-    let inputs = public_inputs(entries.iter().map(|(header, _)| header.id()))?;
-    let mut batch_elements = Vec::with_capacity(entries.len() * 2 * Word::NUM_ELEMENTS);
-    for &(header, encrypted_note) in entries {
+    if headers.len() != encrypted_notes.len() {
+        return Err(NoteEncryptionError::HeaderCountMismatch);
+    }
+    let inputs = public_inputs(headers.iter().map(|header| header.id()))?;
+    let mut batch_elements = Vec::with_capacity(headers.len() * 2 * Word::NUM_ELEMENTS);
+    for (&header, encrypted_note) in headers.iter().zip(encrypted_notes) {
         check_header(header)?;
         batch_elements.extend(header.id().as_word());
         batch_elements.extend(encrypted_note.envelope.to_commitment());
@@ -363,6 +413,8 @@ pub enum NoteEncryptionError {
     DuplicateNote,
     #[error("encryption batch must contain between 1 and {MAX_NOTES_PER_BATCH} notes")]
     InvalidBatchSize,
+    #[error("the number of note headers does not match the number of encrypted notes")]
+    HeaderCountMismatch,
     #[error("expected a private note header")]
     PublicNote,
     #[error("unsupported or noncanonical encrypted note encoding")]
