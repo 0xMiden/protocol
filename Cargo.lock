@@ -2887,19 +2887,15 @@ dependencies = [
  "miden-core-lib",
  "miden-crypto",
  "miden-package-registry",
- "miden-processor",
  "miden-protocol",
  "miden-protocol-build-utils",
  "miden-standards",
- "miden-testing",
  "miden-tx",
- "miden-usdcx",
  "rand 0.10.3",
  "rstest",
  "serde",
  "serde_json",
  "sha3 0.12.0",
- "tokio",
 ]
 
 [[package]]
