@@ -269,7 +269,7 @@ fn probe_p4_packing_util() {
 //
 // Provenance of the fixture, stated precisely because it bounds what the test proves. It was
 // generated locally from Circle's contract source (evm-xreserve-contracts @ a571cbe12fa7cede)
-// by a Foundry script — kept alongside it under `tests/vectors/circle-extraction/` — that calls
+// by a Foundry script — kept alongside it under `test-vectors/circle-extraction/` — that calls
 // Circle's own `DepositIntentLib.encodeDepositIntent` over fixed field values. It is not a blob
 // copied from Circle: their tracked tree at that commit ships neither golden hex nor an
 // extraction script. So the INPUT bytes are genuinely Circle's encoding; the expected field
@@ -287,7 +287,7 @@ fn probe_p4_packing_util() {
 // account-id rows must decode, the opaque ones must be refused rather than misread. How an account
 // id is registered into those fields remains Circle's to settle (`DEV-10`).
 
-const CIRCLE_FIXTURE: &str = include_str!("vectors/circle-depositintent-groundtruth.json");
+const CIRCLE_FIXTURE: &str = include_str!("../test-vectors/circle-depositintent-groundtruth.json");
 
 #[derive(Deserialize)]
 struct CircleFile {

@@ -1,5 +1,5 @@
 //! Loader for the ONE canonical golden-vector artifact
-//! (`tests/vectors/xreserve-encoding-vectors.json`). Both the Rust unit tests and the
+//! (`test-vectors/xreserve-encoding-vectors.json`). Both the Rust unit tests and the
 //! MASM execution tests load the same file by reference through this module.
 
 use std::sync::OnceLock;
