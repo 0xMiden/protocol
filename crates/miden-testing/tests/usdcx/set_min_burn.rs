@@ -48,7 +48,7 @@ const TOKEN_SUPPLY: u64 = 100_000;
 /// invariant the production surface enforces at build and note level).
 const SEED_MIN: u64 = 1_000;
 
-// Stock RBAC map-key encodings (miden-testing/tests/scripts/rbac.rs:57-63).
+// Stock RBAC map-key encodings.
 fn role_membership_key(role: &RoleSymbol, id: AccountId) -> Word {
     Word::from([Felt::ZERO, Felt::from(role), id.suffix(), id.prefix().as_felt()])
 }

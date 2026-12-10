@@ -8,11 +8,10 @@
 //! byte-identical production `word("…")` slot consts, and the constant-parity suite pins the
 //! production labels against these.
 //!
-//! Harness mechanics mirror `tests/masm_dual.rs` (assemble → bind → MockChain →
-//! execute), extended so that the shell reads config slots via
-//! `active_account::get_item`, which the kernel authenticates as account-origin, so the
-//! driver is a CALL-entered account component proc that stages the preimage in its own
-//! (account-context) memory and `exec`s the shell — exactly the production
+//! Harness mechanics (assemble → bind → MockChain → execute) are extended so that the shell
+//! reads config slots via `active_account::get_item`, which the kernel authenticates as
+//! account-origin, so the driver is a CALL-entered account component proc that stages the preimage
+//! in its own (account-context) memory and `exec`s the shell — exactly the production
 //! `xreserve_mint` calling shape.
 
 #![allow(dead_code)]
@@ -373,8 +372,7 @@ pub const SHELL_DRIVER_PATH: &str = "xusdc::test_fixtures::shell_driver";
 pub const SLOT_PROBE_PATH: &str = "xusdc::test_fixtures::slot_probe";
 
 /// A deterministic dummy `AccountId` for the builder's `owner` / DOM role-holder inputs and for the
-/// role-holder / non-holder note senders in the `set_attester` suite. Mirrors
-/// `miden-testing/tests/scripts/rbac.rs:49-51`.
+/// role-holder / non-holder note senders in the `set_attester` suite.
 pub fn test_account_id(seed: u8) -> AccountId {
     AccountId::dummy(
         [seed; 15],
