@@ -152,15 +152,15 @@ fn embedded_logs_roundtrip_requires_logs_of_each_transaction() {
     let batch = proven(&proposal);
     let mut wire: proto::transaction::ProvenBatch = (&batch).into();
     // A transaction without logs still has an entry, including one against a private account.
-    assert_eq!(wire.public_logs.len(), 1);
-    assert!(wire.public_logs[0].logs.is_empty());
+    assert_eq!(wire.transaction_logs.len(), 1);
+    assert!(wire.transaction_logs[0].logs.is_empty());
     assert_eq!(wire.clone().decode_and_build_unchecked().unwrap(), batch);
-    wire.public_logs.clear();
+    wire.transaction_logs.clear();
     let error = wire.decode_and_build_unchecked().unwrap_err();
     assert!(
         matches!(
             error_source::<TransactionLogError>(&error),
-            Some(TransactionLogError::PublicLogsAssociationMismatch)
+            Some(TransactionLogError::TransactionCountMismatch)
         ),
         "{error}"
     );

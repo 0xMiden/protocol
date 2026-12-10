@@ -47,7 +47,7 @@ pub struct BlockBody {
     transactions: Vec<OrderedTransactionHeaders>,
 
     /// The complete logs of each transaction, in the order of the transactions across batches.
-    public_logs: Vec<TransactionLogs>,
+    transaction_logs: Vec<TransactionLogs>,
 
     /// The merged code patch of the batches in this block.
     code_patch: BlockCodePatch,
@@ -76,7 +76,7 @@ impl BlockBody {
         output_note_batches: Vec<OutputNoteBatch>,
         created_nullifiers: Vec<Nullifier>,
         transactions: Vec<OrderedTransactionHeaders>,
-        public_logs: Vec<TransactionLogs>,
+        transaction_logs: Vec<TransactionLogs>,
         code_patch: BlockCodePatch,
     ) -> Result<Self, BlockBodyError> {
         if transactions.len() > MAX_BATCHES_PER_BLOCK {
@@ -159,7 +159,7 @@ impl BlockBody {
         }
 
         TransactionLogs::validate_against_headers(
-            &public_logs,
+            &transaction_logs,
             transactions.iter().flat_map(OrderedTransactionHeaders::as_slice),
         )?;
 
@@ -168,7 +168,7 @@ impl BlockBody {
             output_note_batches,
             created_nullifiers,
             transactions,
-            public_logs,
+            transaction_logs,
             code_patch,
         ))
     }
@@ -184,7 +184,7 @@ impl BlockBody {
         output_note_batches: Vec<OutputNoteBatch>,
         created_nullifiers: Vec<Nullifier>,
         transactions: Vec<OrderedTransactionHeaders>,
-        public_logs: Vec<TransactionLogs>,
+        transaction_logs: Vec<TransactionLogs>,
         code_patch: BlockCodePatch,
     ) -> Self {
         Self {
@@ -192,7 +192,7 @@ impl BlockBody {
             output_note_batches,
             created_nullifiers,
             transactions,
-            public_logs,
+            transaction_logs,
             code_patch,
         }
     }
@@ -223,8 +223,8 @@ impl BlockBody {
 
     /// Returns the complete logs of each transaction, including empty collections, in the order
     /// of the transactions across batches.
-    pub fn public_logs(&self) -> &[TransactionLogs] {
-        &self.public_logs
+    pub fn transaction_logs(&self) -> &[TransactionLogs] {
+        &self.transaction_logs
     }
 
     /// Returns the merged code patch of the batches in this block.
@@ -310,7 +310,7 @@ impl BlockBody {
             self.output_note_batches,
             self.created_nullifiers,
             self.transactions,
-            self.public_logs,
+            self.transaction_logs,
             self.code_patch,
         )
     }
@@ -352,13 +352,13 @@ impl From<ProposedBlock> for BlockBody {
             .collect();
         let created_nullifiers = created_nullifiers.keys().copied().collect::<Vec<_>>();
         // Preserve batch grouping while aggregating public logs in transaction order.
-        let (transactions, public_logs) = batches.into_transactions_and_logs();
+        let (transactions, transaction_logs) = batches.into_transactions_and_logs();
         Self {
             updated_accounts,
             output_note_batches,
             created_nullifiers,
             transactions,
-            public_logs,
+            transaction_logs,
             code_patch,
         }
     }

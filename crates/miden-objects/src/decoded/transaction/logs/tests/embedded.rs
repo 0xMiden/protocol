@@ -62,7 +62,7 @@ fn logged_owners() -> (ProvenBatch, BlockBody) {
         )
         .unwrap(),
     ]);
-    let public_logs = vec![logs.clone(), logs, TransactionLogs::default()];
+    let transaction_logs = vec![logs.clone(), logs, TransactionLogs::default()];
     let updates = vec![
         BatchAccountUpdate::new(
             public,
@@ -87,7 +87,7 @@ fn logged_owners() -> (ProvenBatch, BlockBody) {
         vec![],
         1.into(),
         headers.clone(),
-        public_logs.clone(),
+        transaction_logs.clone(),
         BatchCodePatch::default(),
         dummy_execution_proof(),
     )
@@ -101,7 +101,7 @@ fn logged_owners() -> (ProvenBatch, BlockBody) {
         vec![],
         vec![],
         grouped_headers,
-        public_logs,
+        transaction_logs,
         BlockCodePatch::default(),
     )
     .unwrap();
@@ -123,12 +123,12 @@ fn embedded_logs_roundtrip_preserves_mixed_owners() {
         .decode_and_build_unchecked()
         .unwrap();
     assert_eq!(body, decoded);
-    let public_logs = &wire.public_logs;
-    assert_eq!(public_logs.len(), 3);
-    assert_eq!(public_logs[0].logs.len(), 2);
-    assert!(public_logs[2].logs.is_empty());
+    let transaction_logs = &wire.transaction_logs;
+    assert_eq!(transaction_logs.len(), 3);
+    assert_eq!(transaction_logs[0].logs.len(), 2);
+    assert!(transaction_logs[2].logs.is_empty());
     // A transaction against a private account carries its log payload like any other.
-    assert_eq!(public_logs[1].logs.len(), 2);
+    assert_eq!(transaction_logs[1].logs.len(), 2);
 }
 
 #[rstest]
@@ -140,22 +140,22 @@ fn embedded_logs_roundtrip_preserves_mixed_owners() {
 fn tampered_embedded_logs_are_rejected(#[case] mutation: u8) {
     let (batch, body) = logged_owners();
     let mut wire_batch = proto::transaction::ProvenBatch::from(&batch);
-    let public_logs = &mut wire_batch.public_logs;
+    let transaction_logs = &mut wire_batch.transaction_logs;
     match mutation {
-        0 => public_logs.clear(),
+        0 => transaction_logs.clear(),
         1 => {
-            public_logs.pop();
+            transaction_logs.pop();
         },
         // Logs are associated with headers by position, so reordering is caught by the commitments.
-        2 => public_logs.swap(0, 2),
+        2 => transaction_logs.swap(0, 2),
         3 => {
-            public_logs.remove(1);
+            transaction_logs.remove(1);
         },
-        4 => public_logs[0].logs[0].content.clear(),
+        4 => transaction_logs[0].logs[0].content.clear(),
         _ => unreachable!(),
     }
     let mut wire_body = proto::blockchain::BlockBody::from(&body);
-    wire_body.public_logs = wire_batch.public_logs.clone();
+    wire_body.transaction_logs = wire_batch.transaction_logs.clone();
     let errors = [
         proto::transaction::ProvenBatch::decode(wire_batch.encode_to_vec().as_slice())
             .unwrap()
@@ -169,9 +169,9 @@ fn tampered_embedded_logs_are_rejected(#[case] mutation: u8) {
     for error in errors {
         let source = error_source::<TransactionLogError>(&error).unwrap();
         if matches!(mutation, 2 | 4) {
-            assert!(matches!(source, TransactionLogError::PublicLogsCommitmentMismatch));
+            assert!(matches!(source, TransactionLogError::CommitmentMismatch));
         } else {
-            assert!(matches!(source, TransactionLogError::PublicLogsAssociationMismatch));
+            assert!(matches!(source, TransactionLogError::TransactionCountMismatch));
         }
     }
 }
@@ -191,9 +191,7 @@ fn checked_owners_revalidate_public_log_associations() {
     );
     assert!(matches!(
         result,
-        Err(BlockBodyError::TransactionLogs(
-            TransactionLogError::PublicLogsAssociationMismatch
-        ))
+        Err(BlockBodyError::TransactionLogs(TransactionLogError::TransactionCountMismatch))
     ));
     let result = ProvenBatch::new(
         batch.reference_block_commitment(),
@@ -209,8 +207,6 @@ fn checked_owners_revalidate_public_log_associations() {
     );
     assert!(matches!(
         result,
-        Err(ProvenBatchError::TransactionLogs(
-            TransactionLogError::PublicLogsAssociationMismatch
-        ))
+        Err(ProvenBatchError::TransactionLogs(TransactionLogError::TransactionCountMismatch))
     ));
 }

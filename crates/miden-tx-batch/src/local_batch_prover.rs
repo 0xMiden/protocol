@@ -129,7 +129,7 @@ impl LocalBatchProver {
         proposed_batch: ProposedBatch,
         proof: ExecutionProof,
     ) -> Result<ProvenBatch, ProvenBatchError> {
-        let public_logs =
+        let transaction_logs =
             proposed_batch.transactions().iter().map(|tx| tx.logs().clone()).collect();
         let tx_headers = proposed_batch.transaction_headers();
         let (
@@ -154,7 +154,7 @@ impl LocalBatchProver {
             output_notes,
             batch_expiration_block_num,
             tx_headers,
-            public_logs,
+            transaction_logs,
             code_patch,
             proof,
         )
@@ -190,7 +190,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn proving_preserves_public_logs() {
+    fn proving_preserves_transaction_logs() {
         let mut mmr = Mmr::default();
         for number in 0..3 {
             mmr.add(BlockHeader::mock(number, None, None, &[]).commitment()).unwrap();
@@ -250,9 +250,9 @@ mod tests {
         let batch = LocalBatchProver::build_proven_batch(proposal.clone(), dummy_execution_proof())
             .unwrap();
         assert_eq!(batch.id(), expected_id);
-        assert_eq!(batch.public_logs(), expected);
+        assert_eq!(batch.transaction_logs(), expected);
         assert_eq!(
-            LocalBatchProver::default().prove_dummy(proposal).unwrap().public_logs(),
+            LocalBatchProver::default().prove_dummy(proposal).unwrap().transaction_logs(),
             expected
         );
     }

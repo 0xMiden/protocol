@@ -250,9 +250,9 @@ impl TransactionLogs {
         for logs in logs {
             count = count
                 .checked_add(logs.num_content_words())
-                .ok_or(TransactionLogError::PublicLogsLimitExceeded)?;
+                .ok_or(TransactionLogError::AggregateLimitExceeded)?;
             if count > Self::MAX_AGGREGATE_NUM_WORDS {
-                return Err(TransactionLogError::PublicLogsLimitExceeded);
+                return Err(TransactionLogError::AggregateLimitExceeded);
             }
         }
         Ok(())
@@ -275,11 +275,11 @@ impl TransactionLogs {
     ) -> Result<(), TransactionLogError> {
         Self::check_aggregate_num_words(logs)?;
         if headers.clone().count() != logs.len() {
-            return Err(TransactionLogError::PublicLogsAssociationMismatch);
+            return Err(TransactionLogError::TransactionCountMismatch);
         }
         for (logs, header) in logs.iter().zip(headers) {
             if logs.commitment() != header.logs_commitment() {
-                return Err(TransactionLogError::PublicLogsCommitmentMismatch);
+                return Err(TransactionLogError::CommitmentMismatch);
             }
         }
         Ok(())
