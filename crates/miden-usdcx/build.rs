@@ -75,14 +75,14 @@ fn main() -> Result<()> {
 
     // The library is assembled first and seeded into the registry: both workspaces below declare it
     // as a dependency.
-    let xreserve_lib = assemble_project(
+    let usdcx_lib = assemble_project(
         source_dir.join(ASM_XRESERVE_DIR).join(PROJECT_MANIFEST),
         ProjectTargetSelector::Library,
         &mut registry,
         &target_dir,
         skip_assembly,
     )?;
-    registry.cache_package(xreserve_lib).into_diagnostic()?;
+    registry.cache_package(usdcx_lib).into_diagnostic()?;
 
     // Each package is written to a file named after itself (e.g. `xreserve-faucet-extension.masp`),
     // so the package name is the include path the Rust side uses.
