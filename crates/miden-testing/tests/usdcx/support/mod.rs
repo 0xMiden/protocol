@@ -14,18 +14,11 @@
 //! in its own (account-context) memory and `exec`s the shell — exactly the production
 //! `xreserve_mint` calling shape.
 
-#![allow(dead_code)]
-
 pub mod mint_transport;
 pub mod w2admin;
 
-// The standard pause / blocklist admin-note factories live with the rest of the standard-admin
-// fixtures; re-exported here so every suite reaches them through `support::*` as before.
-// Each test binary compiles this module separately and pulls in only the helpers it uses, so the
-// re-export is legitimately unused in most of them.
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 // Attestation fixtures — deterministic secp256k1 keys and signatures generated IN-TEST (the
@@ -78,7 +71,6 @@ use miden_standards::account::policies::{
 };
 use miden_standards::account::wallets::BasicWallet;
 use miden_standards::code_builder::CodeBuilder;
-use miden_standards::interop::eth::EthEmbeddedAccountId;
 use miden_standards::note::config::{
     BlocklistConfigNote,
     ConstantFeePolicyConfigNote,
@@ -117,11 +109,11 @@ use miden_usdcx::xreserve_lib::XReserveLibrary;
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 use sha3::{Digest, Keccak256};
-#[allow(unused_imports)]
+// The standard pause / blocklist admin-note factories live with the other standard-admin
+// fixtures in `w2admin`; re-exported so every suite reaches them through `support::*`.
 pub use w2admin::{
     stock_block_note,
     stock_min_burn_note,
-    stock_pause_action_note,
     stock_pause_note,
     stock_set_max_supply_note,
     stock_unblock_note,
@@ -348,21 +340,9 @@ pub fn tripwire_serial_guard_blocking() -> tokio::sync::MutexGuard<'static, ()> 
 /// deviation; the shell itself uses no memory at all).
 pub const INTENT_PTR: u64 = 1024;
 
-fn collect_masm_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    for entry in std::fs::read_dir(dir).expect("asm directory must be readable") {
-        let path = entry.expect("directory entry must be readable").path();
-        if path.is_dir() {
-            collect_masm_files(&path, out);
-        } else if path.extension().is_some_and(|e| e == "masm") {
-            out.push(path);
-        }
-    }
-}
-
 /// Memory bases for the attestation operands the drivers stage alongside the preimage, mirroring
 /// how the production policy hands `validate` and `verify_attestation` pointers into
 /// the hash-verified attestation attachment. All word-aligned and clear of `INTENT_PTR`.
-pub const FEE_AMOUNT_PTR: u64 = 0;
 pub const PUBKEY_PTR: u64 = 8;
 pub const SIGNATURE_PTR: u64 = 24;
 
@@ -778,105 +758,6 @@ fn stage_preimage(src: &mut String, felts: &[Felt]) {
     stage_felts(src, felts, INTENT_PTR);
 }
 
-/// Generates the per-case shell-driver component source: a CALL-entered account proc that stages
-/// the case's preimage and `feeAmount`, pushes the `validate` inputs `[intent_ptr,
-/// intent_num_words, fee_amount_ptr, scale_exp, amount_y]`, `exec`s the shell, and (happy path)
-/// asserts the returned `intent_num_bytes`.
-///
-/// `validate` is the parser's single entry, so one driver serves every mint-precondition stage: a
-/// case reaches the stage it targets by being valid for the stages that run before it.
-pub fn validate_driver_src(
-    preimage: &[Felt],
-    intent_num_words: u64,
-    fee_amount: &[Felt],
-    amount_y: u64,
-    expected_intent_num_bytes: Option<u32>,
-) -> String {
-    validate_driver_src_inner(
-        preimage,
-        intent_num_words,
-        fee_amount,
-        amount_y,
-        expected_intent_num_bytes,
-        false,
-    )
-}
-
-/// Like [`validate_driver_src`], but overwrites the staged intent's `remoteToken` with eight felts
-/// taken from the advice stack before entering `validate`.
-///
-/// The faucet compares `remoteToken` against its OWN account id, and an account id is a hash over
-/// the account's code — which includes this very driver. A driver that baked the bound token into
-/// its source would therefore change the id it is trying to match. Taking the eight limbs as
-/// transaction inputs breaks that circularity: the account is built first, and the Rust encoder
-/// then produces the bytes for the id it actually got ([`own_token_advice`]).
-pub fn validate_driver_src_own_token(
-    preimage: &[Felt],
-    intent_num_words: u64,
-    fee_amount: &[Felt],
-    amount_y: u64,
-    expected_intent_num_bytes: Option<u32>,
-) -> String {
-    validate_driver_src_inner(
-        preimage,
-        intent_num_words,
-        fee_amount,
-        amount_y,
-        expected_intent_num_bytes,
-        true,
-    )
-}
-
-fn validate_driver_src_inner(
-    preimage: &[Felt],
-    intent_num_words: u64,
-    fee_amount: &[Felt],
-    amount_y: u64,
-    expected_intent_num_bytes: Option<u32>,
-    splice_own_token: bool,
-) -> String {
-    let mut src = String::from(
-        "use xreserve::deposit_intent\n\n\
-         #! Test driver: stages a DepositIntent preimage and a feeAmount in the account context\n\
-         #! and execs the faucet mint-precondition shell.\n\
-         #!\n\
-         #! Inputs:  [pad(16)]\n\
-         #! Outputs: [pad(16)]\n\
-         #!\n\
-         #! Invocation: call\n\
-         @account_procedure\n\
-         pub proc drive\n",
-    );
-    stage_preimage(&mut src, preimage);
-    if splice_own_token {
-        for i in 0..8 {
-            let addr = INTENT_PTR + REMOTE_TOKEN_FELT_OFF + i;
-            writeln!(src, "    adv_push mem_store.{addr}").unwrap();
-        }
-    }
-    stage_felts(&mut src, fee_amount, FEE_AMOUNT_PTR);
-    writeln!(src, "    push.{amount_y}").unwrap();
-    writeln!(src, "    push.{FEE_AMOUNT_PTR}").unwrap();
-    writeln!(src, "    push.{intent_num_words}").unwrap();
-    writeln!(src, "    push.{INTENT_PTR}").unwrap();
-    src.push_str("    exec.deposit_intent_parser::validate\n");
-    match expected_intent_num_bytes {
-        // happy path: pin the shell's output, restoring the 16-depth call boundary
-        Some(expected) => {
-            writeln!(
-                src,
-                "    push.{expected} assert_eq.err=\"driver: intent_num_bytes mismatch\""
-            )
-            .unwrap();
-        },
-        // reject path: balance the would-be output so an unexpected non-trapping run
-        // returns cleanly and the test's exact-error assertion reports the mismatch
-        None => src.push_str("    drop\n"),
-    }
-    src.push_str("end\n");
-    src
-}
-
 /// Generates the nonce-guard driver: push a `usedNonces` key and run the replay guard.
 ///
 /// Under DC-14 the guard takes the key the caller already derived — the policy needs the same Word
@@ -931,20 +812,6 @@ pub fn rebuild_driver_src(
     src
 }
 
-/// The first felt of the DepositIntent `remoteToken` field in a staged preimage (wire bytes
-/// 44..76, four wire bytes per felt).
-const REMOTE_TOKEN_FELT_OFF: u64 = 11;
-
-/// The eight advice felts [`validate_driver_src_own_token`] splices into a staged intent: the
-/// packed limbs of `EthEmbeddedAccountId::from_account_id(faucet_id).to_bytes32()`, produced by the
-/// RUST encoder.
-pub fn own_token_advice(faucet_id: AccountId) -> Vec<Felt> {
-    miden_usdcx::xreserve::encoding::bytes32_to_packed_felts(
-        &EthEmbeddedAccountId::from_account_id(faucet_id).to_bytes32(),
-    )
-    .to_vec()
-}
-
 /// Generates the P2 slot-binding probe component: reads the domain config slot via
 /// `word("label")[0..2]` + `active_account::get_item` and pins the fixture word —
 /// proving the `StorageSlotName` ↔ `word("…")` linkage and the call-context `get_item`
@@ -976,36 +843,13 @@ pub fn slot_probe_src(domain: Word) -> String {
 // ================================================================================================
 
 /// Felt offsets in a staged DepositIntent preimage: the two uint256 money fields (`amount` at
-/// felts 2..9, `maxFee` at felts 43..50) and the `hookDataLen` limb at felt 59.
+/// felts 2..9, `maxFee` at felts 43..50).
 ///
 /// Each is the field's byte offset in the wire format divided by four, since one felt packs four
 /// bytes. They mirror the MASM layout constants of the same names, and the two definitions are
 /// held together by `constant_parity.rs`.
 pub const AMOUNT_FELT_OFF: usize = 2;
 pub const MAX_FEE_FELT_OFF: usize = 43;
-pub const HOOK_DATA_LEN_FELT_OFF: usize = 59;
-
-/// Clones a base accept preimage and overwrites the `amount` and `maxFee` fields with the
-/// 8 u32-LE limbs of the chosen canonical `amt-*` vectors (read from the shared artifact — no
-/// copied vector tables). The rest of the DepositIntent envelope (magic / version /
-/// nonzero fields / length) is unchanged, so the shared-encoding structural parse stays valid and
-/// execution reaches the amount reduction and its compares.
-pub fn splice_amounts(base: &[Felt], amount_limbs: [u32; 8], maxfee_limbs: [u32; 8]) -> Vec<Felt> {
-    let mut preimage = base.to_vec();
-    for (i, limb) in amount_limbs.iter().enumerate() {
-        preimage[AMOUNT_FELT_OFF + i] = Felt::from(*limb);
-    }
-    for (i, limb) in maxfee_limbs.iter().enumerate() {
-        preimage[MAX_FEE_FELT_OFF + i] = Felt::from(*limb);
-    }
-    preimage
-}
-
-/// The 8 u32-LE `feeAmount` limbs as felts (`Felt::from(u32)`, infallible —
-/// `felt-construction`), in the order the reducer reads them out of memory.
-pub fn fee_amount_felts(limbs: [u32; 8]) -> Vec<Felt> {
-    limbs.iter().map(|l| Felt::from(*l)).collect()
-}
 
 /// Like `run_call_driver`, but stages an optional `feeAmount` advice stack into the tx
 /// context (`extend_advice_inputs`). `None` ⇒ no advice staged (the missing-advice case,
@@ -1242,35 +1086,6 @@ pub struct CompositionHarness {
     pub mock_chain: MockChain,
     pub account_id: AccountId,
     pub driver_code: AccountComponentCode,
-    pub probe_code: AccountComponentCode,
-}
-
-pub fn setup_bare_immutable_faucet(
-    token_supply: u64,
-    max_supply: u64,
-) -> Result<CompositionHarness> {
-    let faucet = FungibleFaucet::builder()
-        .name(TokenName::new("USDCx")?)
-        .symbol(TokenSymbol::new("USDCX")?)
-        .decimals(6)
-        .max_supply(AssetAmount::new(max_supply).context("invalid max_supply")?)
-        .token_supply(AssetAmount::new(token_supply).context("invalid token_supply")?)
-        // is_max_supply_mutable defaults to false (immutable) — the control fixture.
-        .build()
-        .context("failed to build the bare immutable FungibleFaucet")?;
-    let placeholder = FungibleFaucet::code().clone();
-
-    let mut builder = MockChain::builder();
-    let account = builder
-        .add_existing_account_from_components(Auth::IncrNonce, [faucet.into()])
-        .context("adding the bare immutable faucet account")?;
-    let mock_chain = builder.build().context("building the bare-faucet MockChain")?;
-    Ok(CompositionHarness {
-        mock_chain,
-        account_id: account.id(),
-        driver_code: placeholder.clone(),
-        probe_code: placeholder,
-    })
 }
 
 pub fn composition_supply_probe_src(expected_token_supply: u64) -> String {
@@ -1395,26 +1210,6 @@ pub fn manager_pause_call_note(sender: AccountId, seed: u64) -> Result<Note> {
         .build()?)
 }
 
-/// Executes a stock `PausableManager::pause` note (sent by `sender`) against the faucet `account` —
-/// the CompositionHarness-shaped twin of [`run_pause_against`]. The procedure IS installed, so the
-/// verdict is the role gate's: the Domain pauser succeeds and anyone else traps the role error.
-pub async fn run_pause_tx(
-    h: &CompositionHarness,
-    account: &Account,
-    sender: AccountId,
-    seed: u64,
-) -> std::result::Result<ExecutedTransaction, TransactionExecutorError> {
-    let note = manager_pause_call_note(sender, seed)
-        .expect("building the manager pause-call note (test-setup invariant)");
-    h.mock_chain
-        .build_transaction(account.clone())
-        .unauthenticated_input_note(note.clone())
-        .build()
-        .expect("building the pause transaction")
-        .execute()
-        .await
-}
-
 // AUTHORITY-GATE ERROR MIRROR
 // ================================================================================================
 
@@ -1468,19 +1263,6 @@ pub fn read_min_burn_size(account: &Account) -> Result<Word> {
 // set_max_supply — stock admin setter note + token_config read-back
 // ================================================================================================
 
-/// The exact stock error `set_max_supply` traps when the faucet's max_supply is immutable
-/// (`fungible.masm:40` ERR_MAX_SUPPLY_NOT_MUTABLE). Constructed inline (a stock protocol error, not
-/// an xusdc shell error, so it is not in `SHELL_ERR_TABLE`).
-pub fn err_max_supply_not_mutable() -> MasmError {
-    MasmError::from_static_str("max supply is not mutable")
-}
-
-/// The exact stock error `set_max_supply` traps when `new_max_supply < token_supply`
-/// (`fungible.masm:41` ERR_NEW_MAX_SUPPLY_BELOW_TOKEN_SUPPLY).
-pub fn err_new_max_supply_below_token_supply() -> MasmError {
-    MasmError::from_static_str("new max supply is less than current token supply")
-}
-
 /// Reads the faucet `token_config` value word `[token_supply, max_supply, decimals, token_symbol]`
 /// from a committed/evolved account — the full-word read-back the set_max_supply write-integrity
 /// test uses to prove `set_max_supply` changed ONLY word[1] (max_supply).
@@ -1491,77 +1273,18 @@ pub fn read_token_config(account: &Account) -> Result<Word> {
         .map_err(|e| anyhow::anyhow!("reading the token_config value slot: {e}"))
 }
 
-pub enum GuardSelection {
-    /// PRODUCTION `XReserveStablecoinBuilder::build_components` (the attestation mint policy ONLY,
-    /// no reserved alternates — the sole-supply-surface invariant).
-    ProductionAttestation,
-    /// TEST-ONLY oracle (test-harness [`oracle_components`]): allow-all mint + allow-all burn
-    /// ACTIVE — the builder-bypassing contrast fixture for non-vacuity controls.
-    OracleAllowAll,
-}
-
-/// A guarded mint harness: the composition account WITH the `TokenPolicyManager` (the attestation
-/// policy or allow-all per the [`GuardSelection`]), plus the resolved ACTIVE mint-policy proc
-/// root. The production path is composed by `XReserveStablecoinBuilder::build_components`; the
-/// allow-all oracle by the test-only [`oracle_components`] helper. Pause is the stock
-/// `PausableManager` gated on the Domain pauser role by the account's procedure-role map; the
-/// `is_paused` slot it writes is installed by the base `Pausable` component (v0.16 #2944 moved it
-/// out of `FungibleFaucet`).
-pub struct GuardedMint {
-    pub harness: CompositionHarness,
-    pub policy_root: Word,
-}
-
-/// Like [`setup_mint_composition_account`] but ALSO installs the `TokenPolicyManager` (the
-/// attestation policy or allow-all per `selection`) via [`XReserveStablecoinBuilder`]. The
-/// attestation policy rides the same `xreserve` library component (its
-/// `mint_policy::check_policy` proc). The production arm build-seeds the caller's `domain` word
-/// (element 0) through the generated `XReserveStablecoinBuilder::builder()`.
-///
-/// `is_max_supply_mutable` configures the built faucet's stock max-supply mutability flag (threaded
-/// into the `FungibleFaucet::builder()` chain). The production builder REJECTS an immutable
-/// max_supply at build time, so every `ProductionAttestation` caller must pass `true`; the
-/// `OracleAllowAll` path bypasses the builder and is unaffected. The immutable control
-/// (`set_max_supply_immutable_traps`) builds its immutable fixture via the builder-bypassing
-/// [`setup_bare_immutable_faucet`] instead of this helper.
-#[allow(clippy::too_many_arguments)]
+/// Builds a faucet from the production [`XReserveStablecoinBuilder`] components, plus a test
+/// driver and a no-effects probe, so the attestation policy is the active mint policy. The
+/// caller's `domain` word (element 0) is build-seeded. Pause is the stock `PausableManager` gated
+/// on the Domain pauser role by the account's procedure-role map; the `is_paused` slot it writes is
+/// installed by the base `Pausable` component.
 pub fn setup_guarded_mint_account(
-    selection: GuardSelection,
-    max_supply: u64,
     token_supply: u64,
     domain: Word,
-    nonce_seed: Option<(Word, Word)>,
-    attesters_seed: Option<(Word, Word)>,
     driver_src: &str,
     probe_src: &str,
-    is_max_supply_mutable: bool,
-) -> Result<GuardedMint> {
+) -> Result<CompositionHarness> {
     let library = assemble_xreserve_lib()?;
-
-    let map_of = |seed: Option<(Word, Word)>, what: &str| -> Result<StorageMap> {
-        match seed {
-            Some((key, marker)) => StorageMap::with_entries([(StorageMapKey::new(key), marker)])
-                .map_err(|e| anyhow::anyhow!("seeding the {what} map fixture: {e}")),
-            None => Ok(StorageMap::new()),
-        }
-    };
-
-    let xreserve_component = AccountComponent::new(
-        library.clone(),
-        vec![
-            StorageSlot::with_value(XReserveFaucetExtension::domain_config_slot().clone(), domain),
-            StorageSlot::with_map(
-                XReserveFaucetExtension::used_nonces_slot().clone(),
-                map_of(nonce_seed, "usedNonces")?,
-            ),
-            StorageSlot::with_map(
-                XReserveFaucetExtension::xreserve_attesters_slot().clone(),
-                map_of(attesters_seed, "xReserveAttesters")?,
-            ),
-        ],
-        AccountComponentMetadata::new("xusdc-mint-composition-harness"),
-    )
-    .context("binding the xreserve library + all composition slots as a component")?;
 
     let link = |path: &'static str, src: &str, what: &str| -> Result<AccountComponentCode> {
         CodeBuilder::new()
@@ -1579,46 +1302,19 @@ pub fn setup_guarded_mint_account(
     )
     .context("binding the mint composition driver component")?;
     let probe_component = AccountComponent::new(
-        probe_code.clone(),
+        probe_code,
         vec![],
         AccountComponentMetadata::new("xusdc-mint-composition-probe"),
     )
     .context("binding the no-effects probe component")?;
 
-    let faucet = FungibleFaucet::builder()
-        .name(TokenName::new("USDCx")?)
-        .symbol(TokenSymbol::new("USDCX")?)
-        .decimals(6)
-        .max_supply(AssetAmount::new(max_supply).context("invalid max_supply")?)
-        .token_supply(AssetAmount::new(token_supply).context("invalid token_supply")?)
-        .is_max_supply_mutable(is_max_supply_mutable)
-        .build()
-        .context("failed to build FungibleFaucet")?;
-
-    // Resolve the attestation-policy root from the harness component. It carries the whole library,
-    // so the procedure answers to its LIBRARY path here; the shipped faucet component re-exports
-    // the same procedure, and therefore the same root, under its own path.
-    let attestation_root: Word = library_attestation_mint_policy_root(&xreserve_component)?;
-    let (mut components, policy_root) = match selection {
-        // PRODUCTION path: the real builder — attestation policy ONLY (no reserved alternates).
-        // The caller's `domain` word (element 0) is build-seeded.
-        GuardSelection::ProductionAttestation => {
-            let domain = u32::try_from(domain[0].as_canonical_u64())
-                .map(CircleDomain::new)
-                .context("the fixture domain word element 0 must be a u32")?;
-            let components = production_builder(token_supply, domain)
-                .context("building the production attestation faucet")?
-                .build_components()
-                .map_err(|e| anyhow::anyhow!("composing the production attestation faucet: {e}"))?;
-            (components, attestation_root)
-        },
-        // TEST-ONLY oracle: allow-all mint + allow-all burn ACTIVE (builder-bypassing contrast).
-        GuardSelection::OracleAllowAll => {
-            let components = oracle_components(faucet, xreserve_component)
-                .context("composing the oracle allow-all faucet")?;
-            (components, Word::from(MintPolicy::allow_all().root()))
-        },
-    };
+    let domain = u32::try_from(domain[0].as_canonical_u64())
+        .map(CircleDomain::new)
+        .context("the fixture domain word element 0 must be a u32")?;
+    let mut components = production_builder(token_supply, domain)
+        .context("building the production attestation faucet")?
+        .build_components()
+        .map_err(|e| anyhow::anyhow!("composing the production attestation faucet: {e}"))?;
     components.push(driver_component);
     components.push(probe_component);
 
@@ -1626,49 +1322,11 @@ pub fn setup_guarded_mint_account(
     let account = add_faucet_account(&mut mc, Auth::IncrNonce, components)
         .context("adding guarded faucet")?;
     let mock_chain = mc.build().context("building MockChain")?;
-    Ok(GuardedMint {
-        harness: CompositionHarness {
-            mock_chain,
-            account_id: account.id(),
-            driver_code,
-            probe_code,
-        },
-        policy_root,
+    Ok(CompositionHarness {
+        mock_chain,
+        account_id: account.id(),
+        driver_code,
     })
-}
-
-/// TEST-ONLY allow-all oracle composition: the stock `MintAllowAll` + `BurnAllowAll` ACTIVE — the
-/// builder-bypassing contrast fixture for non-vacuity controls (the production builder REJECTS
-/// any active mint policy that is not the attestation policy, so this shape is constructible only
-/// here, in the test harness).
-fn oracle_components(
-    faucet: FungibleFaucet,
-    xreserve_component: AccountComponent,
-) -> Result<Vec<AccountComponent>> {
-    let manager = TokenPolicyManager::builder()
-        .active_mint_policy(MintPolicy::allow_all())
-        .active_burn_policy(BurnPolicy::allow_all())
-        .build();
-    // No PausableManager (the Domain-Pauser-only model); the base Pausable component installs the
-    // is_paused slot execute_mint_policy's assert_not_paused reads (v16 — #2944 moved it out of
-    // FungibleFaucet). The manager iterator yields [manager, then one companion per distinct
-    // policy root] — here the two stock allow-all companions, both kept.
-    let mut parts = manager.into_iter();
-    let manager_component = parts.next().expect("manager component first");
-    let companions: Vec<AccountComponent> = parts.collect();
-    anyhow::ensure!(
-        companions.len() == 2,
-        "allow-all-oracle seam: expected the 2 stock allow-all companions, got {}",
-        companions.len()
-    );
-    let mut components = vec![faucet.into(), Pausable::unpaused().into(), xreserve_component];
-    components.push(manager_component);
-    components.extend(companions); // [MintAllowAll, BurnAllowAll]
-    Ok(components)
-}
-
-fn felt_from_u64(value: u64) -> Felt {
-    Felt::new(value).expect("a burn magnitude (< 2^63) is a valid field element")
 }
 
 pub enum BurnGuardSelection {
@@ -1694,9 +1352,6 @@ pub struct BurnPolicyHarness {
     pub burn_note: Note,
     /// The single fungible burn asset (`FungibleAsset::new(faucet_id, burn_amount)`).
     pub asset: FungibleAsset,
-    pub burn_root: Word,
-    pub min_burn_size: u64,
-    pub burn_amount: u64,
 }
 
 /// Seeds the burn oracle through the stock RBAC builder with the same five roles as production.
@@ -1839,12 +1494,6 @@ pub fn setup_burn_policy_account(
     )
     .context("binding the xreserve library + all composition slots as a component")?;
 
-    let burn_root = Word::from(
-        XReserveStablecoinBuilder::burn_policy_component()
-            .get_procedure_root_by_path(XRESERVE_BURN_POLICY_PROC_PATH)
-            .context("burn-policy component exports its check procedure")?,
-    );
-
     let faucet = FungibleFaucet::builder()
         .name(TokenName::new("USDCx")?)
         .symbol(TokenSymbol::new("USDCX")?)
@@ -1900,20 +1549,16 @@ pub fn setup_burn_policy_account(
         user_id,
         burn_note,
         asset,
-        burn_root,
-        min_burn_size,
-        burn_amount,
     })
 }
 
-/// The user send tx-script that emits `burn_note` exactly (ported from the grounding test
-/// `burn_canary.rs:57-91`): pushes `burn_note`'s recipient digest + the note's OWN metadata
-/// (`note_type` + `tag`, read from `burn_note.metadata()`) into `output_note::create`, then `call`s
-/// the BasicWallet `move_asset_to_note` to draw `fungible_asset` from the executing user's vault
-/// into that note. Reading the note's own metadata keeps the emitted note's id == `burn_note.id()`
-/// for BOTH the stock `BurnNote` (Public + `with_account_target`) and the `XReserveBurnNote`
-/// (Public + the fixed xUSDC burn tag) — NoteId commits to metadata, so a recomputed tag would
-/// break id parity.
+/// The user send tx-script that emits `burn_note` exactly: pushes `burn_note`'s recipient digest +
+/// the note's OWN metadata (`note_type` + `tag`, read from `burn_note.metadata()`) into
+/// `output_note::create`, then `call`s the BasicWallet `move_asset_to_note` to draw
+/// `fungible_asset` from the executing user's vault into that note. Reading the note's own metadata
+/// keeps the emitted note's id == `burn_note.id()` for BOTH the stock `BurnNote` (Public +
+/// `with_account_target`) and the `XReserveBurnNote` (Public + the fixed xUSDC burn tag) — NoteId
+/// commits to metadata, so a recomputed tag would break id parity.
 pub fn send_burn_note_script(
     burn_note: &Note,
     fungible_asset: &FungibleAsset,
@@ -2018,8 +1663,7 @@ pub fn attachment_advice(note: &Note) -> AdviceInputs {
     advice
 }
 
-/// Reads the faucet's committed `token_supply` from its `token_config` slot post-block (ported from
-/// the grounding test `burn_canary.rs:94-97`).
+/// Reads the faucet's committed `token_supply` from its `token_config` slot post-block.
 pub fn committed_token_supply(chain: &MockChain, faucet_id: AccountId) -> Result<AssetAmount> {
     let storage = chain.committed_account(faucet_id)?.storage();
     Ok(FungibleFaucet::try_from(storage)?.token_supply())
@@ -2176,28 +1820,6 @@ pub async fn run_stock_unpause_against(
         .await
 }
 
-/// Asserts an executor error carries the EXACT `UnknownAccountProcedure` failure — the pinned
-/// surface when a note `call`s a procedure whose MAST root is NOT in the account code: the kernel's
-/// `authenticate_and_track_procedure` first emits `ACCOUNT_PUSH_PROCEDURE_INDEX_EVENT`, whose host
-/// handler fails with `TransactionKernelError::UnknownAccountProcedure` ("account procedure with
-/// procedure root .. is not in the account procedure index map"), surfacing as
-/// `ProcessorError::Event`, a host event error (so `MasmError` matching
-/// can never see it). Walks the full error chain and asserts the exact static message
-/// (assert-specific-error-in-tests; no bare `is_err()`).
-pub fn assert_unknown_account_procedure(err: &TransactionExecutorError) {
-    let mut messages = vec![err.to_string()];
-    let mut source: Option<&dyn std::error::Error> = std::error::Error::source(err);
-    while let Some(inner) = source {
-        messages.push(inner.to_string());
-        source = inner.source();
-    }
-    assert!(
-        messages.iter().any(|m| m.contains("is not in the account procedure index map")),
-        "expected the exact UnknownAccountProcedure failure (the called proc root is not part of \
-         the account code); actual error chain: {messages:?}"
-    );
-}
-
 // DOM_PAUSER PAUSE — notes + runners for the stock PausableManager procs
 // ================================================================================================
 
@@ -2303,25 +1925,21 @@ pub fn read_is_paused(account: &Account) -> Result<Word> {
         .map_err(|e| anyhow::anyhow!("reading the is_paused value slot: {e}"))
 }
 
-// RBAC ROLE ADMINISTRATION — grant/revoke/set_role_admin notes + runners + role read-backs
+// RBAC ROLE ADMINISTRATION — revoke_role note + runner + role read-backs
 // ================================================================================================
 
-/// Builds a note SENT BY `sender` whose script `call`s a stock rbac member-administration proc
-/// (`grant_role` / `revoke_role`, rbac.masm:197/:228) for (`role`, `member`). Stack contract:
-/// `[role_symbol, account_suffix, account_prefix, pad(13)]` (role on top). Like
-/// `set_max_supply_note`, the stock rbac procs are pure standards procs (CodeBuilder pre-links
-/// StandardsLib), so the absolute-path `call` resolves to the SAME proc root the production account
-/// exposes via the RBAC component re-exports (`account_components/access/rbac.masm`) — no xreserve
-/// link is needed. The role/member felts are injected from the Rust-side `RoleSymbol`/`AccountId`
-/// (single source; no new MASM constants, no new parity surface).
-fn rbac_member_note(
+/// A `revoke_role(role, member)` note sent by `sender` (same role-admin gate: the revoked role's
+/// effective admin). Stack contract: `[role_symbol, account_suffix, account_prefix, pad(13)]`
+/// (role on top). Like `set_max_supply_note`, the stock rbac procs are pure standards procs
+/// (CodeBuilder pre-links StandardsLib), so the absolute-path `call` resolves to the SAME proc root
+/// the production account exposes via the RBAC component re-exports — no xreserve link is needed.
+/// The role/member felts are injected from the Rust-side `RoleSymbol`/`AccountId` (single source;
+/// no new MASM constants, no new parity surface).
+pub fn revoke_role_note(
     sender: AccountId,
-    proc_name: &str,
     role: &RoleSymbol,
     member: AccountId,
     seed: u64,
-    tail0: u32,
-    tail1: u32,
 ) -> Result<Note> {
     // Push 13 pads (deepest), then prefix, suffix, role so the triple ends role-on-top: 13 + 3 =
     // 16.
@@ -2335,22 +1953,21 @@ fn rbac_member_note(
          \x20\x20\x20\x20push.{member_prefix}\n\
          \x20\x20\x20\x20push.{member_suffix}\n\
          \x20\x20\x20\x20push.{role_felt}\n\
-         \x20\x20\x20\x20call.::miden::standards::access::rbac::{proc_name}\n\
+         \x20\x20\x20\x20call.::miden::standards::access::rbac::revoke_role\n\
          \x20\x20\x20\x20dropw dropw dropw dropw\n\
          end\n",
     );
     let script = CodeBuilder::new().compile_note_script(src.clone()).map_err(|e| {
-        anyhow::anyhow!("rbac {proc_name} note script failed to compile: {e}\n{src}")
+        anyhow::anyhow!("rbac revoke_role note script failed to compile: {e}\n{src}")
     })?;
-    // Deterministic note rng (serial only; never affects the gate). Distinct tails ([11,12] grant /
-    // [13,14] revoke / [15,16] set_role_admin) keep serials disjoint from set_attester [1,2] /
-    // pause [3,4] / set_max_supply [5,6] / set_min_burn [7,8] / domain_init [9,10] / dom pause
-    // [21,22] / dom unpause [23,24].
+    // Deterministic note rng (serial only; never affects the gate). The revoke tail [13,14] keeps
+    // serials disjoint from set_attester [1,2] / pause [3,4] / set_max_supply [5,6] /
+    // set_min_burn [7,8] / domain_init [9,10] / dom pause [21,22] / dom unpause [23,24].
     let mut rng = EidosRandomCoin::new(Word::from([
         Felt::from(seed as u32),
         Felt::from((seed >> 32) as u32),
-        Felt::from(tail0),
-        Felt::from(tail1),
+        Felt::from(13u32),
+        Felt::from(14u32),
     ]));
     Ok(NoteBuilder::new(sender, &mut rng)
         .note_type(NoteType::Private)
@@ -2358,103 +1975,9 @@ fn rbac_member_note(
         .build()?)
 }
 
-/// A `grant_role(role, member)` note sent by `sender` (stock gate at v0.16: the granted role's
-/// EFFECTIVE admin).
-pub fn grant_role_note(
-    sender: AccountId,
-    role: &RoleSymbol,
-    member: AccountId,
-    seed: u64,
-) -> Result<Note> {
-    rbac_member_note(sender, "grant_role", role, member, seed, 11, 12)
-}
-
-/// A `revoke_role(role, member)` note sent by `sender` (same role-admin gate: the revoked role's
-/// effective admin).
-pub fn revoke_role_note(
-    sender: AccountId,
-    role: &RoleSymbol,
-    member: AccountId,
-    seed: u64,
-) -> Result<Note> {
-    rbac_member_note(sender, "revoke_role", role, member, seed, 13, 14)
-}
-
-/// A `set_role_admin(role, admin_role)` note sent by `sender`. Stock gate at v0.16: the MANAGED
-/// role's EFFECTIVE admin — its delegated admin, else the built-in `ADMIN` role
-/// (`assert_sender_is_role_admin`, rbac.masm:200).
-/// `admin_role = None` pushes 0 — the stock "clear the delegation" sentinel, after which the role
-/// is `ADMIN`-administered. PROC-LEVEL CHARACTERIZATION ONLY (permissive-auth fixtures): in
-/// production the `set_role_admin` capability is structurally unreachable — its note is not in
-/// the allowlist, so the deployed role-admin graph is
-/// frozen at the build seed.
-/// Stack contract: `[role_symbol, admin_role_symbol, pad(14)]` (role on top).
-pub fn set_role_admin_note(
-    sender: AccountId,
-    role: &RoleSymbol,
-    admin_role: Option<&RoleSymbol>,
-    seed: u64,
-) -> Result<Note> {
-    let role_felt = Felt::from(role).as_canonical_u64();
-    let admin_felt = admin_role.map(|r| Felt::from(r).as_canonical_u64()).unwrap_or(0);
-    let src = format!(
-        "@note_script\n\
-         pub proc main\n\
-         \x20\x20\x20\x20repeat.14 push.0 end\n\
-         \x20\x20\x20\x20push.{admin_felt}\n\
-         \x20\x20\x20\x20push.{role_felt}\n\
-         \x20\x20\x20\x20call.::miden::standards::access::rbac::set_role_admin\n\
-         \x20\x20\x20\x20dropw dropw dropw dropw\n\
-         end\n",
-    );
-    let script = CodeBuilder::new()
-        .compile_note_script(src.clone())
-        .map_err(|e| anyhow::anyhow!("set_role_admin note script failed to compile: {e}\n{src}"))?;
-    let mut rng = EidosRandomCoin::new(Word::from([
-        Felt::from(seed as u32),
-        Felt::from((seed >> 32) as u32),
-        Felt::from(15u32),
-        Felt::from(16u32),
-    ]));
-    Ok(NoteBuilder::new(sender, &mut rng)
-        .note_type(NoteType::Private)
-        .script(script)
-        .build()?)
-}
-
-/// Executes a role-administration `note` against the faucet `account` on a bare `&MockChain` —
-/// the shared body of the grant/revoke/set_role_admin runners. Mirrors [`run_dom_pauser_pause`];
-/// the caller applies the returned delta (the unauthenticated note is not block-proven).
-async fn run_rbac_note_against(
-    chain: &MockChain,
-    account: &Account,
-    note: Note,
-    what: &str,
-) -> std::result::Result<ExecutedTransaction, TransactionExecutorError> {
-    chain
-        .build_transaction(account.clone())
-        .unauthenticated_input_note(note.clone())
-        .build()
-        .unwrap_or_else(|e| panic!("building the {what} transaction: {e}"))
-        .execute()
-        .await
-}
-
-/// Executes a `grant_role` note (sent by `sender`) against the faucet `account`.
-pub async fn run_grant_role_against(
-    chain: &MockChain,
-    account: &Account,
-    sender: AccountId,
-    role: &RoleSymbol,
-    member: AccountId,
-    seed: u64,
-) -> std::result::Result<ExecutedTransaction, TransactionExecutorError> {
-    let note = grant_role_note(sender, role, member, seed)
-        .expect("building the grant_role note (test-setup invariant)");
-    run_rbac_note_against(chain, account, note, "grant_role").await
-}
-
-/// Executes a `revoke_role` note (sent by `sender`) against the faucet `account`.
+/// Executes a `revoke_role` note (sent by `sender`) against the faucet `account` on a bare
+/// `&MockChain`. Mirrors [`run_dom_pauser_pause`]; the caller applies the returned delta (the
+/// unauthenticated note is not block-proven).
 pub async fn run_revoke_role_against(
     chain: &MockChain,
     account: &Account,
@@ -2465,65 +1988,13 @@ pub async fn run_revoke_role_against(
 ) -> std::result::Result<ExecutedTransaction, TransactionExecutorError> {
     let note = revoke_role_note(sender, role, member, seed)
         .expect("building the revoke_role note (test-setup invariant)");
-    run_rbac_note_against(chain, account, note, "revoke_role").await
-}
-
-/// Executes a `set_role_admin` note (sent by `sender`) against the faucet `account`.
-pub async fn run_set_role_admin_against(
-    chain: &MockChain,
-    account: &Account,
-    sender: AccountId,
-    role: &RoleSymbol,
-    admin_role: Option<&RoleSymbol>,
-    seed: u64,
-) -> std::result::Result<ExecutedTransaction, TransactionExecutorError> {
-    let note = set_role_admin_note(sender, role, admin_role, seed)
-        .expect("building the set_role_admin note (test-setup invariant)");
-    run_rbac_note_against(chain, account, note, "set_role_admin").await
-}
-
-/// A `renounce_role(role)` note sent by `sender` (stock gate: SELF-only by construction —
-/// `rbac::renounce_role` reads the note sender and revokes that account's own membership;
-/// re-exported on the account interface, `account_components/access/rbac.masm:12`). Stack
-/// contract: `[role_symbol, pad(15)]`.
-pub fn renounce_role_note(sender: AccountId, role: &RoleSymbol, seed: u64) -> Result<Note> {
-    let role_felt = Felt::from(role).as_canonical_u64();
-    let src = format!(
-        "@note_script\n\
-         pub proc main\n\
-         \x20\x20\x20\x20repeat.15 push.0 end\n\
-         \x20\x20\x20\x20push.{role_felt}\n\
-         \x20\x20\x20\x20call.::miden::standards::access::rbac::renounce_role\n\
-         \x20\x20\x20\x20dropw dropw dropw dropw\n\
-         end\n",
-    );
-    let script = CodeBuilder::new()
-        .compile_note_script(src.clone())
-        .map_err(|e| anyhow::anyhow!("renounce_role note script failed to compile: {e}\n{src}"))?;
-    // Fresh serial tail [31,32] — disjoint from every other admin-note family.
-    let mut rng = EidosRandomCoin::new(Word::from([
-        Felt::from(seed as u32),
-        Felt::from((seed >> 32) as u32),
-        Felt::from(31u32),
-        Felt::from(32u32),
-    ]));
-    Ok(NoteBuilder::new(sender, &mut rng)
-        .note_type(NoteType::Private)
-        .script(script)
-        .build()?)
-}
-
-/// Executes a `renounce_role` note (sent by `sender`, self-targeting) against the faucet `account`.
-pub async fn run_renounce_role_against(
-    chain: &MockChain,
-    account: &Account,
-    sender: AccountId,
-    role: &RoleSymbol,
-    seed: u64,
-) -> std::result::Result<ExecutedTransaction, TransactionExecutorError> {
-    let note = renounce_role_note(sender, role, seed)
-        .expect("building the renounce_role note (test-setup invariant)");
-    run_rbac_note_against(chain, account, note, "renounce_role").await
+    chain
+        .build_transaction(account.clone())
+        .unauthenticated_input_note(note)
+        .build()
+        .unwrap_or_else(|e| panic!("building the revoke_role transaction: {e}"))
+        .execute()
+        .await
 }
 
 /// Reads a role's `role_config` word `[member_count, admin_role_symbol, 0, 0]` from a
@@ -2549,74 +2020,6 @@ pub fn read_role_membership(
         .storage()
         .get_map_item(RoleBasedAccessControl::role_membership_slot(), StorageMapKey::new(key))
         .map_err(|e| anyhow::anyhow!("reading the role_membership entry: {e}"))
-}
-
-// STOCK MinBurnAmount DIRECT-POLICY DRIVER — exec check_policy with a crafted [ASSET_ID,
-// ASSET_VALUE]
-// ================================================================================================
-
-/// Module path of the generated direct burn-policy driver component.
-pub const BURN_POLICY_DRIVER_PATH: &str = "xusdc::test_fixtures::burn_policy_driver";
-
-/// Generates a direct-policy driver: a CALL-entered account proc that pushes a crafted
-/// `[ASSET_ID, ASSET_VALUE]` burn-policy stack (`ASSET_VALUE = [amount, 0, 0, 0]`) and `exec`s
-/// the STOCK `min_burn_amount::check_policy` (the floor comparison the custom policy preserves).
-/// The policy consumes the 8 cells and returns `[]`, restoring the 16-depth `call` boundary. Drives
-/// the floor boundary DIRECTLY as a SUPPLEMENTARY, belt-and-suspenders proof beside the
-/// note-reachable rejects.
-pub fn burn_policy_direct_driver_src(asset_key: Word, amount: u64) -> String {
-    let asset_value = Word::from([felt_from_u64(amount), Felt::ZERO, Felt::ZERO, Felt::ZERO]);
-    format!(
-        "use miden::standards::faucets::policies::burn::min_burn_amount\n\n\
-         #! Test driver: pushes [ASSET_ID, ASSET_VALUE] and execs the stock burn policy directly.\n\
-         #!\n\
-         #! Inputs:  [pad(16)]\n\
-         #! Outputs: [pad(16)]\n\
-         #!\n\
-         #! Invocation: call\n\
-         @account_procedure\n\
-         pub proc drive\n\
-         \x20\x20\x20\x20push.{asset_value}\n\
-         \x20\x20\x20\x20push.{asset_key}\n\
-         \x20\x20\x20\x20exec.min_burn_amount::check_policy\n\
-         end\n",
-    )
-}
-
-/// Builds a MockChain account carrying [the STOCK `MinBurnAmount` component with its floor slot
-/// seeded] + [the generated direct burn-policy driver], reusing [`ShellHarness`] +
-/// [`run_call_driver`]. Used by the direct floor-boundary proofs: the stock `check_policy` reads
-/// only `amount` + its own floor slot.
-pub fn setup_burn_policy_direct_account(
-    min_burn_size: u64,
-    driver_src: &str,
-) -> Result<ShellHarness> {
-    let min_burn =
-        MinBurnAmount::new(AssetAmount::new(min_burn_size).context("invalid min_burn_size")?);
-
-    let driver_code = CodeBuilder::new()
-        .compile_component_code(BURN_POLICY_DRIVER_PATH, driver_src)
-        .with_context(|| {
-            format!("direct driver failed to compile\n--- driver ---\n{driver_src}")
-        })?;
-    let driver_component = AccountComponent::new(
-        driver_code.clone(),
-        vec![],
-        AccountComponentMetadata::new("xusdc-burn-policy-direct-driver"),
-    )
-    .context("binding the direct driver component")?;
-
-    let mut builder = MockChain::builder();
-    let account = builder
-        .add_existing_account_from_components(Auth::IncrNonce, [min_burn.into(), driver_component])
-        .context("adding the direct burn-policy account")?;
-    let mock_chain = builder.build().context("building the direct-policy MockChain")?;
-    Ok(ShellHarness {
-        mock_chain,
-        account_id: account.id(),
-        driver_code,
-        driver_path: BURN_POLICY_DRIVER_PATH,
-    })
 }
 
 // FULL-ASSEMBLY E2E HARNESS — the production-assembled faucet with

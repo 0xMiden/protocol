@@ -58,22 +58,12 @@ fn placeholder_driver_src() -> String {
 }
 
 /// A guarded production faucet with ADMIN and ATTEST_ADMIN on the same account.
-/// The attestation policy is active and `attesters_seed = None` (empty allowlist).
-fn guarded_faucet() -> Result<GuardedMint> {
+/// The attestation policy is active and the attester allowlist starts empty.
+fn guarded_faucet() -> Result<CompositionHarness> {
     let driver = placeholder_driver_src();
     let probe = composition_supply_probe_src(0);
     let domain = dummy_config();
-    setup_guarded_mint_account(
-        GuardSelection::ProductionAttestation,
-        1_000_000,
-        0,
-        domain,
-        None,
-        None,
-        &driver,
-        &probe,
-        true,
-    )
+    setup_guarded_mint_account(0, domain, &driver, &probe)
 }
 
 /// Reads the `xReserveAttesters` allowlist entry for `commitment` from a committed account
@@ -144,10 +134,10 @@ fn production_build_gates_mint_on_the_attestation_policy() -> Result<()> {
 #[tokio::test]
 async fn set_attester_administrator_succeeds() -> Result<()> {
     let gm = guarded_faucet()?;
-    let account = faucet_account(&gm.harness);
+    let account = faucet_account(&gm);
     let commitment = Word::from([10u32, 11, 12, 13]);
 
-    let executed = run_set_attester_tx(&gm.harness, &account, administrator(), commitment, 1, 7)
+    let executed = run_set_attester_tx(&gm, &account, administrator(), commitment, 1, 7)
         .await
         .expect("the administrator's set_attester(K, true) must succeed");
 
@@ -220,10 +210,10 @@ async fn assert_set_attester_non_administrator_rejected(
     key_seed: u32,
 ) -> Result<()> {
     let gm = guarded_faucet()?;
-    let account = faucet_account(&gm.harness);
+    let account = faucet_account(&gm);
     let commitment = Word::from([key_seed, key_seed + 1, key_seed + 2, key_seed + 3]);
 
-    let result = run_set_attester_tx(&gm.harness, &account, sender, commitment, 1, 7).await;
+    let result = run_set_attester_tx(&gm, &account, sender, commitment, 1, 7).await;
     assert_transaction_executor_error!(result, err_sender_lacks_role());
 
     // no state change: the allowlist entry for the attempted key never landed (reads EMPTY_WORD).
@@ -258,11 +248,11 @@ async fn set_attester_dom_unpauser_non_administrator_rejects() -> Result<()> {
 #[tokio::test]
 async fn set_attester_administrator_succeeds_while_paused() -> Result<()> {
     let gm = guarded_faucet()?;
-    let account = faucet_account(&gm.harness);
+    let account = faucet_account(&gm);
     let commitment = Word::from([1u32, 2, 3, 4]);
 
     // tx1: the DOM_PAUSER pauses the faucet (is_paused := true).
-    let paused = run_dom_pauser_pause(&gm.harness.mock_chain, &account, dom_pauser(), 5)
+    let paused = run_dom_pauser_pause(&gm.mock_chain, &account, dom_pauser(), 5)
         .await
         .expect("DOM_PAUSER pauses the faucet");
     let mut evolved = account.clone();
@@ -270,7 +260,7 @@ async fn set_attester_administrator_succeeds_while_paused() -> Result<()> {
 
     // tx2: the ATTEST_ADMIN holder's set_attester(K, true) SUCCEEDS while paused — setters are not
     // pause-gated.
-    let executed = run_set_attester_tx(&gm.harness, &evolved, administrator(), commitment, 1, 7)
+    let executed = run_set_attester_tx(&gm, &evolved, administrator(), commitment, 1, 7)
         .await
         .expect(
             "the administrator's set_attester(K, true) must succeed while the faucet is paused",

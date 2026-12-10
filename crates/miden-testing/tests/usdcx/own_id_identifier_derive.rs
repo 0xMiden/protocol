@@ -62,8 +62,6 @@ const SPREAD_SIZE: usize = 12;
 /// the guarded fixture's own driver path).
 const DERIVE_DRIVER_PATH: &str = "xusdc::test_fixtures::own_id_derive_driver";
 
-const MAX_SUPPLY: u64 = 1_000_000;
-
 /// The driver component: two `call`-invoked procedures that read the faucet's own id and run the
 /// production bytes32 account-id decode over bytes the caller pushes across the `call` boundary.
 ///
@@ -221,21 +219,16 @@ fn setup_derive_account(account_type: AccountType) -> Result<DeriveHarness> {
 /// derivation can be executed inside the real component set.
 fn setup_production_derive_faucet() -> Result<DeriveHarness> {
     let gm = setup_guarded_mint_account(
-        GuardSelection::ProductionAttestation,
-        MAX_SUPPLY,
         0,
         Word::from([TEST_DOMAIN.as_u32(), 0, 0, 0]),
-        None,
-        None,
         DERIVE_DRIVER_SRC,
         &composition_supply_probe_src(0),
-        true,
     )?;
     Ok(DeriveHarness {
-        mock_chain: gm.harness.mock_chain,
-        account_id: gm.harness.account_id,
-        tx_input: MockTransactionInput::AccountId(gm.harness.account_id),
-        driver_code: gm.harness.driver_code,
+        mock_chain: gm.mock_chain,
+        account_id: gm.account_id,
+        tx_input: MockTransactionInput::AccountId(gm.account_id),
+        driver_code: gm.driver_code,
         driver_path: GUARDED_DRIVER_PATH,
     })
 }

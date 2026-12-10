@@ -139,19 +139,14 @@ fn placeholder_driver_src() -> String {
 
 /// A PRODUCTION-composed faucet under permissive (IncrNonce) auth — the fixture for the stock-pause
 /// negative probes, where the missing stock PROC (not note-script auth) must be what fails.
-fn production_pause_fixture() -> Result<GuardedMint> {
+fn production_pause_fixture() -> Result<CompositionHarness> {
     let driver = placeholder_driver_src();
     let probe = composition_supply_probe_src(0);
     setup_guarded_mint_account(
-        GuardSelection::ProductionAttestation,
-        MAX_SUPPLY,
         0,
         Word::from([Felt::from(TEST_DOMAIN), Felt::ZERO, Felt::ZERO, Felt::ZERO]),
-        None,
-        None,
         &driver,
         &probe,
-        true,
     )
 }
 
@@ -274,9 +269,9 @@ fn the_xreserve_library_exports_no_pause_procedure() -> Result<()> {
 #[tokio::test]
 async fn administrator_has_no_pause_path() -> Result<()> {
     let gm = production_pause_fixture()?;
-    let account = faucet_account(&gm.harness);
+    let account = faucet_account(&gm);
 
-    let result = run_pause_against(&gm.harness.mock_chain, &account, administrator(), 5).await;
+    let result = run_pause_against(&gm.mock_chain, &account, administrator(), 5).await;
     assert_transaction_executor_error!(result, err_sender_lacks_role());
     assert_eq!(
         read_is_paused(&account)?,
@@ -292,9 +287,9 @@ async fn administrator_has_no_pause_path() -> Result<()> {
 #[tokio::test]
 async fn administrator_has_no_unpause_path() -> Result<()> {
     let gm = production_pause_fixture()?;
-    let account = faucet_account(&gm.harness);
+    let account = faucet_account(&gm);
 
-    let paused = run_dom_pauser_pause(&gm.harness.mock_chain, &account, dom_pauser(), 5)
+    let paused = run_dom_pauser_pause(&gm.mock_chain, &account, dom_pauser(), 5)
         .await
         .expect("DOM_PAUSER pauses the faucet");
     let mut evolved = account.clone();
@@ -305,8 +300,7 @@ async fn administrator_has_no_unpause_path() -> Result<()> {
         "precondition: the DOM_PAUSER pause really flipped is_paused"
     );
 
-    let result =
-        run_stock_unpause_against(&gm.harness.mock_chain, &evolved, administrator(), 6).await;
+    let result = run_stock_unpause_against(&gm.mock_chain, &evolved, administrator(), 6).await;
     assert_transaction_executor_error!(result, err_sender_lacks_role());
     assert_eq!(
         read_is_paused(&evolved)?,

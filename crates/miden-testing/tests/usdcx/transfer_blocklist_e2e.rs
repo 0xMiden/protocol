@@ -29,8 +29,6 @@ use rstest::rstest;
 
 use super::support::*;
 
-const MAX_SUPPLY: u64 = 1_000_000;
-
 // The production builder seeds ADMIN = ATTEST_ADMIN = id(1), DOM_PAUSER = id(2),
 // DOM_UNPAUSER = id(3), BLK_MANAGER = id(4).
 fn administrator() -> AccountId {
@@ -93,20 +91,10 @@ fn placeholder_driver_src() -> String {
 
 /// A policed + Enabled production faucet (attestation-gated production composition), IncrNonce auth
 /// so admin notes execute directly and the BLK_MANAGER role gate is the only gate under test.
-fn policed_faucet() -> Result<GuardedMint> {
+fn policed_faucet() -> Result<CompositionHarness> {
     let driver = placeholder_driver_src();
     let probe = composition_supply_probe_src(0);
-    setup_guarded_mint_account(
-        GuardSelection::ProductionAttestation,
-        MAX_SUPPLY,
-        0,
-        Word::from([7u32, 0, 0, 0]),
-        None,
-        None,
-        &driver,
-        &probe,
-        true,
-    )
+    setup_guarded_mint_account(0, Word::from([7u32, 0, 0, 0]), &driver, &probe)
 }
 
 /// Executes a `block_account(target)` admin note SENT BY `sender` against the faucet `account`. The
@@ -153,14 +141,14 @@ async fn run_unblock(
 #[tokio::test]
 async fn block_by_blk_manager_holder_succeeds_and_writes_the_map() -> Result<()> {
     let gm = policed_faucet()?;
-    let faucet = faucet_account(&gm.harness);
+    let faucet = faucet_account(&gm);
     assert_eq!(
         read_blocked(&faucet, target())?,
         unblocked_word(),
         "precondition: the target starts unblocked (empty initial blocklist)"
     );
 
-    let tx = run_block(&gm.harness.mock_chain, &faucet, blk_manager(), target(), 1)
+    let tx = run_block(&gm.mock_chain, &faucet, blk_manager(), target(), 1)
         .await
         .expect("the BLK_MANAGER holder blocks the account");
     let mut evolved = faucet.clone();
@@ -178,16 +166,16 @@ async fn block_by_blk_manager_holder_succeeds_and_writes_the_map() -> Result<()>
 #[tokio::test]
 async fn unblock_by_blk_manager_holder_succeeds_and_clears_the_map() -> Result<()> {
     let gm = policed_faucet()?;
-    let faucet = faucet_account(&gm.harness);
+    let faucet = faucet_account(&gm);
 
-    let blocked = run_block(&gm.harness.mock_chain, &faucet, blk_manager(), target(), 1)
+    let blocked = run_block(&gm.mock_chain, &faucet, blk_manager(), target(), 1)
         .await
         .expect("the BLK_MANAGER holder blocks the account");
     let mut evolved = faucet.clone();
     evolved.apply_patch(blocked.account_patch())?;
     assert_eq!(read_blocked(&evolved, target())?, blocked_word(), "blocked");
 
-    let unblocked = run_unblock(&gm.harness.mock_chain, &evolved, blk_manager(), target(), 2)
+    let unblocked = run_unblock(&gm.mock_chain, &evolved, blk_manager(), target(), 2)
         .await
         .expect("the BLK_MANAGER holder unblocks the account");
     evolved.apply_patch(unblocked.account_patch())?;
@@ -210,9 +198,9 @@ async fn unblock_by_blk_manager_holder_succeeds_and_clears_the_map() -> Result<(
 #[tokio::test]
 async fn block_by_non_blk_manager_is_rejected(#[case] sender: AccountId) -> Result<()> {
     let gm = policed_faucet()?;
-    let faucet = faucet_account(&gm.harness);
+    let faucet = faucet_account(&gm);
 
-    let result = run_block(&gm.harness.mock_chain, &faucet, sender, target(), 3).await;
+    let result = run_block(&gm.mock_chain, &faucet, sender, target(), 3).await;
     assert_transaction_executor_error!(result, err_sender_lacks_role());
     assert_eq!(
         read_blocked(&faucet, target())?,
@@ -232,16 +220,16 @@ async fn block_by_non_blk_manager_is_rejected(#[case] sender: AccountId) -> Resu
 #[tokio::test]
 async fn unblock_by_non_blk_manager_is_rejected(#[case] sender: AccountId) -> Result<()> {
     let gm = policed_faucet()?;
-    let faucet = faucet_account(&gm.harness);
+    let faucet = faucet_account(&gm);
 
     // Arm the negative on a genuinely blocked account: a real BLK_MANAGER block first.
-    let blocked = run_block(&gm.harness.mock_chain, &faucet, blk_manager(), target(), 4)
+    let blocked = run_block(&gm.mock_chain, &faucet, blk_manager(), target(), 4)
         .await
         .expect("the BLK_MANAGER holder blocks the account");
     let mut evolved = faucet.clone();
     evolved.apply_patch(blocked.account_patch())?;
 
-    let result = run_unblock(&gm.harness.mock_chain, &evolved, sender, target(), 5).await;
+    let result = run_unblock(&gm.mock_chain, &evolved, sender, target(), 5).await;
     assert_transaction_executor_error!(result, err_sender_lacks_role());
     assert_eq!(
         read_blocked(&evolved, target())?,
@@ -257,18 +245,18 @@ async fn unblock_by_non_blk_manager_is_rejected(#[case] sender: AccountId) -> Re
 #[tokio::test]
 async fn former_blk_manager_holder_rejected_after_revoke() -> Result<()> {
     let gm = policed_faucet()?;
-    let faucet = faucet_account(&gm.harness);
+    let faucet = faucet_account(&gm);
     let blk_role = RoleSymbol::new(BLK_MANAGER_ROLE).expect("BLK_MANAGER is a valid role symbol");
 
     // Precondition: the holder CAN block before the revoke.
-    run_block(&gm.harness.mock_chain, &faucet, blk_manager(), target(), 6)
+    run_block(&gm.mock_chain, &faucet, blk_manager(), target(), 6)
         .await
         .expect("precondition: the BLK_MANAGER holder can block before revoke");
 
     // The administrator (ADMIN) revokes BLK_MANAGER from its holder via the existing revoke_role
     // note.
     let revoked = run_revoke_role_against(
-        &gm.harness.mock_chain,
+        &gm.mock_chain,
         &faucet,
         administrator(),
         &blk_role,
@@ -281,7 +269,7 @@ async fn former_blk_manager_holder_rejected_after_revoke() -> Result<()> {
     evolved.apply_patch(revoked.account_patch())?;
 
     // The former holder can no longer block.
-    let result = run_block(&gm.harness.mock_chain, &evolved, blk_manager(), target(), 8).await;
+    let result = run_block(&gm.mock_chain, &evolved, blk_manager(), target(), 8).await;
     assert_transaction_executor_error!(result, err_sender_lacks_role());
     Ok(())
 }

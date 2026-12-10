@@ -90,21 +90,11 @@ fn placeholder_driver_src() -> String {
 }
 
 /// The LEAN production faucet — the base for the gating-matrix cells that never execute a mint.
-fn production_faucet() -> Result<GuardedMint> {
+fn production_faucet() -> Result<CompositionHarness> {
     let driver = placeholder_driver_src();
     let probe = composition_supply_probe_src(0);
     let domain = dummy_config();
-    setup_guarded_mint_account(
-        GuardSelection::ProductionAttestation,
-        1_000_000,
-        0,
-        domain,
-        None,
-        None,
-        &driver,
-        &probe,
-        true,
-    )
+    setup_guarded_mint_account(0, domain, &driver, &probe)
 }
 
 // FIXTURES FOR THE CAPABILITY SEAMS — a real attested mint through the real note transport, so a
@@ -368,10 +358,10 @@ async fn administrator_grants_pauser_then_new_pauser_halts_mint() -> Result<()> 
 #[tokio::test]
 async fn administrator_revokes_pauser_then_pause_rejects() -> Result<()> {
     let gm = production_faucet()?;
-    let account = faucet_account(&gm.harness);
+    let account = faucet_account(&gm);
 
     let revoked = run_revoke_role_against(
-        &gm.harness.mock_chain,
+        &gm.mock_chain,
         &account,
         administrator(),
         &pauser_sym(),
@@ -397,7 +387,7 @@ async fn administrator_revokes_pauser_then_pause_rejects() -> Result<()> {
     );
 
     // The revoked member's pause now REJECTS with the exact role error; is_paused is unchanged.
-    let result = run_dom_pauser_pause(&gm.harness.mock_chain, &evolved, dom_pauser(), 35).await;
+    let result = run_dom_pauser_pause(&gm.mock_chain, &evolved, dom_pauser(), 35).await;
     assert_transaction_executor_error!(result, err_sender_lacks_role());
     assert_eq!(
         read_is_paused(&evolved)?[0],
@@ -464,7 +454,7 @@ async fn administrator_rotates_pauser_revoke_then_grant() -> Result<()> {
 #[tokio::test]
 async fn shipped_role_graph_reads_back() -> Result<()> {
     let gm = production_faucet()?;
-    let account = faucet_account(&gm.harness);
+    let account = faucet_account(&gm);
     let marker = Word::from([1u32, 0, 0, 0]);
 
     for (name, holder) in [
