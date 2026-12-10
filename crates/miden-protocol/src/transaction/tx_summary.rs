@@ -18,9 +18,6 @@ use crate::{Felt, WORD_SIZE, Word};
 /// transaction's expiration block delta, transaction logs, and user-defined parameters (see
 /// [`TransactionSummaryUserParams`]).
 ///
-/// The host provides the code patch to the kernel non-deterministically. The summary binds it, so
-/// that the executor or prover cannot change the code that the signed transaction registers.
-///
 /// Because this data is intended to be signed, the user-defined parameters give an account's
 /// authentication procedure a way to bind arbitrary additional data to that signature, for example
 /// a salt providing replay protection or a maximum fee.
