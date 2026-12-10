@@ -2,7 +2,7 @@ use alloc::vec::Vec;
 
 use crate::batch::{BatchesCommitment, ProvenBatch};
 use crate::crypto::SequentialCommit;
-use crate::transaction::{OrderedTransactionHeaders, PublicTransactionLogs};
+use crate::transaction::{OrderedTransactionHeaders, TransactionLogs};
 use crate::{Felt, Word};
 
 // ORDERED BATCHES
@@ -35,10 +35,10 @@ impl OrderedBatches {
     /// Consumes the batches, preserving header grouping and concatenating public logs in order.
     pub fn into_transactions_and_logs(
         self,
-    ) -> (Vec<OrderedTransactionHeaders>, PublicTransactionLogs) {
+    ) -> (Vec<OrderedTransactionHeaders>, Vec<TransactionLogs>) {
         let (headers, logs): (Vec<_>, Vec<_>) =
             self.0.into_iter().map(ProvenBatch::into_transactions_and_logs).unzip();
-        (headers, PublicTransactionLogs::concatenate(logs))
+        (headers, logs.into_iter().flatten().collect())
     }
 
     /// Returns the sum of created notes across all batches.

@@ -8,6 +8,8 @@ use prost::Message;
 use crate::test_utils::error_source;
 use crate::{DecodeMessage, Verify, proto};
 
+mod embedded;
+
 #[test]
 fn logs_roundtrip_preserves_duplicates() {
     let log = TransactionLog::mock(1);
@@ -55,8 +57,7 @@ fn logs_reject_excessive_counts_and_content() {
 }
 
 #[test]
-fn logs_require_visibility_and_canonical_topic_elements() {
-    assert!(proto::transaction::TransactionLogDetails::default().decode_fields().is_err());
+fn logs_require_canonical_topic_elements() {
     let mut log = proto::transaction::TransactionLog::from(&TransactionLog::mock(1));
     log.topic.as_mut().unwrap().suffix = Some(proto::primitives::Felt { value: Felt::ORDER });
     assert!(log.decode_fields().is_err());

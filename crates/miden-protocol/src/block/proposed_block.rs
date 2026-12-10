@@ -27,9 +27,9 @@ use crate::protocol_config::NextProtocolConfig;
 use crate::transaction::{
     OutputNote,
     PartialBlockchain,
-    PublicTransactionLogs,
     TransactionHeader,
     TransactionLogError,
+    TransactionLogs,
 };
 use crate::{EMPTY_WORD, MAX_BATCHES_PER_BLOCK, Word};
 
@@ -708,11 +708,7 @@ fn check_duplicate_transactions(batches: &[ProvenBatch]) -> Result<(), ProposedB
 }
 
 fn check_public_logs(batches: &[ProvenBatch]) -> Result<(), TransactionLogError> {
-    PublicTransactionLogs::check_num_content_words(
-        batches
-            .iter()
-            .flat_map(|batch| batch.public_logs().entries().iter().map(|(_, logs)| logs)),
-    )
+    TransactionLogs::check_aggregate_num_words(batches.iter().flat_map(ProvenBatch::public_logs))
 }
 
 fn check_timestamp_increases_monotonically(

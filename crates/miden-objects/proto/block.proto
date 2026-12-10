@@ -66,7 +66,8 @@ message BlockBody {
   repeated OutputNoteBatch output_note_batches = 2;
   repeated primitives.Word created_nullifiers = 3;
   repeated BatchTransactions transactions = 4;
-  transaction.PublicTransactionLogs public_logs = 5;
+  // The logs of each transaction, in the order of `transactions`, including empty log lists.
+  repeated transaction.TransactionLogs public_logs = 5;
   BlockCodePatch code_patch = 6;
 }
 

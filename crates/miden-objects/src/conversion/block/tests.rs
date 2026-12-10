@@ -9,6 +9,7 @@ use miden_protocol::transaction::{
     OrderedTransactionHeaders,
     TransactionCodePatch,
     TransactionHeader,
+    TransactionLogs,
 };
 use prost::Message;
 
@@ -35,12 +36,15 @@ fn block_body_and_transaction_header_roundtrip() {
         AccountUpdateDetails::Private,
     )
     .unwrap();
+    let (transactions, logs) = TransactionLogs::mock_for_block(vec![
+        OrderedTransactionHeaders::new_unchecked(vec![transaction]),
+    ]);
     let body = BlockBody::new(
         vec![account_update],
         vec![],
         vec![],
-        vec![OrderedTransactionHeaders::new_unchecked(vec![transaction])],
-        Default::default(),
+        transactions,
+        logs,
         BlockCodePatch::merge([&BatchCodePatch::merge([&TransactionCodePatch::mock()]).unwrap()])
             .unwrap(),
     )

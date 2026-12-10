@@ -22,7 +22,7 @@ use crate::{Felt, WORD_SIZE, Word};
 /// authentication procedure a way to bind arbitrary additional data to that signature, for example
 /// a salt providing replay protection or a maximum fee.
 ///
-/// Contains complete transaction logs for the signer, including private logs.
+/// Contains the complete transaction logs for the signer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransactionSummary {
     account_delta: AccountDelta,

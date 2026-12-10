@@ -28,7 +28,6 @@ use miden_protocol::transaction::{
     TransactionCodePatch,
     TransactionHeader,
     TransactionLog,
-    TransactionLogDetails,
     TransactionLogs,
     TxAccountUpdate,
 };
@@ -151,11 +150,6 @@ fn submitted_transaction_logs_and_headers_roundtrip(#[case] account_type: Accoun
         .unwrap(),
     ])
     .unwrap();
-    let data = if account_type.is_public() {
-        TransactionLogDetails::Public(logs.clone())
-    } else {
-        TransactionLogDetails::Private(logs.commitment())
-    };
     let update =
         TxAccountUpdate::new(account, dummy_word(1), dummy_word(2), patch_commitment, details)
             .unwrap();
@@ -167,7 +161,7 @@ fn submitted_transaction_logs_and_headers_roundtrip(#[case] account_type: Accoun
         dummy_word(3),
         3u32.into(),
         dummy_execution_proof(),
-        data,
+        logs,
         TransactionCodePatch::default(),
     )
     .unwrap();

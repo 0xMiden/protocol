@@ -1,4 +1,4 @@
-//! Transaction logs, submitted data, and their ordered commitment.
+//! Transaction logs and their ordered commitment.
 //!
 //! Individual transaction logs and ordered collections use distinct hash domains,
 //! defined by [`TRANSACTION_LOG_COMMITMENT_DOMAIN`] and
@@ -16,18 +16,13 @@ use crate::domain_registry::{
 mod topic;
 pub use topic::LogTopic;
 
-mod details;
-pub use details::TransactionLogDetails;
-
-mod public_logs;
-pub use public_logs::PublicTransactionLogs;
-
 mod errors;
 pub use errors::TransactionLogError;
 
 #[cfg(test)]
 mod tests;
 
+use super::TransactionHeader;
 use crate::{Felt, Hasher, Word};
 
 // TRANSACTION LOG
@@ -162,9 +157,12 @@ impl SequentialCommit for TransactionLog {
 /// An empty collection has commitment [`Word::empty`]. The collection hash binds transaction log
 /// order and duplicate occurrences. The content hash binds content and length.
 ///
-/// These commitments do not hide predictable private transaction logs. Applications that need
-/// protection against guessing should include fresh, secret randomness in the log contents,
-/// for example by appending a random log before constructing the signing summary.
+/// # Visibility
+///
+/// Transaction logs are public. A [`ProvenTransaction`](super::ProvenTransaction) carries its
+/// complete logs regardless of the native account's type, including the logs that foreign accounts
+/// emit during FPI. An application that needs to keep log content private can log a salted
+/// commitment to it instead.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct TransactionLogs {
     logs: Vec<TransactionLog>,
@@ -177,6 +175,10 @@ impl TransactionLogs {
 
     /// The maximum combined content size, in words (2 KiB), excluding log metadata.
     pub const MAX_NUM_WORDS: usize = 64;
+
+    /// The maximum combined content size, in words (1 MiB), of the logs of all transactions in a
+    /// batch or block, excluding log metadata.
+    pub const MAX_AGGREGATE_NUM_WORDS: usize = 512 * Self::MAX_NUM_WORDS;
 
     /// Creates a collection from the provided transaction logs in emission order.
     ///
@@ -233,6 +235,54 @@ impl TransactionLogs {
     /// Consumes this collection and returns the transaction logs in emission order.
     pub fn into_vec(self) -> Vec<TransactionLog> {
         self.logs
+    }
+
+    /// Checks the combined content size of the logs of the transactions in a batch or block.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the logs contain more than [`Self::MAX_AGGREGATE_NUM_WORDS`] content
+    /// words.
+    pub(crate) fn check_aggregate_num_words<'a>(
+        logs: impl IntoIterator<Item = &'a Self>,
+    ) -> Result<(), TransactionLogError> {
+        let mut count = 0usize;
+        for logs in logs {
+            count = count
+                .checked_add(logs.num_content_words())
+                .ok_or(TransactionLogError::PublicLogsLimitExceeded)?;
+            if count > Self::MAX_AGGREGATE_NUM_WORDS {
+                return Err(TransactionLogError::PublicLogsLimitExceeded);
+            }
+        }
+        Ok(())
+    }
+
+    /// Checks the logs of the transactions in a batch or block against the transaction headers.
+    ///
+    /// The headers commit to the logs, so this checks that `logs` is consistent with `headers`,
+    /// not that the headers are authentic.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if:
+    /// - the logs contain more than [`Self::MAX_AGGREGATE_NUM_WORDS`] content words.
+    /// - `logs` does not contain exactly one collection per header.
+    /// - a collection does not match the logs commitment of the header at the same position.
+    pub(crate) fn validate_against_headers<'a>(
+        logs: &[Self],
+        headers: impl Iterator<Item = &'a TransactionHeader> + Clone,
+    ) -> Result<(), TransactionLogError> {
+        Self::check_aggregate_num_words(logs)?;
+        if headers.clone().count() != logs.len() {
+            return Err(TransactionLogError::PublicLogsAssociationMismatch);
+        }
+        for (logs, header) in logs.iter().zip(headers) {
+            if logs.commitment() != header.logs_commitment() {
+                return Err(TransactionLogError::PublicLogsCommitmentMismatch);
+            }
+        }
+        Ok(())
     }
 }
 

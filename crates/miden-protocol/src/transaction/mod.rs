@@ -30,14 +30,7 @@ pub use fee::{TransactionFee, TransactionFeeError};
 pub use ies_seal_seed::IesSealSeed;
 pub use inputs::{AccountInputs, InputNote, InputNotes, ToInputNoteCommitments, TransactionInputs};
 pub use kernel::{TransactionAdviceInputs, TransactionEventId, TransactionKernel, memory};
-pub use logs::{
-    LogTopic,
-    PublicTransactionLogs,
-    TransactionLog,
-    TransactionLogDetails,
-    TransactionLogError,
-    TransactionLogs,
-};
+pub use logs::{LogTopic, TransactionLog, TransactionLogError, TransactionLogs};
 pub use ordered_transactions::OrderedTransactionHeaders;
 pub use outputs::{
     OutputNote,
