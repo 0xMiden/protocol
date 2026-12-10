@@ -4,7 +4,7 @@
 /// MAST root of the encryption program, which embeds the P2ID note script root in its note ID
 /// computation.
 const P2ID_V1_PROGRAM_ROOT: Word =
-    word!("0x24286792615efc746c28370ee9299e21523986137392e209d0f04999eed26f38");
+    word!("0x6e2fc84a5f5f1223413b4d45d987e6461087174ea2a6624d47d98c15c8c2a529");
 
 /// Kernel procedures in the v1 claim. The only entry is the transaction kernel's
 /// `exec_kernel_proc`.

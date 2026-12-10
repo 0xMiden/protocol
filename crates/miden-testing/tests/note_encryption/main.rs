@@ -187,7 +187,7 @@ fn rejects_out_of_range_asset_counts() {
 }
 
 #[test]
-fn validates_the_p2id_target_like_the_rust_decoder() {
+fn program_validates_the_p2id_target_structure() {
     let key = secret_key(7).public_key();
     let ephemeral = secret_key(11);
     let base = p2id_note(fungible_assets([1]));
@@ -196,24 +196,27 @@ fn validates_the_p2id_target_like_the_rust_decoder() {
     let suffix = target.suffix().as_canonical_u64();
     let prefix = target.prefix().as_felt().as_canonical_u64();
 
-    for (suffix, prefix, error) in [
-        (suffix, prefix ^ 0x10, None), // account type
-        (suffix, prefix ^ 0x20, None), // asset callback flag
+    // The program requires a nonzero account ID version. The Rust decoder requires version 1.
+    for (suffix, prefix, program_error, decoder_rejects) in [
+        (suffix, prefix ^ 0x10, None, false), // account type
+        (suffix, prefix ^ 0x20, None, false), // asset callback flag
+        (suffix, (prefix & !0xf) | 2, None, true),
         (
             suffix | 1,
             prefix,
             Some("least significant byte of the account ID suffix must be zero"),
+            true,
         ),
         (
             suffix | 1 << 63,
             prefix,
             Some("most significant bit of the account ID suffix must be zero"),
+            true,
         ),
-        (suffix, prefix & !0xf, Some("unknown version in account ID")),
-        (suffix, (prefix & !0xf) | 2, Some("unknown version in account ID")),
+        (suffix, prefix & !0xf, Some("account ID version must be non-zero"), true),
     ] {
         let storage = [suffix, prefix].map(|value| Felt::try_from(value).unwrap());
-        assert_eq!(P2idNoteStorage::try_from(storage.as_slice()).is_err(), error.is_some());
+        assert_eq!(P2idNoteStorage::try_from(storage.as_slice()).is_err(), decoder_rejects);
 
         // Commit to the supplied storage even if it fails the P2ID decoder.
         let recipient = NoteRecipient::new(
@@ -223,7 +226,7 @@ fn validates_the_p2id_target_like_the_rust_decoder() {
         );
         let note = Note::new(base.assets().clone(), *base.metadata().partial_metadata(), recipient);
         let advice = p2id_note_advice(&note, key, &ephemeral);
-        if let Some(message) = error {
+        if let Some(message) = program_error {
             assert_rejected(execute_program(1, advice), message);
         } else {
             execute_program(1, advice).unwrap();
@@ -435,10 +438,14 @@ fn rust_and_program_enforce_their_batch_limits() {
     }
     // Supply no advice to check that the program rejects invalid counts before reading it.
     for (count, error) in [
-        (0, "empty encryption batch"),
-        (MAX_NOTES_PER_BATCH + 1, "too many notes in encryption batch"),
+        (Felt::ZERO, "empty encryption batch"),
+        (
+            Felt::from_u32(MAX_NOTES_PER_BATCH as u32 + 1),
+            "too many notes in encryption batch",
+        ),
+        (Felt::try_from(1u64 << 32).unwrap(), "number of notes must fit in a u32"),
     ] {
-        let inputs = StackInputs::new(&[Felt::from_u32(count as u32)]).unwrap();
+        let inputs = StackInputs::new(&[count]).unwrap();
         let result = Processor::new(program())
             .with_stack_inputs(inputs)
             .execute()
