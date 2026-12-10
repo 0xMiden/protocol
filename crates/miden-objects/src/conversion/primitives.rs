@@ -152,7 +152,7 @@ impl TryFrom<&proto::primitives::ExecutionWitness> for ExecutionWitness {
 
 impl From<&MastForest> for proto::primitives::MastForest {
     fn from(forest: &MastForest) -> Self {
-        let mut encoded = Vec::new();
+        let mut encoded = Vec::with_capacity(forest.hashless_size_hint());
         forest.write_hashless(&mut encoded);
         Self { encoded }
     }
