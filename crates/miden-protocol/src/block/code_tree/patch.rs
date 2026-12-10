@@ -5,26 +5,18 @@ use alloc::vec::Vec;
 use core::marker::PhantomData;
 
 use miden_core::mast::MastNodeExt;
-use miden_crypto::hash::eidos::domain::{EidosDomain, FeltSequence};
 
 use crate::code::ProcedureRoot;
 use crate::errors::CodePatchError;
-use crate::{Hasher, MastForest, Word};
+use crate::{MastForest, Word};
 
 // CODE PATCH KIND
 // ================================================================================================
 
 /// The parameters of a level of code patches, e.g. the patches of transactions.
 ///
-/// Each level has its own limits, because a merged patch contains the code of many patches, and
-/// its own commitment domain, so that the commitments of different levels cannot be confused.
+/// Each level has its own limits, because a merged patch contains the code of many patches.
 pub(crate) trait CodePatchKind {
-    /// The domain of the commitment to the patch.
-    type CommitmentDomain: EidosDomain<Encoding = FeltSequence>;
-
-    /// The value of [`Self::CommitmentDomain`].
-    const COMMITMENT_DOMAIN: Self::CommitmentDomain;
-
     /// The maximum size of a serialized patch in bytes.
     const MAX_SIZE: u32;
 
@@ -41,7 +33,6 @@ pub(crate) trait CodePatchKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CodePatch<Kind> {
     mast: Arc<MastForest>,
-    commitment: Word,
     kind: PhantomData<Kind>,
 }
 
@@ -112,11 +103,9 @@ impl<Kind: CodePatchKind> CodePatch<Kind> {
     /// Merges the patches of a lower level into one patch, e.g. the patches of the transactions of
     /// a batch.
     ///
-    /// The merge deduplicates code that more than one patch contains. A dependency of one patch is
-    /// not a dependency of the merged patch if another patch contains its code, because
-    /// [`MastForest::merge`] replaces the external node with this code. If the code is a created
-    /// procedure, the patches prove against different code tree roots, and its insertion into the
-    /// code tree is a no-op.
+    /// The merge deduplicates code that more than one patch contains. If one patch creates a
+    /// procedure that another patch depends on, the patches prove against different code tree
+    /// roots, and its insertion into the code tree is a no-op.
     ///
     /// # Errors
     ///
@@ -135,12 +124,7 @@ impl<Kind: CodePatchKind> CodePatch<Kind> {
 
     /// Creates a new [`CodePatch`] from the MAST forest without validation.
     fn new_unchecked(mast: Arc<MastForest>) -> Self {
-        let commitment = Hasher::hash_elements_in_domain(
-            Word::words_as_elements(&[mast.interface_commitment(), mast.dependency_commitment()]),
-            Kind::COMMITMENT_DOMAIN,
-        );
-
-        Self { mast, commitment, kind: PhantomData }
+        Self { mast, kind: PhantomData }
     }
 
     // PUBLIC ACCESSORS
@@ -177,14 +161,6 @@ impl<Kind: CodePatchKind> CodePatch<Kind> {
     /// Returns the commitment to the dependencies.
     pub(crate) fn dependencies_commitment(&self) -> Word {
         self.mast.dependency_commitment()
-    }
-
-    /// Returns the commitment to this patch.
-    ///
-    /// The commitment is the merge of [`Self::created_commitment`] and
-    /// [`Self::dependencies_commitment`] in the [`CodePatchKind::CommitmentDomain`].
-    pub(crate) fn commitment(&self) -> Word {
-        self.commitment
     }
 }
 
@@ -253,15 +229,14 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
-    use crate::Felt;
     use crate::assembly::mast::MastNodeId;
-    use crate::domain_registry::TRANSACTION_CODE_PATCH_COMMITMENT_DOMAIN;
     use crate::testing::assembler::assemble_test_package;
     use crate::transaction::TransactionCodePatch;
     use crate::utils::{IndexVec, create_external_node_forest};
     use crate::vm::AdviceMap;
+    use crate::{Felt, Hasher};
 
-    /// The core with the limits and the commitment domain of transaction patches.
+    /// The core with the limits of transaction patches.
     type CodePatch = super::CodePatch<TransactionCodePatch>;
 
     /// The digest `[1, 2, 3, 4]` called by `bar`, which becomes an external node of the forest.
@@ -328,13 +303,8 @@ mod tests {
         assert_eq!(patch.created_procedures().len(), 0);
         assert_eq!(patch.dependencies().len(), 0);
         let empty_list_commitment = Hasher::hash_elements::<Felt>(&[]);
-        assert_eq!(
-            patch.commitment(),
-            Hasher::hash_elements_in_domain(
-                Word::words_as_elements(&[empty_list_commitment, empty_list_commitment]),
-                TRANSACTION_CODE_PATCH_COMMITMENT_DOMAIN,
-            )
-        );
+        assert_eq!(patch.created_commitment(), empty_list_commitment);
+        assert_eq!(patch.dependencies_commitment(), empty_list_commitment);
         assert_eq!(patch, CodePatch::default());
 
         Ok(())
@@ -374,16 +344,6 @@ mod tests {
         );
         assert_eq!(patch.created_commitment(), expected_created_commitment);
         assert_eq!(patch.dependencies_commitment(), expected_dependencies_commitment);
-        assert_eq!(
-            patch.commitment(),
-            Hasher::hash_elements_in_domain(
-                Word::words_as_elements(&[
-                    expected_created_commitment,
-                    expected_dependencies_commitment
-                ]),
-                TRANSACTION_CODE_PATCH_COMMITMENT_DOMAIN,
-            )
-        );
 
         Ok(())
     }
@@ -406,7 +366,10 @@ mod tests {
 
         let merged_patch = CodePatch::merge([&first_patch, &second_patch])?;
 
-        assert_eq!(merged_patch.commitment(), push_block_patch([0, 1, 2])?.commitment());
+        assert_eq!(
+            merged_patch.created_procedures(),
+            push_block_patch([0, 1, 2])?.created_procedures()
+        );
         assert_eq!(merged_patch.mast().nodes().len(), 3);
 
         Ok(())
@@ -466,10 +429,9 @@ mod tests {
         assert!(merged_patch.created_procedures().contains(&foo_root));
         assert_eq!(merged_patch.created_procedures().len(), 2);
         assert!(merged_patch.dependencies().is_empty());
-        assert_eq!(
-            CodePatch::merge([&depending_patch, &creating_patch])?.commitment(),
-            merged_patch.commitment()
-        );
+        let reversed_patch = CodePatch::merge([&depending_patch, &creating_patch])?;
+        assert_eq!(reversed_patch.created_procedures(), merged_patch.created_procedures());
+        assert_eq!(reversed_patch.dependencies(), merged_patch.dependencies());
 
         Ok(())
     }

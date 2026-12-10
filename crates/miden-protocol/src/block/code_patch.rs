@@ -7,9 +7,9 @@ use miden_crypto_derive::WordWrapper;
 use crate::batch::BatchCodePatch;
 use crate::block::code_tree::{CodePatch, CodePatchKind};
 use crate::code::ProcedureRoot;
-use crate::domain_registry::{BLOCK_CODE_PATCH_COMMITMENT_DOMAIN, BlockCodePatchCommitmentDomain};
+use crate::domain_registry::BLOCK_CODE_PATCH_COMMITMENT_DOMAIN;
 use crate::errors::CodePatchError;
-use crate::{MastForest, Word};
+use crate::{Hasher, MastForest, Word};
 
 // BLOCK CODE PATCH
 // ================================================================================================
@@ -17,7 +17,8 @@ use crate::{MastForest, Word};
 /// The merged code patch of the batches of a block.
 ///
 /// It has the invariants of a [`TransactionCodePatch`](crate::transaction::TransactionCodePatch),
-/// but its own limits, because it contains the code of many batches.
+/// but its own limits, because it contains the code of many batches. Like a [`BatchCodePatch`],
+/// it commits only to the created procedures.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BlockCodePatch(CodePatch<BlockCodePatch>);
 
@@ -46,11 +47,9 @@ impl BlockCodePatch {
 
     /// Merges the patches of the batches of a block into one patch.
     ///
-    /// The merge deduplicates code that more than one patch contains. A dependency of one patch is
-    /// not a dependency of the merged patch if another patch contains its code, because
-    /// [`MastForest::merge`] replaces the external node with this code. If the code is a created
-    /// procedure, the patches prove against different code tree roots, and its insertion into the
-    /// code tree is a no-op.
+    /// The merge deduplicates code that more than one patch contains. If one patch creates a
+    /// procedure that another patch depends on, the patches prove against different code tree
+    /// roots, and its insertion into the code tree is a no-op.
     ///
     /// # Errors
     ///
@@ -68,6 +67,9 @@ impl BlockCodePatch {
     // --------------------------------------------------------------------------------------------
 
     /// Returns the MAST forest containing the created procedures.
+    ///
+    /// Its external nodes are not a complete list of the dependencies of the batches (see
+    /// [`BlockCodePatch`]).
     pub fn mast(&self) -> &Arc<MastForest> {
         self.0.mast()
     }
@@ -77,39 +79,24 @@ impl BlockCodePatch {
         self.0.created_procedures()
     }
 
-    /// Returns the set of dependencies.
-    pub fn dependencies(&self) -> BTreeSet<ProcedureRoot> {
-        self.0.dependencies()
-    }
-
     /// Returns `true` if the patch creates no procedures.
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 
-    /// Returns the commitment to the created procedures.
-    pub fn created_commitment(&self) -> Word {
-        self.0.created_commitment()
-    }
-
-    /// Returns the commitment to the dependencies.
-    pub fn dependencies_commitment(&self) -> Word {
-        self.0.dependencies_commitment()
-    }
-
     /// Returns the commitment to this patch.
     ///
-    /// The commitment is the merge of [`Self::created_commitment`] and
-    /// [`Self::dependencies_commitment`] in the domain of block code patches.
+    /// The commitment is the hash of the commitment to the created procedures in the domain of
+    /// block code patches.
     pub fn commitment(&self) -> BlockCodePatchCommitment {
-        BlockCodePatchCommitment::from_raw(self.0.commitment())
+        BlockCodePatchCommitment::from_raw(Hasher::hash_elements_in_domain(
+            self.0.created_commitment().as_elements(),
+            BLOCK_CODE_PATCH_COMMITMENT_DOMAIN,
+        ))
     }
 }
 
 impl CodePatchKind for BlockCodePatch {
-    type CommitmentDomain = BlockCodePatchCommitmentDomain;
-
-    const COMMITMENT_DOMAIN: Self::CommitmentDomain = BLOCK_CODE_PATCH_COMMITMENT_DOMAIN;
     const MAX_SIZE: u32 = BlockCodePatch::MAX_SIZE;
     const MAX_ROOTS: usize = BlockCodePatch::MAX_ROOTS;
 }

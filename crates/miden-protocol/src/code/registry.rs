@@ -106,7 +106,7 @@ mod tests {
         for procedure_root in patch.created_procedures() {
             assert!(registry.get(&procedure_root.as_word()).is_some());
         }
-        for dependency in patch.dependencies() {
+        for dependency in TransactionCodePatch::mock().dependencies() {
             assert!(registry.get(&dependency.as_word()).is_none());
         }
 

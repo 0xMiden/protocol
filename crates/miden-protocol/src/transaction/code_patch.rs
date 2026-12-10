@@ -6,12 +6,9 @@ use miden_crypto_derive::WordWrapper;
 
 use crate::block::code_tree::{CodePatch, CodePatchKind};
 use crate::code::ProcedureRoot;
-use crate::domain_registry::{
-    TRANSACTION_CODE_PATCH_COMMITMENT_DOMAIN,
-    TransactionCodePatchCommitmentDomain,
-};
+use crate::domain_registry::TRANSACTION_CODE_PATCH_COMMITMENT_DOMAIN;
 use crate::errors::CodePatchError;
-use crate::{MastForest, Word};
+use crate::{Hasher, MastForest, Word};
 
 // TRANSACTION CODE PATCH
 // ================================================================================================
@@ -114,7 +111,10 @@ impl TransactionCodePatch {
     /// The commitment is the merge of [`Self::created_commitment`] and
     /// [`Self::dependencies_commitment`] in the domain of transaction code patches.
     pub fn commitment(&self) -> TransactionCodePatchCommitment {
-        TransactionCodePatchCommitment::from_raw(self.0.commitment())
+        TransactionCodePatchCommitment::from_raw(Hasher::hash_elements_in_domain(
+            Word::words_as_elements(&[self.created_commitment(), self.dependencies_commitment()]),
+            TRANSACTION_CODE_PATCH_COMMITMENT_DOMAIN,
+        ))
     }
 
     /// Returns the shared code patch implementation.
@@ -124,9 +124,6 @@ impl TransactionCodePatch {
 }
 
 impl CodePatchKind for TransactionCodePatch {
-    type CommitmentDomain = TransactionCodePatchCommitmentDomain;
-
-    const COMMITMENT_DOMAIN: Self::CommitmentDomain = TRANSACTION_CODE_PATCH_COMMITMENT_DOMAIN;
     const MAX_SIZE: u32 = TransactionCodePatch::MAX_SIZE;
     const MAX_ROOTS: usize = TransactionCodePatch::MAX_ROOTS;
 }
