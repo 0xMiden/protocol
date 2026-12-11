@@ -23,6 +23,8 @@ pub use domain_registry::{
     MintOnPaymentAssetValueDomain,
     MintOnPaymentSenderCommitmentDomain,
     MultisigSmartCancelProposalDomain,
+    P2ID_ENCRYPTION_BATCH,
+    P2idEncryptionBatchDomain,
     StandardsDomainRegistry,
 };
 pub use standards_lib::StandardsLib;

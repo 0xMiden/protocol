@@ -39,6 +39,14 @@ miden_crypto::eidos_domain_registry! {
                     terms commitment, payment assets commitment, sender commitment; \
                     zero-pad the final block",
             }
+            pub P2ID_ENCRYPTION_BATCH: P2idEncryptionBatchDomain {
+                local_id: 0x8003,
+                version: DomainVersion::numbered(1),
+                encoding: FeltSequence,
+                description: "Ordered batch of encrypted P2ID notes.",
+                schema: "param0 = 8 * note count; param1 = param2 = 0; payload = ordered \
+                    pairs of note ID and envelope commitment",
+            }
         }
     }
 }

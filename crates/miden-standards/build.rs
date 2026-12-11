@@ -33,10 +33,8 @@ const STANDARDS_ERRORS_ARRAY_NAME: &str = "STANDARDS_ERRORS";
 // PRE-PROCESSING
 // ================================================================================================
 
-/// Read and parse the contents from `./asm`.
-/// - Compiles the contents of asm/standards directory into a package. Note scripts and transaction
-///   scripts are included in this library.
-/// - Compiles the contents of asm/components directory into individual packages.
+/// Builds the standards library, the P2ID encryption executable, and the account component
+/// packages from `./asm`.
 fn main() -> Result<()> {
     // re-build when the MASM code changes
     println!("cargo::rerun-if-changed={ASM_DIR}/");
@@ -92,6 +90,15 @@ fn main() -> Result<()> {
         skip_assembly,
     )?;
     registry.cache_package(package).into_diagnostic()?;
+
+    // `note::encryption` embeds this executable from `OUT_DIR/assets`.
+    assemble_project(
+        source_dir.join("note-encryption").join(PROJECT_MANIFEST),
+        ProjectTargetSelector::Executable("p2id-envelope"),
+        &mut registry,
+        &target_dir,
+        skip_assembly,
+    )?;
 
     // compile account components (each member of the components workspace becomes its own package)
     // and embed each component's manifest metadata into its package. Parsing the metadata here

@@ -1,13 +1,6 @@
-use miden_verifier::{
-    ExecutionClaim,
-    ExecutionProof,
-    PrecompileStatus,
-    VerificationError,
-    VerificationOutcome,
-    Verifier,
-};
+use miden_verifier::{ExecutionClaim, ExecutionProof, PrecompileStatus, VerificationOutcome};
 
-use crate::PROTOCOL_PROOF_HASH;
+use crate::ExecutionProofVerifier;
 use crate::errors::TransactionVerifierError;
 use crate::transaction::{ProvenTransaction, TransactionKernel};
 use crate::vm::ProgramInfo;
@@ -22,14 +15,15 @@ use crate::vm::ProgramInfo;
 /// level that the transaction proof must have in order to be considered valid.
 pub struct TransactionVerifier {
     tx_program_info: ProgramInfo,
-    proof_security_level: u32,
+    proof_verifier: ExecutionProofVerifier,
 }
 
 impl TransactionVerifier {
     /// Returns a new [TransactionVerifier] instantiated with the specified security level.
     pub fn new(proof_security_level: u32) -> Self {
         let tx_program_info = TransactionKernel::program_info();
-        Self { tx_program_info, proof_security_level }
+        let proof_verifier = ExecutionProofVerifier::new(proof_security_level);
+        Self { tx_program_info, proof_verifier }
     }
 
     /// Verifies the provided [`ProvenTransaction`] against the transaction kernel and returns its
@@ -74,35 +68,14 @@ impl TransactionVerifier {
             stack_inputs,
             stack_outputs,
         );
-        let outcome = Verifier::new()
-            .with_min_conjectured_security_level_per_stark(self.proof_security_level)
-            .verify(&claim, transaction.proof())
-            .map_err(|error| match error {
-                VerificationError::InsufficientSecurityLevel { actual, required } => {
-                    TransactionVerifierError::InsufficientProofSecurityLevel {
-                        actual,
-                        expected_minimum: required,
-                    }
-                },
-                error => TransactionVerifierError::TransactionVerificationFailed(error),
-            })?;
-
-        Ok(outcome)
+        Ok(self.proof_verifier.verify(&claim, transaction.proof())?)
     }
 }
 
-/// Checks the transaction proof lifecycle and protocol transcript hash.
+/// Checks the transaction proof lifecycle.
 fn validate_proof_shape(proof: &ExecutionProof) -> Result<(), TransactionVerifierError> {
     if matches!(proof.precompile(), PrecompileStatus::Proven(_)) {
         return Err(TransactionVerifierError::TransactionProofContainsPrecompiles);
-    }
-
-    let vm_hash = proof.vm().proof.hash_fn();
-    if vm_hash != PROTOCOL_PROOF_HASH {
-        return Err(TransactionVerifierError::UnsupportedVmProofHash {
-            actual: vm_hash,
-            expected: PROTOCOL_PROOF_HASH,
-        });
     }
 
     Ok(())
@@ -110,10 +83,7 @@ fn validate_proof_shape(proof: &ExecutionProof) -> Result<(), TransactionVerifie
 
 #[cfg(test)]
 mod tests {
-    use alloc::vec::Vec;
-
     use assert_matches::assert_matches;
-    use miden_verifier::{HashFunction, StarkProof};
 
     use super::*;
     use crate::testing::{
@@ -123,23 +93,12 @@ mod tests {
     };
 
     #[test]
-    fn proof_shape_requires_eidos_and_rejects_settled_precompiles() {
+    fn proof_shape_rejects_settled_precompiles() {
         assert_matches!(validate_proof_shape(&dummy_execution_proof()), Ok(()));
         assert_matches!(validate_proof_shape(&dummy_deferred_execution_proof()), Ok(()));
         assert_matches!(
             validate_proof_shape(&dummy_precompile_execution_proof()),
             Err(TransactionVerifierError::TransactionProofContainsPrecompiles)
-        );
-
-        let (compatibility, mut vm, precompile) = dummy_execution_proof().into_parts();
-        vm.proof = StarkProof::new(Vec::new(), HashFunction::Blake3_256);
-        let proof = ExecutionProof::from_parts(compatibility, vm, precompile);
-        assert_matches!(
-            validate_proof_shape(&proof),
-            Err(TransactionVerifierError::UnsupportedVmProofHash {
-                actual: HashFunction::Blake3_256,
-                expected: PROTOCOL_PROOF_HASH,
-            })
         );
     }
 }

@@ -1,0 +1,306 @@
+use miden::core::crypto::aead_eidos
+use miden::core::crypto::hashes::eidos
+use miden::core::crypto::ies::ecgfp5_eidos
+use miden::core::mem
+use miden::core::sys
+use miden::protocol::account_id
+use miden::protocol::note
+use {ASSET_SIZE} from miden::protocol::asset
+use {MAX_ASSETS_PER_NOTE, WORD_NUM_ELEMENTS} from miden::protocol::constants
+use {NoteAssetsCommitment, NoteId, NoteStorageCommitment} from miden::protocol::types
+use miden::standards::notes::p2id
+
+# CONSTANTS
+# =================================================================================================
+
+# Plaintext format
+const PLAINTEXT_VERSION = 1
+const P2ID_PROFILE = 1
+const P2ID_STORAGE_ITEMS = 2
+const ASSET_WORDS = ASSET_SIZE // WORD_NUM_ELEMENTS
+
+# Note batch
+const MAX_NOTES = 8
+const ENTRY_LEN = 2 * WORD_NUM_ELEMENTS
+const NOTE_BATCH_DOMAIN = 0x02800301
+
+# Memory ranges in Felts for the largest note and a full batch. Ends are exclusive.
+# Each note reuses the plaintext, context, and envelope buffers and appends one batch entry.
+#
+#   [  0, 138)  Plaintext: format word, serial number, assets, target account ID
+#   [140, 146)  Encryption context: note ID, version, profile
+#   [148, 432)  Envelope: ephemeral key, tag, plaintext length, ciphertext
+#   [432, 496)  Batch entries: note ID and envelope commitment per note
+#
+# Each region starts on a word boundary. The target account ID follows the last asset.
+const PLAINTEXT_PTR = 0
+const NUM_ASSETS_ADDR = PLAINTEXT_PTR + 2
+const SERIAL_NUM_PTR = PLAINTEXT_PTR + WORD_NUM_ELEMENTS
+const ASSETS_PTR = SERIAL_NUM_PTR + WORD_NUM_ELEMENTS
+const PLAINTEXT_FIXED_LEN = ASSETS_PTR - PLAINTEXT_PTR + P2ID_STORAGE_ITEMS
+
+const CONTEXT_PTR = ASSETS_PTR + ASSET_SIZE * MAX_ASSETS_PER_NOTE + WORD_NUM_ELEMENTS
+const CONTEXT_VERSION_PTR = CONTEXT_PTR + WORD_NUM_ELEMENTS
+const CONTEXT_PROFILE_PTR = CONTEXT_VERSION_PTR + 1
+const CONTEXT_LEN = WORD_NUM_ELEMENTS + 2
+
+# The envelope header [ephemeral_key(5), tag(2), plaintext_len] precedes two ciphertext limbs per
+# Felt.
+const ENVELOPE_PTR = CONTEXT_PTR + 2 * WORD_NUM_ELEMENTS
+const ENVELOPE_HEADER_HI_PTR = ENVELOPE_PTR + WORD_NUM_ELEMENTS
+const CIPHERTEXT_PTR = ENVELOPE_PTR + 8
+
+const ENTRIES_PTR = CIPHERTEXT_PTR + 2 * (PLAINTEXT_FIXED_LEN + ASSET_SIZE * MAX_ASSETS_PER_NOTE)
+
+# ERRORS
+# =================================================================================================
+
+const ERR_NOTE_COUNT_NOT_U32 = "number of notes must fit in a u32"
+const ERR_EMPTY_NOTE_BATCH = "empty encryption batch"
+const ERR_TOO_MANY_NOTES = "too many notes in encryption batch"
+const ERR_NUM_ASSETS_NOT_U32 = "number of assets must fit in a u32"
+const ERR_NOTE_WITHOUT_ASSETS = "a P2ID note must contain at least one asset"
+const ERR_TOO_MANY_ASSETS = "number of assets exceeds the note limit"
+
+# HELPER PROCEDURES
+# =================================================================================================
+
+#! Loads the details of a P2ID note from the advice stack into the plaintext buffer, and returns
+#! the commitments to the note's storage and assets.
+#!
+#! The plaintext is the format word [version, profile, num_assets, num_storage_items], followed by
+#! the serial number, the assets, and the target account ID.
+#!
+#! Inputs:  []
+#! Outputs: [STORAGE_COMMITMENT, ASSETS_COMMITMENT]
+#!
+#! Advice stack: [num_assets, SERIAL_NUM, assets(8 * num_assets), target_account_id_{suffix,prefix}]
+#!
+#! Where:
+#! - STORAGE_COMMITMENT is the commitment to the note's storage.
+#! - ASSETS_COMMITMENT is the commitment to the note's assets.
+#! - num_assets is the number of assets in the note.
+#! - SERIAL_NUM is the note's serial number.
+#! - assets are the note's assets, eight elements each.
+#! - target_account_id_{suffix,prefix} are the suffix and prefix of the target account ID.
+#!
+#! Panics if:
+#! - num_assets does not fit in a u32.
+#! - the note has no assets.
+#! - the note has more assets than a note can hold.
+#! - the target account ID does not have a valid structure.
+#!
+#! Invocation: exec
+proc load_plaintext() -> (NoteStorageCommitment, NoteAssetsCommitment)
+    adv_push
+    u32assert.err=ERR_NUM_ASSETS_NOT_U32
+    dup neq.0 assert.err=ERR_NOTE_WITHOUT_ASSETS
+    dup u32lte.MAX_ASSETS_PER_NOTE assert.err=ERR_TOO_MANY_ASSETS
+    # => [num_assets, ...]
+
+    push.P2ID_STORAGE_ITEMS dup.1 push.P2ID_PROFILE push.PLAINTEXT_VERSION
+    mem_storew_le.PLAINTEXT_PTR
+    # => [FORMAT, num_assets, ...]
+
+    # the format word is in memory, so the serial number can reuse its stack slots
+    adv_loadw mem_storew_le.SERIAL_NUM_PTR dropw
+    # => [num_assets, ...]
+
+    # copy the assets into the plaintext buffer and hash them into the assets commitment
+    mul.ASSET_WORDS push.ASSETS_PTR swap
+    exec.mem::pipe_words_to_memory
+    # => [BLOCK_LO, BLOCK_HI, ASSETS_COMMITMENT, storage_ptr, ...]
+
+    dropw dropw
+    # => [ASSETS_COMMITMENT, storage_ptr, ...]
+
+    movup.4 adv_push adv_push swap
+    # => [target_account_id_suffix, target_account_id_prefix, storage_ptr, ASSETS_COMMITMENT, ...]
+
+    dup.1 dup.1 exec.account_id::validate_structure
+    dup.2 mem_store dup.1 add.1 mem_store
+    # => [storage_ptr, ASSETS_COMMITMENT, ...]
+
+    push.P2ID_STORAGE_ITEMS swap exec.eidos::hash_elements
+    # => [STORAGE_COMMITMENT, ASSETS_COMMITMENT, ...]
+end
+
+#! Computes the ID of the note whose details are in the plaintext buffer.
+#!
+#! Inputs:  [STORAGE_COMMITMENT, ASSETS_COMMITMENT]
+#! Outputs: [NOTE_ID]
+#!
+#! Advice stack: [NOTE_METADATA_COMMITMENT]
+#!
+#! Where:
+#! - STORAGE_COMMITMENT is the commitment to the note's storage.
+#! - ASSETS_COMMITMENT is the commitment to the note's assets.
+#! - NOTE_METADATA_COMMITMENT is the commitment to the note's metadata word and attachments.
+#!
+#! Invocation: exec
+proc compute_note_id(
+    storage_commitment: NoteStorageCommitment,
+    assets_commitment: NoteAssetsCommitment,
+) -> NoteId
+    # the recipient commitment covers the stored serial number, the P2ID script, and its storage
+    procref.p2id::main
+    padw mem_loadw_le.SERIAL_NUM_PTR
+    # => [SERIAL_NUM, SCRIPT_ROOT, STORAGE_COMMITMENT, ASSETS_COMMITMENT, ...]
+
+    exec.note::compute_recipient
+    # => [RECIPIENT, ASSETS_COMMITMENT, ...]
+
+    exec.eidos::hash_double_word
+    # => [DETAILS_COMMITMENT, ...]
+
+    adv_pushw swapw
+    # => [DETAILS_COMMITMENT, NOTE_METADATA_COMMITMENT, ...]
+
+    exec.eidos::hash_double_word
+    # => [NOTE_ID, ...]
+end
+
+#! Encrypts the plaintext buffer, writes the envelope, and stores the envelope in the advice map
+#! under its commitment.
+#!
+#! The encryption context is the note ID, the format version, and the profile. The procedure copies
+#! the sender's ephemeral public key into the envelope header without checking the point. The
+#! envelope commitment covers all five elements of the key, and decoding a received envelope
+#! checks that the key is a canonical encoding of a nonidentity curve point.
+#!
+#! Inputs:  [NOTE_ID]
+#! Outputs: [ENVELOPE_COMMITMENT]
+#!
+#! Advice stack: [KEY, NONCE, ephemeral_key(5)]
+#!
+#! Where:
+#! - NOTE_ID is the ID of the note whose details are in the plaintext buffer.
+#! - KEY and NONCE are the encryption key and nonce.
+#! - ephemeral_key is the sender's ephemeral public key from the key agreement.
+#! - ENVELOPE_COMMITMENT is the commitment to the envelope.
+#!
+#! Invocation: exec
+proc encrypt_plaintext(note_id: NoteId) -> eidos::Digest
+    mem_storew_le.CONTEXT_PTR dropw
+    push.PLAINTEXT_VERSION mem_store.CONTEXT_VERSION_PTR
+    push.P2ID_PROFILE mem_store.CONTEXT_PROFILE_PTR
+
+    mem_load.NUM_ASSETS_ADDR mul.ASSET_SIZE add.PLAINTEXT_FIXED_LEN
+    # => [plaintext_len, ...]
+
+    # keep the plaintext length below the encryption arguments for the envelope header
+    push.CIPHERTEXT_PTR push.CONTEXT_LEN push.CONTEXT_PTR dup.3 push.PLAINTEXT_PTR
+    adv_pushw adv_pushw swapw
+    # => [KEY, NONCE, plaintext_ptr, plaintext_len, context_ptr, context_len, ciphertext_ptr,
+    #     plaintext_len, ...]
+
+    exec.aead_eidos::encrypt_with_ad
+    # => [tag_0, tag_1, plaintext_len, ...]
+
+    # write the header words [ephemeral_key_0, ephemeral_key_1, ephemeral_key_2, ephemeral_key_3]
+    # and [ephemeral_key_4, tag_0, tag_1, plaintext_len]
+    adv_pushw mem_storew_le.ENVELOPE_PTR dropw
+    adv_push mem_storew_le.ENVELOPE_HEADER_HI_PTR
+    # => [ephemeral_key_4, tag_0, tag_1, plaintext_len, ...]
+
+    drop drop drop mul.2 add.CIPHERTEXT_PTR
+    push.ENVELOPE_PTR exec.ecgfp5_eidos::commit_envelope
+    # => [ENVELOPE_COMMITMENT, envelope_end_ptr, ...]
+
+    push.ENVELOPE_PTR movdn.4 adv.insert_mem
+    movup.4 drop movup.4 drop
+end
+
+#! Computes a note's ID, encrypts the note's details, and writes the note's batch entry
+#! [NOTE_ID, ENVELOPE_COMMITMENT].
+#!
+#! Inputs:  [entry_ptr]
+#! Outputs: [next_entry_ptr]
+#!
+#! Advice stack: [num_assets, SERIAL_NUM, assets(8 * num_assets), target_account_id_{suffix,prefix},
+#!                NOTE_METADATA_COMMITMENT, KEY, NONCE, ephemeral_key(5)]
+#!
+#! Where:
+#! - entry_ptr is the address of the note's batch entry.
+#! - next_entry_ptr is the address of the next batch entry.
+#! - the advice stack items are described in load_plaintext, compute_note_id, and
+#!   encrypt_plaintext.
+#!
+#! Panics if:
+#! - load_plaintext fails to verify.
+#!
+#! Invocation: exec
+proc encrypt_note(entry_ptr: ptr<felt>) -> ptr<felt>
+    exec.load_plaintext
+    exec.compute_note_id
+    dup.4 mem_storew_le
+    # => [NOTE_ID, entry_ptr, ...]
+
+    exec.encrypt_plaintext
+    # => [ENVELOPE_COMMITMENT, entry_ptr, ...]
+
+    dup.4 add.4 mem_storew_le dropw
+    add.ENTRY_LEN
+end
+
+# MAIN
+# =================================================================================================
+
+#! Encrypts a batch of private P2ID notes and commits to each note's ID and envelope.
+#!
+#! For each note, the program computes the note ID from the supplied details and metadata
+#! commitment, and encrypts those same details under an encryption key and nonce supplied through
+#! advice. The encryption context contains the note ID, the format version, and the profile.
+#!
+#! The sender derives the encryption key and nonce outside this program, from a key agreement
+#! between an ephemeral key and the recipient's key. It also supplies the ephemeral public key
+#! that the envelope carries. The program does not check that derivation, so an execution shows
+#! that each envelope encrypts the note's details under some key, not that the recipient can
+#! derive that key.
+#!
+#! NOTE_BATCH_COMMITMENT hashes the ordered list of [NOTE_ID, ENVELOPE_COMMITMENT] entries. The
+#! sender reads the entries from the advice map under NOTE_BATCH_COMMITMENT and retrieves each
+#! envelope under its own commitment. The verifier rebuilds NOTE_BATCH_COMMITMENT from the note
+#! headers and received envelopes.
+#!
+#! The transport service checks note inclusion. The transaction kernel validates the assets of
+#! included notes. This program validates the structure of the P2ID target account ID because the
+#! kernel's recipient commitment can contain storage it has not checked. It requires a nonzero
+#! account ID version but not a particular one.
+#!
+#! Inputs:  [note_count]
+#! Outputs: [NOTE_BATCH_COMMITMENT]
+#!
+#! Advice stack: the advice of encrypt_note for each note, in batch order.
+#!
+#! Where:
+#! - note_count is the number of notes in the batch, from 1 through MAX_NOTES.
+#! - NOTE_BATCH_COMMITMENT is the commitment to the ordered batch entries.
+#!
+#! Panics if:
+#! - note_count does not fit in a u32.
+#! - note_count is zero or greater than MAX_NOTES.
+#! - encrypt_note fails to verify.
+begin
+    u32assert.err=ERR_NOTE_COUNT_NOT_U32
+    dup neq.0 assert.err=ERR_EMPTY_NOTE_BATCH
+    dup u32lte.MAX_NOTES assert.err=ERR_TOO_MANY_NOTES
+    dup mul.ENTRY_LEN add.ENTRIES_PTR push.ENTRIES_PTR
+    # => [entry_ptr, end_ptr, note_count]
+
+    do
+        exec.encrypt_note
+    while
+        dup dup.2 neq
+    end
+
+    # the two pointers agree; hash the entries from ENTRIES_PTR up to that common end
+    drop swap mul.ENTRY_LEN push.ENTRIES_PTR push.NOTE_BATCH_DOMAIN
+    exec.eidos::hash_elements_in_domain
+    # => [NOTE_BATCH_COMMITMENT, end_ptr]
+
+    # export the ordered entries so the sender can retrieve each envelope from the advice map
+    push.ENTRIES_PTR movdn.4 adv.insert_mem
+    movup.4 drop movup.4 drop
+    exec.sys::truncate_stack
+end

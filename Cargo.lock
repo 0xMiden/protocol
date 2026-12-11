@@ -2783,6 +2783,7 @@ dependencies = [
  "miden-protocol",
  "miden-protocol-build-utils",
  "miden-standards",
+ "miden-verifier",
  "primitive-types 0.14.0",
  "rand 0.10.3",
  "rstest",
@@ -2857,6 +2858,7 @@ dependencies = [
  "miden-protocol",
  "miden-prover",
  "miden-standards",
+ "rand 0.10.3",
  "rand_chacha 0.10.0",
  "thiserror",
 ]
