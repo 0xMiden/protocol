@@ -2,6 +2,8 @@ use anyhow::Context;
 use miden_protocol::account::auth::AuthScheme;
 use miden_protocol::account::{Account, AccountId, AccountType};
 use miden_protocol::asset::{Asset, FungibleAsset, NonFungibleAsset};
+use miden_protocol::block::BlockNumber;
+use miden_protocol::errors::tx_kernel::ERR_VAULT_NON_FUNGIBLE_ASSET_TO_REMOVE_NOT_FOUND;
 use miden_protocol::note::{
     Note,
     NoteAttachment,
@@ -19,8 +21,10 @@ use miden_protocol::transaction::RawOutputNote;
 use miden_protocol::{Felt, Word};
 use miden_standards::account::policies::MintPolicy;
 use miden_standards::code_builder::CodeBuilder;
-use miden_standards::note::{BurnNote, NetworkNoteExt, P2idNote, SwapNote};
-use miden_testing::{Auth, MockChain};
+use miden_standards::errors::standards::ERR_RECLAIM_HEIGHT_NOT_REACHED;
+use miden_standards::note::{BurnNote, NetworkNoteExt, P2idNote, SwapNote, SwapReclaim};
+use miden_testing::{Auth, MockChain, assert_transaction_executor_error};
+use rstest::rstest;
 
 use crate::prove_and_verify_transaction_complete;
 
@@ -34,7 +38,7 @@ pub async fn prove_send_swap_note() -> anyhow::Result<()> {
         offered_asset,
         swap_note,
         ..
-    } = setup_swap_test(payback_note_type)?;
+    } = setup_swap_test(payback_note_type, None)?;
 
     // CREATE SWAP NOTE TX
     // --------------------------------------------------------------------------------------------
@@ -117,7 +121,8 @@ async fn consume_swap_note_private_payback_note() -> anyhow::Result<()> {
         requested_asset,
         swap_note,
         payback_note,
-    } = setup_swap_test(payback_note_type)?;
+        ..
+    } = setup_swap_test(payback_note_type, None)?;
 
     // CONSUME CREATED NOTE
     // --------------------------------------------------------------------------------------------
@@ -192,7 +197,8 @@ async fn consume_swap_note_public_payback_note_no_advice() -> anyhow::Result<()>
         requested_asset,
         swap_note,
         payback_note,
-    } = setup_swap_test(payback_note_type)?;
+        ..
+    } = setup_swap_test(payback_note_type, None)?;
 
     let consume_swap_note_tx = mock_chain
         .build_transaction(target_account.id())
@@ -245,7 +251,8 @@ async fn consume_swap_note_public_payback_note() -> anyhow::Result<()> {
         requested_asset,
         swap_note,
         payback_note,
-    } = setup_swap_test(payback_note_type)?;
+        ..
+    } = setup_swap_test(payback_note_type, None)?;
 
     // CONSUME CREATED NOTE
     // --------------------------------------------------------------------------------------------
@@ -404,7 +411,7 @@ async fn settle_coincidence_of_wants() -> anyhow::Result<()> {
 
     let payback_note_type = NoteType::Private;
     let (swap_note_1, payback_note_1) =
-        builder.add_swap_note(account_1.id(), asset_a, asset_b, payback_note_type)?;
+        builder.add_swap_note(account_1.id(), asset_a, asset_b, payback_note_type, None)?;
 
     // CREATE ACCOUNT 2: Has asset B, wants asset A
     // --------------------------------------------------------------------------------------------
@@ -413,7 +420,7 @@ async fn settle_coincidence_of_wants() -> anyhow::Result<()> {
         vec![asset_b],
     )?;
     let (swap_note_2, payback_note_2) =
-        builder.add_swap_note(account_2.id(), asset_b, asset_a, payback_note_type)?;
+        builder.add_swap_note(account_2.id(), asset_b, asset_a, payback_note_type, None)?;
 
     // MATCHER ACCOUNT: Has both assets and will fulfill both swaps
     // --------------------------------------------------------------------------------------------
@@ -460,17 +467,162 @@ async fn settle_coincidence_of_wants() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The block height from which the reclaimer may reclaim the SWAP notes of the reclaim tests.
+const RECLAIM_HEIGHT: u32 = 3;
+
+/// The reclaimer reclaims the SWAP note at or after the reclaim height: it receives the offered
+/// asset and no payback note is created.
+#[rstest]
+#[case::at_reclaim_height(RECLAIM_HEIGHT)]
+#[case::after_reclaim_height(RECLAIM_HEIGHT + 1)]
+#[tokio::test]
+async fn reclaim_swap_note(#[case] block_height: u32) -> anyhow::Result<()> {
+    let SwapTestSetup {
+        mut mock_chain,
+        mut reclaimer_account,
+        offered_asset,
+        swap_note,
+        ..
+    } = setup_swap_test(NoteType::Private, Some(BlockNumber::from(RECLAIM_HEIGHT)))?;
+
+    mock_chain.prove_until_block(block_height)?;
+
+    let reclaim_tx = mock_chain
+        .build_transaction(reclaimer_account.id())
+        .authenticated_input_note(swap_note.id())
+        .build()?
+        .execute()
+        .await?;
+
+    assert_eq!(
+        reclaim_tx.output_notes().num_notes(),
+        0,
+        "reclaim must not create a payback note"
+    );
+    reclaimer_account.apply_patch(reclaim_tx.account_patch())?;
+    assert_eq!(reclaimer_account.vault().assets().collect::<Vec<_>>(), vec![offered_asset]);
+
+    Ok(())
+}
+
+/// The reclaimer cannot consume a reclaimable SWAP note before the reclaim height.
+#[tokio::test]
+async fn reclaim_swap_note_fails_before_reclaim_height() -> anyhow::Result<()> {
+    let SwapTestSetup {
+        mut mock_chain,
+        reclaimer_account,
+        swap_note,
+        ..
+    } = setup_swap_test(NoteType::Private, Some(BlockNumber::from(RECLAIM_HEIGHT)))?;
+
+    mock_chain.prove_until_block(RECLAIM_HEIGHT - 1)?;
+
+    let result = mock_chain
+        .build_transaction(reclaimer_account.id())
+        .authenticated_input_note(swap_note.id())
+        .build()?
+        .execute()
+        .await;
+
+    assert_transaction_executor_error!(result, ERR_RECLAIM_HEIGHT_NOT_REACHED);
+
+    Ok(())
+}
+
+/// Only the reclaimer of a reclaimable SWAP note can reclaim it: any other account, including the
+/// note's sender, and the would-be reclaimer of a SWAP note without reclaim fill the note and so
+/// fail without the requested asset.
+#[rstest]
+#[case::sender_of_reclaimable_note(Some(BlockNumber::from(RECLAIM_HEIGHT)), true)]
+#[case::reclaimer_without_reclaim(None, false)]
+#[tokio::test]
+async fn swap_note_is_filled_unless_reclaimed_by_reclaimer(
+    #[case] reclaim_height: Option<BlockNumber>,
+    #[case] consumed_by_sender: bool,
+) -> anyhow::Result<()> {
+    let SwapTestSetup {
+        mut mock_chain,
+        sender_account,
+        reclaimer_account,
+        swap_note,
+        ..
+    } = setup_swap_test(NoteType::Private, reclaim_height)?;
+
+    mock_chain.prove_until_block(RECLAIM_HEIGHT)?;
+
+    let consumer = if consumed_by_sender {
+        &sender_account
+    } else {
+        &reclaimer_account
+    };
+    let result = mock_chain
+        .build_transaction(consumer.id())
+        .authenticated_input_note(swap_note.id())
+        .build()?
+        .execute()
+        .await;
+
+    assert_transaction_executor_error!(result, ERR_VAULT_NON_FUNGIBLE_ASSET_TO_REMOVE_NOT_FOUND);
+
+    Ok(())
+}
+
+/// A reclaimable SWAP note is filled by an account other than the reclaimer before and after the
+/// reclaim height, creating the payback note.
+#[rstest]
+#[case::before_reclaim_height(RECLAIM_HEIGHT - 1)]
+#[case::at_reclaim_height(RECLAIM_HEIGHT)]
+#[tokio::test]
+async fn fill_reclaimable_swap_note(#[case] block_height: u32) -> anyhow::Result<()> {
+    let SwapTestSetup {
+        mut mock_chain,
+        mut target_account,
+        offered_asset,
+        requested_asset,
+        swap_note,
+        payback_note,
+        ..
+    } = setup_swap_test(NoteType::Private, Some(BlockNumber::from(RECLAIM_HEIGHT)))?;
+
+    mock_chain.prove_until_block(block_height)?;
+
+    let fill_tx = mock_chain
+        .build_transaction(target_account.id())
+        .authenticated_input_note(swap_note.id())
+        .build()?
+        .execute()
+        .await?;
+
+    let output_payback_note = fill_tx.output_notes().iter().next().unwrap().clone();
+    assert_eq!(
+        output_payback_note.id(),
+        NoteId::new(payback_note.commitment(), output_payback_note.metadata())
+    );
+    assert_eq!(output_payback_note.assets().iter().next().unwrap(), &requested_asset);
+
+    target_account.apply_patch(fill_tx.account_patch())?;
+    assert_eq!(target_account.vault().assets().collect::<Vec<_>>(), vec![offered_asset]);
+
+    Ok(())
+}
+
 struct SwapTestSetup {
     mock_chain: MockChain,
     sender_account: Account,
     target_account: Account,
+    reclaimer_account: Account,
     offered_asset: Asset,
     requested_asset: Asset,
     swap_note: Note,
     payback_note: NoteDetails,
 }
 
-fn setup_swap_test(payback_note_type: NoteType) -> anyhow::Result<SwapTestSetup> {
+/// Sets up a SWAP note from the sender, which the target account can fill, and that the reclaimer
+/// account may reclaim from `reclaim_height` if one is given.
+fn setup_swap_test(
+    payback_note_type: NoteType,
+    reclaim_height: Option<BlockNumber>,
+) -> anyhow::Result<SwapTestSetup> {
     let faucet_id = AccountIdBuilder::new()
         .account_type(AccountType::Private)
         .build_with_seed([5; 32]);
@@ -487,10 +639,21 @@ fn setup_swap_test(payback_note_type: NoteType) -> anyhow::Result<SwapTestSetup>
         Auth::BasicAuth { auth_scheme: AuthScheme::Falcon512Eidos },
         vec![requested_asset],
     )?;
+    let reclaimer_account = builder.add_existing_wallet_with_assets(
+        Auth::BasicAuth { auth_scheme: AuthScheme::Falcon512Eidos },
+        vec![],
+    )?;
+    let reclaim = reclaim_height
+        .map(|height| SwapReclaim::new(reclaimer_account.id(), height))
+        .transpose()?;
 
-    let (swap_note, payback_note) = builder
-        .add_swap_note(sender_account.id(), offered_asset, requested_asset, payback_note_type)
-        .unwrap();
+    let (swap_note, payback_note) = builder.add_swap_note(
+        sender_account.id(),
+        offered_asset,
+        requested_asset,
+        payback_note_type,
+        reclaim,
+    )?;
 
     let mock_chain = builder.build()?;
 
@@ -498,6 +661,7 @@ fn setup_swap_test(payback_note_type: NoteType) -> anyhow::Result<SwapTestSetup>
         mock_chain,
         sender_account,
         target_account,
+        reclaimer_account,
         offered_asset,
         requested_asset,
         swap_note,

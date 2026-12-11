@@ -3,6 +3,7 @@ use alloc::vec::Vec;
 use miden_protocol::account::AccountId;
 use miden_protocol::assembly::Path;
 use miden_protocol::asset::{Asset, AssetAmount};
+use miden_protocol::block::BlockNumber;
 use miden_protocol::errors::NoteError;
 use miden_protocol::note::{
     Note,
@@ -23,6 +24,7 @@ use miden_protocol::utils::sync::LazyLock;
 use miden_protocol::{Felt, MAX_NOTE_STORAGE_ITEMS, ONE, Word};
 use rand::{Rng, RngExt};
 
+use super::decode_optional_block_height;
 use crate::StandardsLib;
 use crate::note::costs::{NoteConsumptionCost, SWAP_CONSUMPTION_CYCLES};
 use crate::note::{NumStorageItems, P2idNote, P2idNoteStorage};
@@ -51,9 +53,14 @@ static SWAP_SCRIPT: LazyLock<NoteScript> = LazyLock::new(|| {
 /// requested asset. [`SwapNote::payback_note_details`] returns that payback note's
 /// [`NoteDetails`], which its receiver needs to track and consume it once the swap is filled.
 ///
+/// A note with a [reclaim setting](SwapNote::reclaim) can be reclaimed by its reclaimer once the
+/// reclaim height is reached: the reclaimer receives the offered asset and no payback note is
+/// created. Before that height, the reclaimer cannot consume the note.
+///
 /// Construct one with the [builder](SwapNote::builder), which defaults both the note type and the
-/// payback note type to [`NoteType::Private`], the payback to a P2ID note for the sender and adds
-/// no attachments; convert it into a protocol [`Note`] infallibly via `Note::from`.
+/// payback note type to [`NoteType::Private`], the payback to a P2ID note for the sender, disables
+/// reclaim and adds no attachments; convert it into a protocol [`Note`] infallibly via
+/// `Note::from`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SwapNote {
     sender: AccountId,
@@ -109,6 +116,9 @@ impl SwapNote {
         payback_recipient: Option<NoteRecipient>,
         /// Defaults to a tag targeting the `sender`.
         payback_tag: Option<NoteTag>,
+        /// The account that may reclaim the note and the block height from which it may.
+        /// Defaults to `None`, which disables reclaim.
+        reclaim: Option<SwapReclaim>,
     ) -> Result<Self, NoteError> {
         if requested_asset == offered_asset {
             return Err(NoteError::other("requested asset same as offered asset"));
@@ -137,12 +147,14 @@ impl SwapNote {
                 payback_recipient.digest(),
                 payback_tag,
                 payback_attachments,
+                reclaim,
             )?,
             NoteType::Public => SwapNoteStorage::new_public(
                 requested_asset,
                 payback_recipient.clone(),
                 payback_tag,
                 payback_attachments,
+                reclaim,
             )?,
         };
 
@@ -212,6 +224,11 @@ impl SwapNote {
     /// Returns the type of the payback note created when the swap is filled.
     pub fn payback_note_type(&self) -> NoteType {
         self.storage().payback_note_type()
+    }
+
+    /// Returns the reclaim setting of the note, or `None` if reclaim is disabled.
+    pub fn reclaim(&self) -> Option<SwapReclaim> {
+        self.storage().reclaim()
     }
 
     /// Returns the attachments carried by the note.
@@ -371,7 +388,10 @@ impl From<SwapNote> for Note {
 /// | `[17]`     | Payback note tag |
 /// | `[18]`     | Number of payback storage items (public; zero in private mode) |
 /// | `[19]`     | Number of payback attachments |
-/// | `[20..20+num_payback_storage_items]` | Payback storage (public; empty in private mode) |
+/// | `[20]`     | Reclaim block height (zero disables reclaim) |
+/// | `[21..23]` | Reclaimer account ID suffix and prefix (zero when reclaim is disabled) |
+/// | `[23]`     | Zero padding |
+/// | `[24..24+num_payback_storage_items]` | Payback storage (public; empty in private mode) |
 /// | up to `ATTACHMENTS_START` | Zero padding to the next word boundary |
 /// | `[ATTACHMENTS_START..]` | Attachments: a `[scheme, num_words, 0, 0]` header, then the words |
 ///
@@ -383,6 +403,41 @@ pub struct SwapNoteStorage {
     payback_tag: NoteTag,
     payback_attachments: NoteAttachments,
     payback: SwapPayback,
+    reclaim: Option<SwapReclaim>,
+}
+
+/// The reclaim setting of a [`SwapNote`]: the account that may reclaim the note and the block
+/// height from which it may.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SwapReclaim {
+    reclaimer: AccountId,
+    reclaim_height: BlockNumber,
+}
+
+impl SwapReclaim {
+    /// Creates a new [`SwapReclaim`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the reclaim height is [`BlockNumber::GENESIS`], which the note storage
+    /// cannot distinguish from a disabled reclaim.
+    pub fn new(reclaimer: AccountId, reclaim_height: BlockNumber) -> Result<Self, NoteError> {
+        if reclaim_height == BlockNumber::GENESIS {
+            return Err(NoteError::other("SWAP reclaim height must not be the genesis block"));
+        }
+
+        Ok(Self { reclaimer, reclaim_height })
+    }
+
+    /// Returns the account that may reclaim the note.
+    pub fn reclaimer(&self) -> AccountId {
+        self.reclaimer
+    }
+
+    /// Returns the block height from which the reclaimer may reclaim the note.
+    pub fn reclaim_height(&self) -> BlockNumber {
+        self.reclaim_height
+    }
 }
 
 /// Mode-specific payback data embedded in [`SwapNoteStorage`].
@@ -414,7 +469,7 @@ impl SwapNoteStorage {
 
     /// Minimum number of storage items of a SWAP note, i.e. the fixed header before the payback
     /// storage and attachments.
-    pub const MIN_NUM_ITEMS: usize = 20;
+    pub const MIN_NUM_ITEMS: usize = 24;
 
     /// Offset of the requested asset.
     const REQUESTED_ASSET_OFFSET: usize = 0;
@@ -426,11 +481,16 @@ impl SwapNoteStorage {
     const PAYBACK_TAG_OFFSET: usize = 17;
     const NUM_PAYBACK_STORAGE_ITEMS_OFFSET: usize = 18;
     const NUM_PAYBACK_ATTACHMENTS_OFFSET: usize = 19;
+    const RECLAIM_HEIGHT_OFFSET: usize = 20;
+    const RECLAIMER_SUFFIX_OFFSET: usize = 21;
+    const RECLAIMER_PREFIX_OFFSET: usize = 22;
 
     // CONSTRUCTORS
     // --------------------------------------------------------------------------------------------
 
     /// Creates a new SWAP note storage for a private payback.
+    ///
+    /// A `reclaim` of `None` disables reclaim.
     ///
     /// # Errors
     ///
@@ -440,16 +500,20 @@ impl SwapNoteStorage {
         payback_recipient: Word,
         payback_tag: NoteTag,
         payback_attachments: NoteAttachments,
+        reclaim: Option<SwapReclaim>,
     ) -> Result<Self, NoteError> {
         Self::new(
             requested_asset,
             payback_tag,
             payback_attachments,
             SwapPayback::Private { recipient: payback_recipient },
+            reclaim,
         )
     }
 
     /// Creates a new SWAP note storage for a public payback.
+    ///
+    /// A `reclaim` of `None` disables reclaim.
     ///
     /// # Errors
     ///
@@ -459,12 +523,14 @@ impl SwapNoteStorage {
         payback_recipient: NoteRecipient,
         payback_tag: NoteTag,
         payback_attachments: NoteAttachments,
+        reclaim: Option<SwapReclaim>,
     ) -> Result<Self, NoteError> {
         Self::new(
             requested_asset,
             payback_tag,
             payback_attachments,
             SwapPayback::Public { recipient: payback_recipient },
+            reclaim,
         )
     }
 
@@ -473,12 +539,14 @@ impl SwapNoteStorage {
         payback_tag: NoteTag,
         payback_attachments: NoteAttachments,
         payback: SwapPayback,
+        reclaim: Option<SwapReclaim>,
     ) -> Result<Self, NoteError> {
         let storage = Self {
             requested_asset,
             payback_tag,
             payback_attachments,
             payback,
+            reclaim,
         };
 
         let num_items = storage.num_items();
@@ -518,6 +586,11 @@ impl SwapNoteStorage {
     /// Returns the payback variant of this storage.
     pub fn payback(&self) -> &SwapPayback {
         &self.payback
+    }
+
+    /// Returns the reclaim setting, or `None` if reclaim is disabled.
+    pub fn reclaim(&self) -> Option<SwapReclaim> {
+        self.reclaim
     }
 
     /// Consumes the storage and returns a SWAP [`NoteRecipient`] with the provided serial number.
@@ -574,6 +647,18 @@ impl From<SwapNoteStorage> for NoteStorage {
         storage_values.push(Felt::from(storage.payback_tag.as_u32()));
         storage_values.push(Felt::from(payback_storage.len() as u32));
         storage_values.push(Felt::from(storage.payback_attachments.num_attachments()));
+
+        // an absent reclaim is encoded as zeros, followed by zero padding to the word end
+        match storage.reclaim {
+            Some(reclaim) => storage_values.extend_from_slice(&[
+                Felt::from(reclaim.reclaim_height),
+                reclaim.reclaimer.suffix(),
+                reclaim.reclaimer.prefix().as_felt(),
+            ]),
+            None => storage_values.extend_from_slice(&[Felt::ZERO; 3]),
+        }
+        storage_values
+            .resize(storage_values.len().next_multiple_of(Word::NUM_ELEMENTS), Felt::ZERO);
 
         storage_values.extend_from_slice(payback_storage);
         storage_values
@@ -636,6 +721,35 @@ impl TryFrom<&[Felt]> for SwapNoteStorage {
             usize_at(Self::NUM_PAYBACK_STORAGE_ITEMS_OFFSET, "number of payback storage items")?;
         let num_payback_attachments =
             usize_at(Self::NUM_PAYBACK_ATTACHMENTS_OFFSET, "number of payback attachments")?;
+
+        let reclaim = match decode_optional_block_height(
+            note_storage[Self::RECLAIM_HEIGHT_OFFSET],
+            "invalid SWAP reclaim height in note storage",
+        )? {
+            Some(reclaim_height) => {
+                let reclaimer = AccountId::try_from_elements(
+                    note_storage[Self::RECLAIMER_SUFFIX_OFFSET],
+                    note_storage[Self::RECLAIMER_PREFIX_OFFSET],
+                )
+                .map_err(|err| {
+                    NoteError::other_with_source("failed to parse SWAP reclaimer account ID", err)
+                })?;
+                Some(SwapReclaim::new(reclaimer, reclaim_height)?)
+            },
+            None => {
+                if note_storage[Self::RECLAIMER_SUFFIX_OFFSET] != Felt::ZERO
+                    || note_storage[Self::RECLAIMER_PREFIX_OFFSET] != Felt::ZERO
+                {
+                    return Err(NoteError::other(
+                        "SWAP reclaimer must be zero when reclaim is disabled",
+                    ));
+                }
+                None
+            },
+        };
+        if note_storage[Self::RECLAIMER_PREFIX_OFFSET + 1] != Felt::ZERO {
+            return Err(NoteError::other("SWAP reclaim padding must be zero"));
+        }
 
         let payback_storage_end = Self::MIN_NUM_ITEMS
             .checked_add(num_payback_storage_items)
@@ -715,6 +829,7 @@ impl TryFrom<&[Felt]> for SwapNoteStorage {
             payback_tag,
             NoteAttachments::new(payback_attachments)?,
             payback,
+            reclaim,
         )
     }
 }
@@ -801,6 +916,13 @@ mod tests {
         Ok(NoteAttachments::new(vec![target.into(), multi_word])?)
     }
 
+    /// Returns a reclaim setting whose reclaimer is not the sender of the test notes.
+    fn dummy_reclaim() -> SwapReclaim {
+        let reclaimer =
+            AccountId::builder().account_type(AccountType::Private).build_with_seed([2; 32]);
+        SwapReclaim::new(reclaimer, BlockNumber::from(42u32)).expect("height is not genesis")
+    }
+
     /// Returns a recipient whose storage length is not a multiple of the word size, so encoding
     /// it requires padding.
     fn dummy_payback_recipient() -> anyhow::Result<NoteRecipient> {
@@ -834,9 +956,11 @@ mod tests {
             .payback_note_type(payback_note_type)
             .attachment(attachment.clone())
             .payback_attachments(payback_attachments.iter().cloned())
+            .reclaim(dummy_reclaim())
             .generate_serial_number(&mut EidosRandomCoin::new(Word::from([1, 2, 3, 4u32])))
             .build()?;
 
+        assert_eq!(swap_note.reclaim(), Some(dummy_reclaim()));
         let serial_number = swap_note.serial_number();
         let storage = swap_note.storage().clone();
         let payback_note = swap_note.payback_note_details();
@@ -881,16 +1005,22 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn swap_note_storage_round_trip_fungible_private() -> anyhow::Result<()> {
+    #[rstest]
+    #[case::reclaim_disabled(None)]
+    #[case::reclaim_enabled(Some(dummy_reclaim()))]
+    fn swap_note_storage_round_trip_fungible_private(
+        #[case] reclaim: Option<SwapReclaim>,
+    ) -> anyhow::Result<()> {
         let storage = SwapNoteStorage::new_private(
             fungible_asset(),
             dummy_recipient_digest(),
             dummy_payback_tag(),
             dummy_payback_attachments()?,
+            reclaim,
         )?;
 
         let note_storage = NoteStorage::from(storage.clone());
+        assert_eq!(storage.reclaim(), reclaim);
         assert_eq!(storage.payback_note_type(), NoteType::Private);
         assert_eq!(storage.requested_asset(), fungible_asset());
         assert_eq!(storage.payback_tag(), dummy_payback_tag());
@@ -904,17 +1034,23 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn swap_note_storage_round_trip_non_fungible_public() -> anyhow::Result<()> {
+    #[rstest]
+    #[case::reclaim_disabled(None)]
+    #[case::reclaim_enabled(Some(dummy_reclaim()))]
+    fn swap_note_storage_round_trip_non_fungible_public(
+        #[case] reclaim: Option<SwapReclaim>,
+    ) -> anyhow::Result<()> {
         let recipient = dummy_payback_recipient()?;
         let storage = SwapNoteStorage::new_public(
             non_fungible_asset(),
             recipient.clone(),
             dummy_payback_tag(),
             dummy_payback_attachments()?,
+            reclaim,
         )?;
 
         let note_storage = NoteStorage::from(storage.clone());
+        assert_eq!(storage.reclaim(), reclaim);
         assert_eq!(storage.payback_note_type(), NoteType::Public);
         assert_eq!(storage.requested_asset(), non_fungible_asset());
         assert_eq!(storage.payback_tag(), dummy_payback_tag());
@@ -932,6 +1068,7 @@ mod tests {
             dummy_payback_recipient()?,
             dummy_payback_tag(),
             dummy_payback_attachments()?,
+            None,
         )?)
         .items()
         .to_vec();
@@ -943,6 +1080,75 @@ mod tests {
             err,
             NoteError::Other { error_msg, .. }
                 if error_msg == "SWAP note storage length does not match the declared payback storage and attachments".into()
+        );
+        Ok(())
+    }
+
+    /// A reclaim height of zero encodes a disabled reclaim, so the genesis block cannot be one.
+    #[test]
+    fn swap_reclaim_rejects_genesis_reclaim_height() {
+        let err = SwapReclaim::new(dummy_target_id(), BlockNumber::GENESIS)
+            .expect_err("a genesis reclaim height must be rejected");
+        assert_matches!(
+            err,
+            NoteError::Other { error_msg, .. }
+                if error_msg == "SWAP reclaim height must not be the genesis block".into()
+        );
+    }
+
+    #[rstest]
+    #[case::disabled_reclaimer_suffix(
+        None,
+        SwapNoteStorage::RECLAIMER_SUFFIX_OFFSET,
+        ONE,
+        "SWAP reclaimer must be zero when reclaim is disabled"
+    )]
+    #[case::disabled_reclaimer_prefix(
+        None,
+        SwapNoteStorage::RECLAIMER_PREFIX_OFFSET,
+        ONE,
+        "SWAP reclaimer must be zero when reclaim is disabled"
+    )]
+    #[case::disabled_padding(
+        None,
+        SwapNoteStorage::RECLAIMER_PREFIX_OFFSET + 1,
+        ONE,
+        "SWAP reclaim padding must be zero"
+    )]
+    #[case::enabled_padding(
+        Some(dummy_reclaim()),
+        SwapNoteStorage::RECLAIMER_PREFIX_OFFSET + 1,
+        ONE,
+        "SWAP reclaim padding must be zero"
+    )]
+    #[case::height_above_u32(
+        Some(dummy_reclaim()),
+        SwapNoteStorage::RECLAIM_HEIGHT_OFFSET,
+        Felt::new_unchecked(u64::from(u32::MAX) + 1),
+        "invalid SWAP reclaim height in note storage"
+    )]
+    fn swap_note_storage_rejects_invalid_reclaim_word(
+        #[case] reclaim: Option<SwapReclaim>,
+        #[case] offset: usize,
+        #[case] item: Felt,
+        #[case] expected_error: &str,
+    ) -> anyhow::Result<()> {
+        let mut items: Vec<Felt> = NoteStorage::from(SwapNoteStorage::new_private(
+            fungible_asset(),
+            dummy_recipient_digest(),
+            dummy_payback_tag(),
+            NoteAttachments::empty(),
+            reclaim,
+        )?)
+        .items()
+        .to_vec();
+
+        items[offset] = item;
+        let err = SwapNoteStorage::try_from(items.as_slice())
+            .expect_err("storage with an invalid reclaim word must be rejected");
+        assert_matches!(
+            err,
+            NoteError::Other { error_msg, .. } if error_msg == expected_error.into()
         );
         Ok(())
     }
@@ -961,6 +1167,7 @@ mod tests {
             recipient,
             dummy_payback_tag(),
             NoteAttachments::empty(),
+            None,
         )
         .expect_err("a payback storage that does not fit into the SWAP storage must be rejected");
         assert_matches!(

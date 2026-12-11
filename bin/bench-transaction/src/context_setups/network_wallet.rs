@@ -188,6 +188,7 @@ pub fn tx_consume_swap_note_network(payback_note_type: NoteType) -> Result<MockT
         offered_asset,
         requested_asset,
         payback_note_type,
+        None,
     )?;
 
     let mock_chain = builder.build()?;
