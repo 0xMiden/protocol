@@ -7,17 +7,22 @@
 //! The four encoding routines are bytes32 hashing, the uint256 → AssetAmount reducer, the
 //! Rust-primary AccountId codec, and the DepositIntent layout + parser.
 
+#![no_std]
+
+#[macro_use]
+extern crate alloc;
+
+#[cfg(any(feature = "std", test))]
+extern crate std;
+
 pub mod account;
 #[cfg(any(feature = "testing", test))]
 pub mod errors;
 pub mod note;
-#[cfg(any(feature = "testing", test))]
+mod usdcx_lib;
+#[cfg(any(test, all(feature = "testing", feature = "std")))]
 pub mod vectors;
 pub mod xreserve;
-
-/// Harness-only surface, behind the `testing` feature: the shipped MASM library as a link target.
-#[cfg(feature = "testing")]
-pub mod xreserve_lib;
 
 /// The crate-root faucet-account constructor: the single entry that turns deploy parameters
 /// into the deployable, attestation-gated xUSDC faucet
@@ -25,10 +30,12 @@ pub mod xreserve_lib;
 /// library root so account construction is traceable from the top. Beside it, the genesis-only
 /// mutation that records consumed deposit nonces on a built faucet.
 pub use account::xreserve::{build_faucet_account, record_used_nonces};
+pub use usdcx_lib::UsdcxLibrary;
 
 /// Path of the one canonical golden-vector artifact, loaded by reference from both the Rust
 /// unit tests and the MASM execution tests.
+#[cfg(any(test, feature = "std"))]
 pub fn vectors_path() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/vectors/xreserve-encoding-vectors.json")
+        .join("test-vectors/xreserve-encoding-vectors.json")
 }

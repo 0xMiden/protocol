@@ -1,7 +1,6 @@
 use alloc::boxed::Box;
 use alloc::string::ToString;
 use alloc::sync::Arc;
-use alloc::vec::Vec;
 
 use miden_core::mast::{MastNodeExt, UntrustedMastForest};
 use miden_mast_package::Package;
@@ -229,15 +228,7 @@ impl Serializable for MastForestScript {
     }
 
     fn get_size_hint(&self) -> usize {
-        // TODO: this is a temporary workaround. Replace the temporary serialization with
-        // MastForest::get_size_hint() (or a similar size-hint API) once it becomes
-        // available.
-        let mut mast_target = Vec::new();
-        self.mast.write_hashless(&mut mast_target);
-        let mast_size = mast_target.len();
-        let u32_size = 0u32.get_size_hint();
-
-        mast_size + u32_size
+        self.mast.hashless_size_hint() + 0u32.get_size_hint()
     }
 }
 
