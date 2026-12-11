@@ -8,5 +8,5 @@ pub const XUSDC_MINT_CONSUMPTION_CYCLES: u32 = 66677;
 /// Cycles of consuming an XUSDC_BURN note (single benchmarked path).
 pub const XUSDC_BURN_CONSUMPTION_CYCLES: u32 = 37174;
 
-/// Cycles of consuming an XRESERVE_SET_ATTESTER note: enable 33301, disable 33375 (maximum).
+/// Cycles of consuming an XRESERVE_SET_ATTESTER note (single benchmarked path).
 pub const XRESERVE_SET_ATTESTER_CONSUMPTION_CYCLES: u32 = 33375;

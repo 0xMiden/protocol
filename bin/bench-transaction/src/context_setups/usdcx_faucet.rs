@@ -56,9 +56,6 @@ const BURN_AMOUNT: u64 = 5_000;
 /// Secret key bytes of the attester the faucet allowlists at build time.
 const ATTESTER_KEY_BYTES: [u8; 32] = [1; 32];
 
-/// Secret key bytes of the attester the enabling set-attester note adds.
-const NEW_ATTESTER_KEY_BYTES: [u8; 32] = [2; 32];
-
 // FAUCET FIXTURES
 // ================================================================================================
 
@@ -217,24 +214,22 @@ pub fn tx_consume_xusdc_burn_note() -> Result<MockTransaction> {
 // SET ATTESTER NOTE SETUPS
 // ================================================================================================
 
-/// Returns the transaction context for the xUSDC faucet consuming a set-attester note, which
-/// either enables a new attester or disables the allowlisted one.
-pub fn tx_consume_xreserve_set_attester_note(enable: bool) -> Result<MockTransaction> {
+/// Returns the transaction context for the xUSDC faucet consuming a set-attester note that
+/// disables the allowlisted attester.
+///
+/// Enabling and disabling run the same code, so one scenario is enough. Disabling updates an
+/// existing storage map entry, which costs slightly more than enabling a new attester.
+pub fn tx_consume_xreserve_set_attester_note() -> Result<MockTransaction> {
     let mut builder = super::chain_builder(true);
 
     let faucet = add_usdcx_faucet(&mut builder, 0, &[ATTESTER_KEY_BYTES])?;
 
-    let key_bytes = if enable {
-        NEW_ATTESTER_KEY_BYTES
-    } else {
-        ATTESTER_KEY_BYTES
-    };
-    let commitment: Word = attester(key_bytes)?.public_key().to_commitment();
+    let commitment: Word = attester(ATTESTER_KEY_BYTES)?.public_key().to_commitment();
     let set_attester_note = XReserveSetAttesterNote::create(
         administrator_id(),
         faucet.id(),
         commitment,
-        u8::from(enable),
+        u8::from(false),
         builder.rng_mut(),
     )?;
     builder.add_output_note(RawOutputNote::Full(set_attester_note.clone()));

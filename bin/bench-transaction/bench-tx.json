@@ -1501,37 +1501,7 @@
       }
     }
   },
-  "consume XRESERVE_SET_ATTESTER note (enable, network account)": {
-    "provenance": "producer_measured",
-    "prologue": 6605,
-    "total_cycles": 33301,
-    "notes_processing": 4007,
-    "note_execution": [
-      {
-        "note": "XRESERVE_SET_ATTESTER",
-        "cycles": 3965
-      }
-    ],
-    "tx_script_processing": 41,
-    "epilogue": {
-      "total": 22648,
-      "auth_procedure": 12396
-    },
-    "trace": {
-      "core_rows": 33347,
-      "chiplets_rows": 7556,
-      "eidos_compression_rows": 71232,
-      "byte_pair_lookup_rows": 65536,
-      "chiplets_shape": {
-        "hasher_rows": 5256,
-        "bitwise_rows": 108,
-        "memory_rows": 2190,
-        "kernel_rom_rows": 1,
-        "ace_rows": 0
-      }
-    }
-  },
-  "consume XRESERVE_SET_ATTESTER note (disable, network account)": {
+  "consume XRESERVE_SET_ATTESTER note (network account)": {
     "provenance": "producer_measured",
     "prologue": 6605,
     "total_cycles": 33375,
