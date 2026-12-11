@@ -5,6 +5,7 @@ use super::{
     InputNote,
     InputNotes,
     RawOutputNotes,
+    TransactionCommitments,
     TransactionId,
     TransactionKernel,
     TransactionLogs,
@@ -55,14 +56,14 @@ impl TransactionEffects {
         logs: TransactionLogs,
         code_patch: TransactionCodePatch,
     ) -> Self {
-        let transaction_id = TransactionId::new(
+        let transaction_id = TransactionId::new(TransactionCommitments::new(
             initial_state_commitment,
             final_state_commitment,
             input_notes.commitment(),
             output_notes.commitment(),
             logs.commitment(),
             code_patch.commitment(),
-        );
+        ));
 
         Self {
             transaction_id,

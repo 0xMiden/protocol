@@ -1,8 +1,12 @@
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use miden_processor::{DefaultHost, ExecutionOptions, PrecompileWitness, Processor};
 use miden_protocol::batch::{BatchKernel, BatchOutputs, ProposedBatch};
+use miden_protocol::block::BlockNumber;
 use miden_protocol::errors::ProvenBatchError;
+use miden_protocol::vm::AdviceInputs;
+use miden_protocol::{CoreLibrary, Word};
 
 use crate::ProvableBatch;
 
@@ -46,23 +50,63 @@ impl BatchExecutor {
     /// # Errors
     ///
     /// Returns an error if:
+    /// - the batch contains more transactions than the kernel supports, or a feature the kernel
+    ///   does not yet support (an input note authenticated within the batch, or a pre-erasure note
+    ///   union exceeding the kernel's fixed-size regions);
     /// - the batch kernel program fails to execute or defers precompile work of its own;
-    /// - the kernel output stack fails to parse.
+    /// - the kernel output stack fails to parse;
+    /// - the kernel outputs do not match the outputs expected for the proposed batch.
     pub fn execute(
         &self,
         proposed_batch: ProposedBatch,
     ) -> Result<ProvableBatch, ProvenBatchError> {
+        self.execute_with(proposed_batch, AdviceInputs::default())
+    }
+
+    /// Runs the batch kernel with additional advice inputs merged onto those derived from the
+    /// proposed batch, overriding matching advice-map keys.
+    ///
+    /// This exists so tests can forge the data the kernel unhashes and assert that it aborts.
+    /// Production callers must use [`BatchExecutor::execute`], which derives every advice input
+    /// from the proposed batch itself.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`BatchExecutor::execute`].
+    #[cfg(feature = "testing")]
+    pub fn execute_with_advice(
+        &self,
+        proposed_batch: ProposedBatch,
+        advice_inputs: AdviceInputs,
+    ) -> Result<ProvableBatch, ProvenBatchError> {
+        self.execute_with(proposed_batch, advice_inputs)
+    }
+
+    fn execute_with(
+        &self,
+        proposed_batch: ProposedBatch,
+        advice_inputs: AdviceInputs,
+    ) -> Result<ProvableBatch, ProvenBatchError> {
+        BatchKernel::ensure_supported(&proposed_batch)?;
+
         let precompile_witnesses = Self::collect_precompile_witnesses(&proposed_batch);
 
-        let (stack_inputs, advice_inputs) = BatchKernel::prepare_inputs(&proposed_batch);
+        let (stack_inputs, mut batch_advice_inputs) = BatchKernel::prepare_inputs(&proposed_batch);
+        batch_advice_inputs.extend(advice_inputs);
+
+        // Load the core library so the host has the `miden::core` procedures and the `sorted_array`
+        // event handlers the batch kernel relies on.
+        let mut host = DefaultHost::default();
+        host.load_library(&CoreLibrary::default())
+            .expect("loading the core library into the host should succeed");
 
         let program = BatchKernel::main();
         let witness = Processor::new(&program)
             .with_stack_inputs(stack_inputs)
-            .with_advice(advice_inputs)
+            .with_advice(batch_advice_inputs)
             .with_options(self.execution_options.clone())
             .record_witness()
-            .run_sync(&mut DefaultHost::default())
+            .run_sync(&mut host)
             .map_err(ProvenBatchError::BatchKernelExecutionFailed)?
             .witness;
 
@@ -73,11 +117,22 @@ impl BatchExecutor {
             return Err(ProvenBatchError::BatchProofContainsPrecompiles);
         }
 
-        // Parse and validate the output stack shape (padding cells are zero and the expiration
-        // fits in u32); the actual output values themselves are not checked until the kernel
-        // verifies them.
+        // Parse and validate the output stack shape (zero padding, u32 expiration).
         let batch_outputs = BatchOutputs::parse(witness.claim().stack_outputs())
             .map_err(ProvenBatchError::BatchKernelOutputInvalid)?;
+
+        // Reject if the kernel's outputs do not match the proposed batch, so drift is caught early.
+        let expected_outputs = BatchOutputs::new(
+            proposed_batch.input_notes().commitment(),
+            Word::empty(),
+            BlockNumber::from(0u32),
+        );
+        if batch_outputs != expected_outputs {
+            return Err(ProvenBatchError::BatchKernelOutputMismatch {
+                expected: Box::new(expected_outputs),
+                actual: Box::new(batch_outputs),
+            });
+        }
 
         Ok(ProvableBatch::new(proposed_batch, witness, precompile_witnesses, batch_outputs))
     }
