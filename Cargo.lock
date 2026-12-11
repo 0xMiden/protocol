@@ -582,6 +582,7 @@ dependencies = [
  "miden-standards",
  "miden-testing",
  "miden-tx",
+ "miden-usdcx",
  "miden-vm-stark",
  "rand 0.10.3",
  "serde",
