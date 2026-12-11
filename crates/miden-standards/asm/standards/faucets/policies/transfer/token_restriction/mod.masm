@@ -1,11 +1,13 @@
 # miden::standards::faucets::policies::transfer::token_restriction
 #
 # Per-faucet token restriction primitive: records which individual tokens of the faucet's
-# non-fungible asset, identified by their token ID, are frozen.
+# non-fungible asset, identified by their token ID, are frozen or confiscated.
 #
 # See `TokenRestrictionStorage` for more details.
 
-use {Bool, StorageMapKey} from miden::protocol::types
+use {Bool, NoteRecipient, NoteTag, NoteType, OutputNoteIndex, StorageMapKey}
+    from miden::protocol::types
+use miden::core::crypto::hashes::eidos
 use miden::protocol::active_account
 use miden::protocol::native_account
 use miden::standards::faucets::non_fungible
@@ -22,13 +24,20 @@ pub type TokenRestrictionState = u8
 # ================================================================================================
 
 # Slot holding the per-faucet map of token restrictions.
-# Map entries: [token_id_suffix, token_id_prefix, 0, 0] => [state, 0, 0, 0]
+# Map entries: [token_id_suffix, token_id_prefix, 0, 0] =>
+#              [state, replacement_token_id_suffix, replacement_token_id_prefix, 0]
+# The replacement token ID is set only for a confiscated token.
 const RESTRICTIONS_SLOT = word("miden::standards::faucets::policies::transfer::token_restriction::restrictions")
 
 # Restriction states stored at element 0 of the restriction value. An unrestricted token has no
 # entry in the map.
 const STATE_UNRESTRICTED = 0
 const STATE_FROZEN = 1
+const STATE_CONFISCATED = 2
+
+# Eidos domain tag of the replacement token values: MIDEN_PROTOCOL, local ID 0x8003, version 1.
+# Must match `TOKEN_RESTRICTION_REPLACEMENT_TOKEN_DOMAIN` in the standards domain registry.
+const REPLACEMENT_TOKEN_DOMAIN = 0x02800301
 
 # ERRORS
 # ================================================================================================
@@ -36,6 +45,8 @@ const STATE_FROZEN = 1
 const ERR_TOKEN_RESTRICTION_FREEZE_TOKEN_IS_RESTRICTED = "token to freeze is already restricted"
 
 const ERR_TOKEN_RESTRICTION_UNFREEZE_TOKEN_IS_NOT_FROZEN = "token to unfreeze is not frozen"
+
+const ERR_TOKEN_RESTRICTION_CONFISCATE_TOKEN_IS_CONFISCATED = "token to confiscate is already confiscated"
 
 # PUBLIC HELPERS
 # ================================================================================================
@@ -47,8 +58,8 @@ const ERR_TOKEN_RESTRICTION_UNFREEZE_TOKEN_IS_NOT_FROZEN = "token to unfreeze is
 #!
 #! Where:
 #! - token_id_suffix, token_id_prefix are the first two elements of the asset value.
-#! - state is STATE_UNRESTRICTED (0) for a token that is not restricted or STATE_FROZEN (1) for a
-#!   frozen token.
+#! - state is STATE_UNRESTRICTED (0) for a token that is not restricted, STATE_FROZEN (1) for a
+#!   frozen token or STATE_CONFISCATED (2) for a confiscated token.
 #!
 #! Invocation: exec
 pub proc get_restriction(token_id: TokenId) -> TokenRestrictionState
@@ -59,7 +70,7 @@ pub proc get_restriction(token_id: TokenId) -> TokenRestrictionState
     # => [slot_suffix, slot_prefix, KEY]
 
     exec.active_account::get_map_item
-    # => [state, 0, 0, 0]
+    # => [state, replacement_token_id_suffix, replacement_token_id_prefix, 0]
 
     movdn.3 drop drop drop
     # => [state]
@@ -131,6 +142,81 @@ pub proc unfreeze(token_id: TokenId)
     # => []
 end
 
+#! Confiscates the token with the given token ID and issues its replacement token to a new output
+#! note.
+#!
+#! The token may be unrestricted or frozen. It becomes confiscated, which is final, and its
+#! restriction records the token ID of the replacement token. The replacement token's asset value
+#! is the hash of [token_id_suffix, token_id_prefix, 0, 0] followed by SALT under
+#! REPLACEMENT_TOKEN_DOMAIN. If that replacement token is already issued, the confiscation fails,
+#! and the token can be confiscated with another salt.
+#!
+#! The replacement token is issued with `non_fungible::issue`, which runs no mint policy. The
+#! caller must check that the confiscation is authorized.
+#!
+#! The note is left unsealed so the caller can add attachments; the caller must seal it. Sealing
+#! the note runs the faucet's send policy callback, which fails while the faucet is paused.
+#!
+#! Inputs:  [token_id_suffix, token_id_prefix, SALT, tag, note_type, RECIPIENT]
+#! Outputs: [note_idx]
+#!
+#! Where:
+#! - token_id_suffix, token_id_prefix are the first two elements of the asset value of the token
+#!   to confiscate.
+#! - SALT is the word chosen by the caller from which, together with the token ID, the replacement
+#!   token is derived.
+#! - tag, note_type configure the output note of the replacement token.
+#! - RECIPIENT is the recipient of the replacement token.
+#! - note_idx is the index of the created note.
+#!
+#! Panics if:
+#! - the token ID is not in the issued state.
+#! - the token is already confiscated.
+#! - the replacement token has already been issued.
+#!
+#! Invocation: exec
+pub proc confiscate(
+    token_id: TokenId,
+    salt: word,
+    tag: NoteTag,
+    note_type: NoteType,
+    recipient: NoteRecipient
+) -> OutputNoteIndex
+    # keep the token ID below the salt, which the derivation consumes
+    dup.1 dup.1 movdn.7 movdn.7
+    # => [token_id_suffix, token_id_prefix, SALT, token_id_suffix, token_id_prefix, tag,
+    #     note_type, RECIPIENT]
+
+    push.0.0 movdn.3 movdn.3
+    # => [token_id_suffix, token_id_prefix, 0, 0, SALT, token_id_suffix, token_id_prefix, tag,
+    #     note_type, RECIPIENT]
+
+    # derive the asset value of the replacement token
+    push.REPLACEMENT_TOKEN_DOMAIN exec.eidos::hash_double_word_in_domain
+    # => [REPLACEMENT_VALUE, token_id_suffix, token_id_prefix, tag, note_type, RECIPIENT]
+
+    movup.5 movup.5
+    # => [token_id_suffix, token_id_prefix, REPLACEMENT_VALUE, tag, note_type, RECIPIENT]
+
+    dup.1 dup.1 exec.non_fungible::assert_issued
+    # => [token_id_suffix, token_id_prefix, REPLACEMENT_VALUE, tag, note_type, RECIPIENT]
+
+    # build the restriction value [STATE_CONFISCATED, replacement_token_id_suffix,
+    # replacement_token_id_prefix, 0] from the first two elements of the replacement value
+    push.0 dup.4 dup.4 push.STATE_CONFISCATED
+    # => [STATE_CONFISCATED, replacement_token_id_suffix, replacement_token_id_prefix, 0,
+    #     token_id_suffix, token_id_prefix, REPLACEMENT_VALUE, tag, note_type, RECIPIENT]
+
+    exec.set_restriction
+    # => [old_state, REPLACEMENT_VALUE, tag, note_type, RECIPIENT]
+
+    neq.STATE_CONFISCATED assert.err=ERR_TOKEN_RESTRICTION_CONFISCATE_TOKEN_IS_CONFISCATED
+    # => [REPLACEMENT_VALUE, tag, note_type, RECIPIENT]
+
+    exec.non_fungible::issue
+    # => [note_idx]
+end
+
 # HELPER PROCEDURES
 # ================================================================================================
 
@@ -140,7 +226,8 @@ end
 #! Outputs: [old_state]
 #!
 #! Where:
-#! - VALUE is the new restriction value of the token, [state, 0, 0, 0].
+#! - VALUE is the new restriction value of the token, [state, replacement_token_id_suffix,
+#!   replacement_token_id_prefix, 0].
 #! - token_id_suffix, token_id_prefix are the first two elements of the asset value.
 #! - old_state is the restriction state of the token before this procedure.
 #!
@@ -153,7 +240,7 @@ proc set_restriction(value: word, token_id: TokenId) -> TokenRestrictionState
     # => [slot_suffix, slot_prefix, KEY, VALUE]
 
     exec.native_account::set_map_item
-    # => [old_state, 0, 0, 0]
+    # => [old_state, old_replacement_token_id_suffix, old_replacement_token_id_prefix, 0]
 
     movdn.3 drop drop drop
     # => [old_state]

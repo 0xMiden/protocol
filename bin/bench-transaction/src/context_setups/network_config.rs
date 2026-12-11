@@ -25,7 +25,7 @@ use miden_protocol::account::{
 };
 use miden_protocol::asset::{AssetAmount, NonFungibleAsset, TokenSymbol};
 use miden_protocol::crypto::ecdh::ecgfp5::SecretKey;
-use miden_protocol::note::{Note, NoteScriptRoot};
+use miden_protocol::note::{Note, NoteScriptRoot, NoteTag};
 use miden_protocol::testing::account_id::AccountIdBuilder;
 use miden_protocol::transaction::RawOutputNote;
 use miden_protocol::{Felt, Word};
@@ -76,12 +76,13 @@ use miden_standards::note::config::{
     PauseConfigNote,
     RbacConfig,
     RbacConfigNote,
+    ReplacementNote,
     SupplyRestrictionConfig,
     SupplyRestrictionConfigNote,
     TokenRestrictionConfig,
     TokenRestrictionConfigNote,
 };
-use miden_standards::note::{EncryptedAssetsIssuerKey, UpgradeNote};
+use miden_standards::note::{EncryptedAssetsIssuerKey, P2idNoteStorage, UpgradeNote};
 use miden_testing::{AccountState, Auth, MockTransaction};
 use rand::Rng;
 
@@ -546,9 +547,10 @@ pub fn tx_consume_supply_restriction_config_note_network() -> Result<MockTransac
 /// The faucet carries the `TokenRestrictionPolicy` component, which installs the restrictions map,
 /// and the `TokenRestrictionManager` component gated by the owner wallet via
 /// `Authority::OwnerControlled` (mirrors the account fixture of the `token_restriction` test
-/// suite), and has issued the restricted token. The benchmarked action is `Freeze`, the most
-/// expensive selector: on top of the restrictions map write that `Unfreeze` also does, it reads
-/// the asset-status registry.
+/// suite), and has issued the restricted token. The benchmarked action is `Confiscate` with a
+/// public replacement note, the most expensive selector: on top of the asset-status registry read
+/// and the restrictions map write that `Freeze` also does, it derives the replacement token,
+/// issues it and creates the replacement note, whose recipient it computes.
 pub fn tx_consume_token_restriction_config_note_network() -> Result<MockTransaction> {
     let mut builder = super::chain_builder(true);
 
@@ -574,8 +576,8 @@ pub fn tx_consume_token_restriction_config_note_network() -> Result<MockTransact
         AccountState::Exists,
     )?;
 
-    // the token frozen by the benchmarked action, written to the faucet's asset-status registry
-    // as issued (status 1)
+    // the token confiscated by the benchmarked action, written to the faucet's asset-status
+    // registry as issued (status 1)
     let token_value = Word::from([1u32, 2, 3, 4]);
     let token = NonFungibleAsset::from_parts(account.id(), token_value);
     account.storage_mut().set_map_item(
@@ -588,7 +590,14 @@ pub fn tx_consume_token_restriction_config_note_network() -> Result<MockTransact
     let note: Note = TokenRestrictionConfigNote::builder()
         .sender(owner.id())
         .target(account.id())
-        .config(TokenRestrictionConfig::Freeze { token_id: token.id().asset_class() })
+        .config(TokenRestrictionConfig::Confiscate {
+            token_id: token.id().asset_class(),
+            salt: Word::from([6u32; 4]),
+            replacement_note: ReplacementNote::Public {
+                recipient: P2idNoteStorage::new(owner.id()).into_recipient(Word::from([5u32; 4])),
+                tag: NoteTag::with_account_target(owner.id()),
+            },
+        })
         .generate_serial_number(builder.rng_mut())
         .build()?
         .into();

@@ -68,4 +68,8 @@ mod supply_restriction_config;
 pub use supply_restriction_config::{SupplyRestrictionConfig, SupplyRestrictionConfigNote};
 
 mod token_restriction_config;
-pub use token_restriction_config::{TokenRestrictionConfig, TokenRestrictionConfigNote};
+pub use token_restriction_config::{
+    ReplacementNote,
+    TokenRestrictionConfig,
+    TokenRestrictionConfigNote,
+};
