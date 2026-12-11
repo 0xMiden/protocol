@@ -9,7 +9,7 @@ use miden_protocol::account::auth::AuthScheme;
 use miden_protocol::account::{Account, AccountBuilder, AccountId, AccountType, StorageMapKey};
 use miden_protocol::asset::{Asset, AssetClass, FungibleAsset, NonFungibleAsset, TokenSymbol};
 use miden_protocol::errors::MasmError;
-use miden_protocol::note::{Note, NoteAssets, NoteTag, NoteType};
+use miden_protocol::note::{Note, NoteAssets, NoteTag, NoteType, PartialNoteMetadata};
 use miden_protocol::transaction::{ExecutedTransaction, RawOutputNote};
 use miden_protocol::{Felt, Word};
 use miden_standards::account::access::{Authority, Ownable2Step, Pausable};
@@ -316,40 +316,77 @@ impl TestFaucet {
         &self,
         config: TokenRestrictionConfig,
     ) -> anyhow::Result<Result<ExecutedTransaction, TransactionExecutorError>> {
-        let (procedure, token_id) = match config {
-            TokenRestrictionConfig::Freeze { token_id } => ("freeze", token_id),
-            TokenRestrictionConfig::Unfreeze { token_id } => ("unfreeze", token_id),
-            TokenRestrictionConfig::Confiscate { .. } => {
-                anyhow::bail!("confiscation is applied through config notes only")
+        let manager = "::miden::standards::components::faucets::policies::transfer::token_restriction::manager";
+        let mut expected_output_note = None;
+        let call = match config {
+            TokenRestrictionConfig::Freeze { token_id } => {
+                restrict_call(manager, "freeze", token_id)
+            },
+            TokenRestrictionConfig::Unfreeze { token_id } => {
+                restrict_call(manager, "unfreeze", token_id)
+            },
+            TokenRestrictionConfig::Confiscate { token_id, salt, replacement_note } => {
+                let (recipient_digest, note_type, tag) = match replacement_note {
+                    ReplacementNote::Private { recipient_digest, tag } => {
+                        (recipient_digest, NoteType::Private, tag)
+                    },
+                    ReplacementNote::Public { recipient, tag } => {
+                        // the executor needs the recipient details to output the public note
+                        let replacement = TokenRestrictionManager::replacement_token(
+                            self.faucet_id,
+                            token_id,
+                            salt,
+                        );
+                        let metadata = PartialNoteMetadata::new(self.faucet_id, NoteType::Public)
+                            .with_tag(tag);
+                        let note = Note::new(
+                            NoteAssets::new(vec![replacement.into()])?,
+                            metadata,
+                            recipient.clone(),
+                        );
+                        expected_output_note = Some(RawOutputNote::Full(note));
+                        (recipient.digest(), NoteType::Public, tag)
+                    },
+                };
+                format!(
+                    "
+                    push.{recipient_digest} push.{note_type} push.{tag} push.{salt}
+                    push.{prefix} push.{suffix}
+                    # => [token_id_suffix, token_id_prefix, SALT, tag, note_type, RECIPIENT]
+
+                    call.{manager}::confiscate
+                    # => [note_idx, pad(15), pad(12)]
+
+                    exec.output_note::seal
+                    # => [pad(27)]
+                    ",
+                    note_type = note_type as u8,
+                    prefix = token_id.prefix(),
+                    suffix = token_id.suffix(),
+                )
             },
         };
         let tx_script = CodeBuilder::default()
             .with_dynamically_linked_package(TokenRestrictionManager::code())?
             .compile_tx_script(format!(
                 "
+                use miden::protocol::output_note
+
                 @transaction_script
                 pub proc main
-                    push.{prefix} push.{suffix}
-                    # => [token_id_suffix, token_id_prefix]
+                    {call}
 
-                    call.::miden::standards::components::faucets::policies::transfer::token_restriction::manager::{procedure}
-                    # => [pad(16), pad(2)]
-
-                    drop drop
+                    exec.::miden::core::sys::truncate_stack
                     # => [pad(16)]
                 end
-                ",
-                prefix = token_id.prefix(),
-                suffix = token_id.suffix(),
+                "
             ))?;
 
-        Ok(self
-            .mock_chain
-            .build_transaction(self.faucet_id)
-            .tx_script(tx_script)
-            .build()?
-            .execute()
-            .await)
+        let mut tx = self.mock_chain.build_transaction(self.faucet_id).tx_script(tx_script);
+        if let Some(note) = expected_output_note {
+            tx = tx.expected_output_note(note);
+        }
+        Ok(tx.build()?.execute().await)
     }
 
     /// Returns the status of `token` in the faucet's latest committed asset-status registry.
@@ -414,6 +451,22 @@ fn token(faucet_id: AccountId, seed: u32) -> NonFungibleAsset {
 /// Returns the token ID of `token`.
 fn token_id(token: NonFungibleAsset) -> AssetClass {
     token.id().asset_class()
+}
+
+/// Returns the transaction script code that calls the `procedure` of the `manager` module, which
+/// takes the token ID, for the token with `token_id`.
+fn restrict_call(manager: &str, procedure: &str, token_id: AssetClass) -> String {
+    format!(
+        "
+        push.{prefix} push.{suffix}
+        # => [token_id_suffix, token_id_prefix]
+
+        call.{manager}::{procedure}
+        # => [pad(16), pad(2)]
+        ",
+        prefix = token_id.prefix(),
+        suffix = token_id.suffix(),
+    )
 }
 
 /// Returns the config that freezes `token`.
@@ -834,20 +887,20 @@ async fn frozen_token_can_be_received(
 async fn confiscation_issues_replacement_token(
     #[case] is_frozen: bool,
     #[case] note_type: NoteType,
+    #[values(Restrictor::OwnerNotes, Restrictor::SignedCalls)] restrictor: Restrictor,
 ) -> anyhow::Result<()> {
     let salt = salt(7);
     let mut expected_note = None;
-    let (mut faucet, [token], _) =
-        TestFaucet::new(Restrictor::OwnerNotes, [1], |[token], holder_id| {
-            let replacement_note = replacement_note(*token, salt, holder_id, note_type)?;
-            let mut restrictions = vec![confiscate_to(*token, salt, &replacement_note)];
-            if is_frozen {
-                restrictions.insert(0, freeze(*token));
-            }
-            expected_note = Some(replacement_note);
-            Ok(Setup::restrictions(restrictions))
-        })
-        .await?;
+    let (mut faucet, [token], _) = TestFaucet::new(restrictor, [1], |[token], holder_id| {
+        let replacement_note = replacement_note(*token, salt, holder_id, note_type)?;
+        let mut restrictions = vec![confiscate_to(*token, salt, &replacement_note)];
+        if is_frozen {
+            restrictions.insert(0, freeze(*token));
+        }
+        expected_note = Some(replacement_note);
+        Ok(Setup::restrictions(restrictions))
+    })
+    .await?;
     let expected_note = expected_note.expect("the setup must build the replacement note");
     let replacement = replacement(token, salt);
     if is_frozen {
@@ -892,16 +945,18 @@ async fn confiscation_issues_replacement_token(
 /// The replacement token is derived from the token ID and a salt chosen by the authority. If the
 /// replacement token derived with one salt is already issued, confiscating with that salt fails,
 /// and confiscating with another salt succeeds.
+#[rstest]
 #[tokio::test]
-async fn confiscation_with_issued_replacement_token_needs_another_salt() -> anyhow::Result<()> {
-    let (mut faucet, [token], setup_notes) =
-        TestFaucet::new(Restrictor::OwnerNotes, [1], |[token], _| {
-            Ok(Setup {
-                notes: vec![mint_note(replacement(*token, salt(1)))?],
-                restrictions: vec![confiscate_with_salt(*token, salt(2))],
-            })
+async fn confiscation_with_issued_replacement_token_needs_another_salt(
+    #[values(Restrictor::OwnerNotes, Restrictor::SignedCalls)] restrictor: Restrictor,
+) -> anyhow::Result<()> {
+    let (mut faucet, [token], setup_notes) = TestFaucet::new(restrictor, [1], |[token], _| {
+        Ok(Setup {
+            notes: vec![mint_note(replacement(*token, salt(1)))?],
+            restrictions: vec![confiscate_with_salt(*token, salt(2))],
         })
-        .await?;
+    })
+    .await?;
     let [replacement_issuance] = setup_notes.try_into().expect("one setup note");
     faucet.consume_and_commit(replacement_issuance).await?;
 
@@ -961,7 +1016,10 @@ async fn confiscation_fails_while_paused() -> anyhow::Result<()> {
 #[case::confiscated_token(false)]
 #[case::replacement_token(true)]
 #[tokio::test]
-async fn burning_after_confiscation(#[case] burns_replacement: bool) -> anyhow::Result<()> {
+async fn burning_after_confiscation(
+    #[case] burns_replacement: bool,
+    #[values(Restrictor::OwnerNotes, Restrictor::SignedCalls)] restrictor: Restrictor,
+) -> anyhow::Result<()> {
     let burned_token = |token: NonFungibleAsset| {
         if burns_replacement {
             replacement(token, salt(1))
@@ -969,14 +1027,13 @@ async fn burning_after_confiscation(#[case] burns_replacement: bool) -> anyhow::
             token
         }
     };
-    let (mut faucet, [token], setup_notes) =
-        TestFaucet::new(Restrictor::OwnerNotes, [1], |[token], _| {
-            Ok(Setup {
-                notes: vec![burn_note(burned_token(*token))?],
-                restrictions: vec![confiscate(*token)],
-            })
+    let (mut faucet, [token], setup_notes) = TestFaucet::new(restrictor, [1], |[token], _| {
+        Ok(Setup {
+            notes: vec![burn_note(burned_token(*token))?],
+            restrictions: vec![confiscate(*token)],
         })
-        .await?;
+    })
+    .await?;
     let [burn_note] = setup_notes.try_into().expect("one setup note");
     faucet.restrict_and_commit(confiscate(token)).await?;
 
@@ -1015,9 +1072,10 @@ async fn invalid_confiscation_fails(
     #[case] setup: fn(NonFungibleAsset) -> anyhow::Result<Setup>,
     #[case] action: fn(NonFungibleAsset) -> TokenRestrictionConfig,
     #[case] expected_error: MasmError,
+    #[values(Restrictor::OwnerNotes, Restrictor::SignedCalls)] restrictor: Restrictor,
 ) -> anyhow::Result<()> {
     let (mut faucet, [issued_token], _) =
-        TestFaucet::new(Restrictor::OwnerNotes, [1], |[token], _| setup(*token)).await?;
+        TestFaucet::new(restrictor, [1], |[token], _| setup(*token)).await?;
     for (config, _) in faucet.planned_restrictions.clone() {
         faucet.restrict_and_commit(config).await?;
     }
