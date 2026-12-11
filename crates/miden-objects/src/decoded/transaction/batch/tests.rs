@@ -157,3 +157,16 @@ fn embedded_logs_roundtrip_requires_present_empty_collection() {
     let error = wire.decode_fields().unwrap_err();
     assert!(alloc::format!("{error}").contains("public_logs"), "{error}");
 }
+
+#[test]
+fn batch_code_patch_roundtrips_contained_dependencies() {
+    let transaction_patch = TransactionCodePatch::mock();
+    let created_procedure = transaction_patch.created_procedures().pop_first().unwrap();
+    let code_patch =
+        BatchCodePatch::new(transaction_patch.mast().clone(), [created_procedure]).unwrap();
+
+    let wire = proto::transaction::BatchCodePatch::from(&code_patch);
+    let wire = proto::transaction::BatchCodePatch::decode(wire.encode_to_vec().as_slice()).unwrap();
+
+    assert_eq!(wire.decode_and_verify().unwrap(), code_patch);
+}

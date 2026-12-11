@@ -4,7 +4,14 @@ use crate::proto;
 
 impl From<&BatchCodePatch> for proto::transaction::BatchCodePatch {
     fn from(value: &BatchCodePatch) -> Self {
-        Self { mast: Some(value.mast().as_ref().into()) }
+        Self {
+            mast: Some(value.mast().as_ref().into()),
+            contained_dependencies: value
+                .contained_dependencies()
+                .iter()
+                .map(|dependency| dependency.as_word().into())
+                .collect(),
+        }
     }
 }
 
