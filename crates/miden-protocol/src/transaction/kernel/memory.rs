@@ -29,7 +29,7 @@ pub type StorageSlot = u8;
 // | Transaction log commitments | 3_000         | 256              | 64 individual transaction log commitments   |
 // | Accounts data               | 8_192         | 524_288          | 64 accounts max, 8192 elements each         |
 // | Account delta               | 532_480       | 264              | fungible + non-fungible ptr + 256 patches   |
-// | Account upgrade             | 532_744       | 8                | code + storage upgrade commitment           |
+// | Account upgrade             | 532_744       | 1_036            | upgrade commitments + added procedures      |
 // | Input notes                 | 4_194_304     | 1_114_112        | nullifiers data segment (2^16 elements)     |
 // |                             |               |                  | + 1024 input notes max, 1024 elements each  |
 // | Output notes                | 16_777_216    | 1_048_576        | 1024 output notes max, 1024 elements each   |
@@ -406,6 +406,21 @@ pub const CODE_UPGRADE_COMMITMENT_PTR: MemoryAddress = 532_744;
 
 /// The memory address at which the native account storage upgrade commitment is stored.
 pub const STORAGE_UPGRADE_COMMITMENT_PTR: MemoryAddress = 532_748;
+
+/// The memory address at which the root of the new authentication procedure of the native account
+/// code upgrade is stored, or the empty word if the upgrade keeps the authentication procedure.
+pub const CODE_UPGRADE_NEW_AUTH_ROOT_PTR: MemoryAddress = 532_752;
+
+/// The memory address at which the number of procedure roots that the native account code upgrade
+/// adds is stored.
+pub const CODE_UPGRADE_NUM_ADDED_ROOTS_PTR: MemoryAddress = 532_756;
+
+/// The memory address at which the procedure roots that the native account code upgrade adds begin.
+///
+/// The roots are sorted in ascending order and occupy up to
+/// [`AccountCodeUpgrade::MAX_NUM_PROCEDURE_ROOTS`](crate::account::AccountCodeUpgrade::MAX_NUM_PROCEDURE_ROOTS)
+/// words.
+pub const CODE_UPGRADE_ADDED_ROOTS_PTR: MemoryAddress = 532_760;
 
 // NOTES DATA
 // ================================================================================================

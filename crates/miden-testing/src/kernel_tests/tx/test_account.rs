@@ -73,7 +73,10 @@ use miden_protocol::testing::add_component::AddComponent;
 use miden_protocol::testing::noop_auth_component::NoopAuthComponent;
 use miden_protocol::testing::storage::{MOCK_MAP_SLOT, MOCK_VALUE_SLOT0, MOCK_VALUE_SLOT1};
 use miden_protocol::transaction::memory::{
+    CODE_UPGRADE_ADDED_ROOTS_PTR,
     CODE_UPGRADE_COMMITMENT_PTR,
+    CODE_UPGRADE_NEW_AUTH_ROOT_PTR,
+    CODE_UPGRADE_NUM_ADDED_ROOTS_PTR,
     NATIVE_ACCT_STORAGE_COMMITMENT_DIRTY_FLAG_PTR,
     NATIVE_NUM_ACCT_STORAGE_SLOTS_PTR,
     STORAGE_UPGRADE_COMMITMENT_PTR,
@@ -1240,7 +1243,8 @@ fn upgrade_program(code_upgrades_commitment: Word) -> String {
 }
 
 /// Tests that `native_account::upgrade` stores the new code commitment in kernel memory, and the
-/// empty word if the upgrade is a no-op.
+/// empty word if the upgrade is a no-op, as well as the added procedures and the new
+/// authentication procedure.
 #[rstest::rstest]
 #[case::upgraded_code(Some(AccountCode::from_components(&mock_account_components(
     NoopAuthComponent,
@@ -1280,6 +1284,27 @@ async fn test_account_upgrade_stores_code_upgrade(
         expected_code_commitment,
     );
     assert_eq!(exec_output.get_kernel_mem_word(STORAGE_UPGRADE_COMMITMENT_PTR), Word::empty());
+
+    let added_procedures: Vec<AccountProcedureRoot> = code_upgrade
+        .iter()
+        .flat_map(|code_upgrade| code_upgrade.added_procedures().iter().copied())
+        .collect();
+    assert_eq!(
+        exec_output.get_kernel_mem_element(CODE_UPGRADE_NUM_ADDED_ROOTS_PTR),
+        Felt::from(added_procedures.len() as u32),
+    );
+    for (idx, added_procedure) in added_procedures.iter().enumerate() {
+        assert_eq!(
+            exec_output.get_kernel_mem_word(CODE_UPGRADE_ADDED_ROOTS_PTR + 4 * idx as u32),
+            Word::from(*added_procedure),
+        );
+    }
+    assert_eq!(
+        exec_output.get_kernel_mem_word(CODE_UPGRADE_NEW_AUTH_ROOT_PTR),
+        code_upgrade
+            .and_then(|code_upgrade| code_upgrade.new_auth_procedure())
+            .map_or(Word::empty(), Word::from),
+    );
 
     Ok(())
 }
@@ -1504,7 +1529,7 @@ async fn test_account_upgrade_rejects_upgrade_in_auth_procedure() -> anyhow::Res
 
 /// Tests that the host rejects an upgrade that the advice map does not provide, that does not
 /// decode, that does not match the commitment, or that adds a procedure whose code neither the
-/// current code nor the data store provides, i.e. that is not registered.
+/// current code nor the data store provides.
 #[rstest::rstest]
 #[case::missing_upgrade(None, |err: &TransactionKernelError| {
     matches!(err, TransactionKernelError::AccountCodeUpgradeMissing(_))
@@ -1526,7 +1551,7 @@ async fn test_account_upgrade_rejects_upgrade_in_auth_procedure() -> anyhow::Res
         matches!(err, TransactionKernelError::AccountCodeUpgradeCommitmentMismatch { .. })
     },
 )]
-#[case::unregistered_procedure(
+#[case::procedure_without_code(
     Some(mock_code_upgrade()?.to_advice_map_entry().1),
     |err: &TransactionKernelError| {
         matches!(
