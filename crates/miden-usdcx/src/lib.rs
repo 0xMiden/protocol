@@ -30,5 +30,5 @@ pub use account::xreserve::{build_faucet_account, record_used_nonces};
 /// unit tests and the MASM execution tests.
 pub fn vectors_path() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/vectors/xreserve-encoding-vectors.json")
+        .join("test-vectors/xreserve-encoding-vectors.json")
 }

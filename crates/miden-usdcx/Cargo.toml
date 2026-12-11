@@ -45,19 +45,12 @@ miden-crypto = { features = ["std"], optional = true, workspace = true }
 sha3         = { optional = true, workspace = true }
 
 [dev-dependencies]
-# Depends on itself so the `testing` feature is on for the test build.
-anyhow          = { workspace = true }
-assert_matches  = { workspace = true }
-k256            = { workspace = true }
-miden-crypto    = { features = ["std"], workspace = true }
-miden-processor = { workspace = true }
-miden-standards = { features = ["testing"], workspace = true }
-miden-testing   = { features = ["std"], workspace = true }
-miden-usdcx     = { features = ["testing"], path = "." }
-rand            = { workspace = true }
-rstest          = { workspace = true }
-sha3            = { workspace = true }
-tokio           = { features = ["macros", "rt", "sync"], workspace = true }
+anyhow         = { workspace = true }
+assert_matches = { workspace = true }
+k256           = { workspace = true }
+rand           = { features = ["thread_rng"], workspace = true }
+rstest         = { workspace = true }
+sha3           = { workspace = true }
 
 [build-dependencies]
 miden-assembly             = { features = ["std"], workspace = true }

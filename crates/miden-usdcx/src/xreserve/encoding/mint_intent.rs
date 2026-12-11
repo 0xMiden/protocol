@@ -256,7 +256,7 @@ fn bytes32_at_felts(felts: &[Felt], offset: usize) -> Result<[u8; BYTES32_LEN], 
     packed_felts_to_bytes32(&limbs)
 }
 
-// TESTS — TV-DUAL-6 (the Rust half; the MASM half is in tests/masm_mint_shell.rs)
+// TESTS — TV-DUAL-6 (the Rust half)
 // ================================================================================================
 
 #[cfg(test)]
