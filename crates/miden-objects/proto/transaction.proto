@@ -75,7 +75,6 @@ message ProvenTransaction {
   primitives.Word reference_block_commitment = 5;
   blockchain.BlockNumber expiration_block_num = 6;
   primitives.ExecutionProof proof = 7;
-  // Complete transaction logs, which are public regardless of the account type.
   TransactionLogs logs = 8;
   TransactionCodePatch code_patch = 9;
 }
