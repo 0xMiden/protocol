@@ -79,7 +79,7 @@ async fn transaction_logs_survive_builders_and_snapshot(
     chain.add_pending_batch(second);
     let block = chain.prove_next_block()?;
     assert_eq!(block.body().transactions(), expected_transactions);
-    assert_eq!(block.body().transaction_logs(), expected);
+    assert_eq!(block.body().transaction_logs().as_slice(), expected);
     let restored_chain = MockChain::try_from_bytes(&chain.to_bytes())?;
     assert_eq!(restored_chain.latest_block().body().transactions(), expected_transactions);
     assert_eq!(

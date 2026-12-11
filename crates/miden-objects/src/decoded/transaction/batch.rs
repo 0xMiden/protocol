@@ -1,5 +1,5 @@
 use miden_protobuf::unwrap_infallible;
-use miden_protocol::transaction::OrderedTransactionHeaders;
+use miden_protocol::transaction::{OrderedTransactionHeaders, TransactionLogsCollection};
 pub use proto::transaction::DecodedBatchAccountUpdate as BatchAccountUpdate;
 
 use crate::decoded::VerificationError;
@@ -85,7 +85,7 @@ impl crate::BuildUnchecked for ProvenBatch {
         let outputs = self.output_notes.verify()?;
         let transactions = self.transactions.build_unchecked()?;
         let transactions = OrderedTransactionHeaders::new_unchecked(transactions);
-        let transaction_logs = self.transaction_logs.verify()?;
+        let transaction_logs = TransactionLogsCollection::new(self.transaction_logs.verify()?)?;
         Ok(Self::Output::new(
             self.reference_block_commitment,
             unwrap_infallible(self.reference_block_num.verify()),

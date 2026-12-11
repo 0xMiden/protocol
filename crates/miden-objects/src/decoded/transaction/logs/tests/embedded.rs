@@ -2,7 +2,7 @@ use alloc::vec;
 
 use miden_protocol::batch::ProvenBatch;
 use miden_protocol::block::{BlockBody, BlockCodePatch};
-use miden_protocol::transaction::TransactionLogError;
+use miden_protocol::transaction::{TransactionLogError, TransactionLogsCollection};
 use prost::Message;
 use rstest::rstest;
 
@@ -62,7 +62,9 @@ fn logged_owners() -> (ProvenBatch, BlockBody) {
         )
         .unwrap(),
     ]);
-    let transaction_logs = vec![logs.clone(), logs, TransactionLogs::default()];
+    let transaction_logs =
+        TransactionLogsCollection::new(vec![logs.clone(), logs, TransactionLogs::default()])
+            .unwrap();
     let updates = vec![
         BatchAccountUpdate::new(
             public,
@@ -186,7 +188,7 @@ fn checked_owners_revalidate_public_log_associations() {
         vec![],
         vec![],
         body.transactions().to_vec(),
-        vec![],
+        TransactionLogsCollection::default(),
         body.code_patch().clone(),
     );
     assert!(matches!(
@@ -201,7 +203,7 @@ fn checked_owners_revalidate_public_log_associations() {
         batch.output_notes().to_vec(),
         batch.batch_expiration_block_num(),
         batch.transactions().clone(),
-        vec![],
+        TransactionLogsCollection::default(),
         batch.code_patch().clone(),
         batch.proof().clone(),
     );
