@@ -172,8 +172,8 @@ async fn set_attester_requires_attest_admin_not_admin() -> Result<()> {
         .pauser_holders(vec![test_account_id(2)])
         .unpauser_holders(vec![test_account_id(3)])
         .blocklist_manager_holders(vec![test_account_id(4)])
-        .fee_parameters(test_fee_parameters())
-        .fee_asset_id(test_fee_asset_id())
+        .fee_faucet_id(test_fee_faucet_id())
+        .fee_policy(test_zero_fee_policy())
         .domain(TEST_DOMAIN)
         .build()?
         .build_components()?;

@@ -18,9 +18,9 @@
 //! procedures, including `set_note_fee`, resolve to `ADMIN`. Pause and blocklist storage belong
 //! to the base `Pausable` and `BasicBlocklist` companions; their managers add no storage.
 //!
-//! Fee administration uses a standard
-//! [`BasicConstantFeePolicy`](miden_standards::account::fees::BasicConstantFeePolicy) constructed
-//! from the network fee parameters and the xUSDC note-cost table.
+//! Fee administration uses a standard [`BasicConstantFeePolicy`] priced by the caller, e.g. with
+//! the `NetworkNotePricer` in `miden-tx` and the xUSDC note costs from
+//! [`UsdcxNote::note_costs`](crate::note::UsdcxNote::note_costs).
 //!
 //! Domain config is entirely BUILD-SEEDED: `domain` is a required builder input written into its
 //! declared slot at composition time. The faucet identifier has no slot — it is the account's own
@@ -28,10 +28,12 @@
 //! The attester allowlist can be build-seeded the same way: the optional `attesters` input
 //! allowlists keys at composition time, so their attestations mint without a `set_attester` note.
 
+use alloc::collections::BTreeSet;
+use alloc::vec::Vec;
+
 use bon::bon;
 use miden_protocol::account::{AccountComponent, AccountId, RoleSymbol};
-use miden_protocol::asset::{AssetAmount, AssetId};
-use miden_protocol::block::FeeParameters;
+use miden_protocol::asset::AssetAmount;
 use miden_protocol::crypto::dsa::ecdsa_k256_keccak::PublicKey;
 use miden_standards::account::access::{
     Pausable,
@@ -40,7 +42,7 @@ use miden_standards::account::access::{
     RoleConfig,
 };
 use miden_standards::account::faucets::FungibleFaucet;
-use miden_standards::account::fees::ConstantFeeManager;
+use miden_standards::account::fees::{BasicConstantFeePolicy, ConstantFeeManager};
 use miden_standards::account::policies::{
     BlocklistManager,
     BurnPolicy,
@@ -122,7 +124,7 @@ pub const USDCX_DECIMALS: u8 = 6;
 /// governed by [`XReserveAdminAuthority`]'s `Authority::RbacControlled`.
 ///
 /// Construct with the generated [`Self::builder`] (the faucet supply parameters, the `owner` and
-/// role holders, the network fee parameters, and the build-seeded domain; the
+/// role holders, the fee faucet and fee policy, and the build-seeded domain; the
 /// min-burn floor and the build-seeded attesters are the optional inputs), then call
 /// [`XReserveStablecoinBuilder::build_components`] (or the crate-root `build_faucet_account` /
 /// [`Self::build_account`] for the finished `Account`).
@@ -147,10 +149,11 @@ pub struct XReserveStablecoinBuilder {
     /// account ids are supplied at deploy time; the built-in `ADMIN` rotates/revokes them via
     /// the standard role-action note.
     blocklist_manager_holders: Vec<AccountId>,
-    /// Parameters used to price notes.
-    fee_parameters: FeeParameters,
-    /// The network fee asset the fee policies charge in.
-    fee_asset_id: AssetId,
+    /// The faucet issuing the network fee asset the fee policy charges in.
+    fee_faucet_id: AccountId,
+    /// The fee schedule, which must contain an entry for every root in
+    /// [`Self::allowed_note_scripts`], denominated in the asset issued by `fee_faucet_id`.
+    fee_policy: BasicConstantFeePolicy,
     /// The minimum burn amount stored by [`MinBurnAmount`]. Defaults to [`MIN_BURN_SIZE_FLOOR`]
     /// and is validated at construction.
     min_burn_amount: AssetAmount,
@@ -168,7 +171,7 @@ impl XReserveStablecoinBuilder {
     /// `attest_admin_holder`, `pauser_holder` and `unpauser_holder` seeded as the sole members of
     /// `ATTEST_ADMIN`, `DOM_PAUSER` and `DOM_UNPAUSER`, and the
     /// `blocklist_manager_holder` seeded as the sole member of `BLK_MANAGER` (the external
-    /// transfer-blocklist administrator), the network `fee_parameters` and `fee_asset_id`, plus the
+    /// transfer-blocklist administrator), the `fee_faucet_id` and `fee_policy`, plus the
     /// BUILD-SEEDED `domain`. The domain is required because a faucet without it would ship a
     /// domain compare that reads an empty slot. `attesters` (default empty) are allowlisted at
     /// composition time.
@@ -200,8 +203,8 @@ impl XReserveStablecoinBuilder {
         pauser_holders: Vec<AccountId>,
         unpauser_holders: Vec<AccountId>,
         blocklist_manager_holders: Vec<AccountId>,
-        fee_parameters: FeeParameters,
-        fee_asset_id: AssetId,
+        fee_faucet_id: AccountId,
+        fee_policy: BasicConstantFeePolicy,
         domain: CircleDomain,
         #[builder(default)] attesters: Vec<PublicKey>,
         min_burn_amount: Option<AssetAmount>,
@@ -223,7 +226,7 @@ impl XReserveStablecoinBuilder {
             ("DOM_UNPAUSER", &unpauser_holders),
             ("BLK_MANAGER", &blocklist_manager_holders),
         ] {
-            let mut seen = std::collections::BTreeSet::new();
+            let mut seen = BTreeSet::new();
             if !members.iter().all(|member| seen.insert(member)) {
                 return Err(XReserveStablecoinBuilderError::DuplicateRoleMember { role });
             }
@@ -235,8 +238,8 @@ impl XReserveStablecoinBuilder {
             pauser_holders,
             unpauser_holders,
             blocklist_manager_holders,
-            fee_parameters,
-            fee_asset_id,
+            fee_faucet_id,
+            fee_policy,
             min_burn_amount,
             faucet_extension,
         })

@@ -17,7 +17,6 @@
 pub mod mint_transport;
 pub mod w2admin;
 
-use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use anyhow::{Context, Result};
@@ -45,8 +44,7 @@ use miden_protocol::account::{
     StorageSlot,
 };
 use miden_protocol::assembly::Package;
-use miden_protocol::asset::{Asset, AssetAmount, AssetId, FungibleAsset, TokenSymbol};
-use miden_protocol::block::FeeParameters;
+use miden_protocol::asset::{Asset, AssetAmount, FungibleAsset, TokenSymbol};
 use miden_protocol::crypto::rand::EidosRandomCoin;
 use miden_protocol::errors::MasmError;
 use miden_protocol::note::{Note, NoteScript, NoteType};
@@ -81,7 +79,6 @@ use miden_standards::note::config::{
 };
 use miden_standards::note::{BurnNote, FeeSponsorshipNote, MintNote, UpgradeNote};
 use miden_standards::testing::note::NoteBuilder;
-use miden_standards::tx_script::ExpirationTransactionScript;
 use miden_testing::{AccountState, Auth, MockChain, MockChainBuilder};
 use miden_tx::TransactionExecutorError;
 use miden_usdcx::account::xreserve::builder::XRESERVE_BURN_POLICY_PROC_PATH;
@@ -381,28 +378,22 @@ pub fn test_fee_faucet_id() -> AccountId {
     test_faucet_id(250)
 }
 
-/// Returns fee parameters with a zero base fee for behavior tests unrelated to fee collection.
-pub fn test_fee_parameters() -> FeeParameters {
-    FeeParameters::new(0)
-}
-
-/// Returns the test fee asset, issued by [`test_fee_faucet_id`].
-pub fn test_fee_asset_id() -> AssetId {
-    AssetId::new_fungible(test_fee_faucet_id())
+/// Returns a fee policy charging nothing for every allowlisted note, for behavior tests unrelated
+/// to fee collection.
+pub fn test_zero_fee_policy() -> BasicConstantFeePolicy {
+    BasicConstantFeePolicy::new().with_fees(
+        XReserveStablecoinBuilder::allowed_note_scripts()
+            .into_iter()
+            .map(|root| (root, AssetAmount::ZERO)),
+    )
 }
 
 /// Returns the default fee policy used by tests.
 pub fn test_fee_policy() -> BasicConstantFeePolicy {
-    BasicConstantFeePolicy::new()
-        .with_fees(
-            XReserveStablecoinBuilder::allowed_note_scripts()
-                .into_iter()
-                .map(|root| (root, AssetAmount::ZERO)),
-        )
-        .with_fee(
-            ConstantFeePolicyConfigNote::script_root(),
-            AssetAmount::new(1).expect("one is a valid fee"),
-        )
+    test_zero_fee_policy().with_fee(
+        ConstantFeePolicyConfigNote::script_root(),
+        AssetAmount::new(1).expect("one is a valid fee"),
+    )
 }
 
 /// Returns a fee manager for tests that instantiate `AuthNetworkAccount` directly.
@@ -436,50 +427,31 @@ pub fn add_network_faucet_account(
     components: Vec<AccountComponent>,
 ) -> Result<Account> {
     let account =
-        build_network_faucet_account(components, test_fee_parameters(), test_fee_asset_id())?;
+        build_network_faucet_account(components, test_fee_faucet_id(), test_zero_fee_policy())?;
     builder
         .add_account(account.clone())
         .context("registering the production network faucet account")?;
     Ok(account)
 }
 
-/// Builds the production network faucet with the xUSDC fee policy derived from `fee_parameters`.
+/// Builds the production network faucet charging fees from `fee_policy`.
 pub fn build_network_faucet_account(
     components: Vec<AccountComponent>,
-    fee_parameters: FeeParameters,
-    fee_asset_id: AssetId,
+    fee_faucet_id: AccountId,
+    fee_policy: BasicConstantFeePolicy,
 ) -> Result<Account> {
-    build_network_faucet_account_with_assets(components, fee_parameters, fee_asset_id, [])
+    build_network_faucet_account_with_assets(components, fee_faucet_id, fee_policy, [])
 }
 
-/// Builds the production network faucet with initial assets and the xUSDC fee policy.
+/// Builds the production network faucet with initial assets, charging fees from `fee_policy`.
 pub fn build_network_faucet_account_with_assets(
-    components: Vec<AccountComponent>,
-    fee_parameters: FeeParameters,
-    fee_asset_id: AssetId,
-    assets: impl IntoIterator<Item = Asset>,
-) -> Result<Account> {
-    let auth = XReserveStablecoinBuilder::auth_component(fee_parameters, fee_asset_id)
-        .map_err(|e| anyhow::anyhow!("the production auth component must build: {e}"))?;
-    build_network_faucet_account_with_auth(components, auth, assets)
-}
-
-/// Builds the network faucet with an explicit policy for fee-pricing benchmark fixtures.
-pub fn build_network_faucet_account_with_fee_policy_and_assets(
     components: Vec<AccountComponent>,
     fee_faucet_id: AccountId,
     fee_policy: BasicConstantFeePolicy,
     assets: impl IntoIterator<Item = Asset>,
 ) -> Result<Account> {
-    let fee_policy_manager = FeePolicyManager::builder()
-        .fee_faucet_id(fee_faucet_id)
-        .active_fee_policy(fee_policy.into())
-        .build();
-    let auth = AuthNetworkAccount::custom(
-        XReserveStablecoinBuilder::allowed_note_scripts(),
-        fee_policy_manager,
-    )?
-    .with_allowed_tx_scripts(BTreeSet::from([ExpirationTransactionScript::script_root()]));
+    let auth = XReserveStablecoinBuilder::auth_component(fee_faucet_id, fee_policy)
+        .map_err(|e| anyhow::anyhow!("the production auth component must build: {e}"))?;
     build_network_faucet_account_with_auth(components, auth, assets)
 }
 
@@ -547,8 +519,8 @@ pub fn production_builder_verdict_with_attesters(
         .pauser_holders(vec![test_account_id(2)])
         .unpauser_holders(vec![test_account_id(3)])
         .blocklist_manager_holders(vec![test_account_id(4)])
-        .fee_parameters(test_fee_parameters())
-        .fee_asset_id(test_fee_asset_id())
+        .fee_faucet_id(test_fee_faucet_id())
+        .fee_policy(test_zero_fee_policy())
         .domain(domain)
         .attesters(attesters)
         .maybe_min_burn_amount(min_burn_amount)

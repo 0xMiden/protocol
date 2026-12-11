@@ -18,6 +18,8 @@
 //!   every sub-region at a constant offset. The Circle-signed DepositIntent itself does not
 //!   travel — the faucet rebuilds it from the carried payload plus its own state.
 
+use alloc::vec::Vec;
+
 use miden_protocol::account::AccountId;
 use miden_protocol::asset::FungibleAsset;
 use miden_protocol::crypto::SequentialCommit;

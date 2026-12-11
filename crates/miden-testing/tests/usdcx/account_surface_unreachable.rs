@@ -22,7 +22,7 @@ fn production_components() -> Result<Vec<AccountComponent>> {
     let mut components =
         production_component_set(0).context("the production composition must build")?;
     components.extend(
-        XReserveStablecoinBuilder::auth_component(test_fee_parameters(), test_fee_asset_id())
+        XReserveStablecoinBuilder::auth_component(test_fee_faucet_id(), test_zero_fee_policy())
             .context("the production auth component must build")?,
     );
     Ok(components)
@@ -174,7 +174,7 @@ fn fee_and_mutator_procedures_are_not_admissible_via_either_allowlist() -> Resul
 
     // Read the transaction-script allowlist from the built auth component.
     let auth_component: AccountComponent =
-        XReserveStablecoinBuilder::auth_component(test_fee_parameters(), test_fee_asset_id())
+        XReserveStablecoinBuilder::auth_component(test_fee_faucet_id(), test_zero_fee_policy())
             .map_err(|e| anyhow::anyhow!("auth_component() must build: {e}"))?
             .into_iter()
             .next()

@@ -25,7 +25,7 @@ fn account_via_component_path() -> Account {
         builder = builder.with_component(component);
     }
     builder = builder.with_components(
-        XReserveStablecoinBuilder::auth_component(test_fee_parameters(), test_fee_asset_id())
+        XReserveStablecoinBuilder::auth_component(test_fee_faucet_id(), test_zero_fee_policy())
             .expect("the auth component must build"),
     );
     builder.build().expect("the component-path composition must build the account")
@@ -42,8 +42,8 @@ fn account_via_crate_root_constructor() -> Account {
         vec![test_account_id(2)],
         vec![test_account_id(3)],
         vec![test_account_id(4)],
-        test_fee_parameters(),
-        test_fee_asset_id(),
+        test_fee_faucet_id(),
+        test_zero_fee_policy(),
         TEST_DOMAIN,
     )
     .expect("the crate-root faucet-account constructor must build the account")

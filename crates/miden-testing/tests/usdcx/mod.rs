@@ -18,7 +18,6 @@ mod mint_note_byte_identity;
 mod mint_policy_binding_e2e;
 mod mint_policy_e2e;
 mod mint_scale_conformance;
-mod note_costs;
 mod own_id_identifier_derive;
 mod pause_admin;
 mod role_admin;

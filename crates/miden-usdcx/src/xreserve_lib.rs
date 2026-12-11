@@ -7,7 +7,7 @@
 //! its own MASM against it. The whole module is behind the `testing` feature, which keeps that link
 //! target out of the shipped surface and keeps the gate in one place.
 
-use std::sync::Arc;
+use alloc::sync::Arc;
 
 use miden_protocol::assembly::Package;
 use miden_protocol::assembly::mast::MastForest;
