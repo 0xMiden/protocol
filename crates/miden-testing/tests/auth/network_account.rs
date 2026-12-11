@@ -17,6 +17,7 @@ use miden_protocol::errors::MasmError;
 use miden_protocol::errors::protocol::ERR_NOTE_TOO_MANY_STORAGE_ITEMS;
 use miden_protocol::note::{Note, NoteScriptRoot, NoteType, PartialNote};
 use miden_protocol::testing::account_id::{ACCOUNT_ID_FEE_FAUCET, ACCOUNT_ID_SENDER};
+use miden_protocol::testing::add_component::AddComponent;
 use miden_protocol::transaction::{RawOutputNote, TransactionScript, TransactionScriptRoot};
 use miden_protocol::{Felt, Word};
 use miden_standards::account::access::AccessControl;
@@ -1111,6 +1112,39 @@ async fn test_auth_network_account_upgrades_code_via_authorized_note() -> anyhow
         .build()?
         .execute()
         .await?;
+
+    Ok(())
+}
+
+/// A network account can only upgrade to procedures that are already registered, because an
+/// upgrade that adds an absent procedure creates code, which the auth component rejects.
+#[tokio::test]
+async fn test_auth_network_account_rejects_upgrade_adding_absent_procedure() -> anyhow::Result<()> {
+    let owner: AccountId = ACCOUNT_ID_SENDER.try_into()?;
+    let account =
+        build_upgradeable_network_account(owner, vec![UpgradeNote::script_root().into()])?;
+    let mut components =
+        upgradeable_network_account_components(owner, vec![placeholder_script_root()])?;
+    components.push(AddComponent.into());
+    let upgraded_code = AccountCode::from_components(&components)?;
+    let upgrade_note = build_upgrade_note(owner, account.id(), account.code(), &upgraded_code)?;
+
+    let mut builder = MockChain::builder();
+    builder.add_account(account.clone())?;
+    builder.add_output_note(RawOutputNote::Full(upgrade_note.clone()));
+    let mock_chain = builder.build()?;
+
+    // The data store provides the code of the added procedure, so that the upgrade succeeds and the
+    // code patch creates the procedure.
+    let result = mock_chain
+        .build_transaction(account.id())
+        .authenticated_input_note(upgrade_note.id())
+        .add_mast_forest(upgraded_code.mast())
+        .build()?
+        .execute()
+        .await;
+
+    assert_transaction_executor_error!(result, ERR_NETWORK_ACCOUNT_CODE_PATCH_NOT_EMPTY);
 
     Ok(())
 }

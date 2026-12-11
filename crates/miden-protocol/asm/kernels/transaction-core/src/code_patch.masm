@@ -6,7 +6,11 @@ use miden::tx_kernel_core::memory
 use {CREATED_PROCS_LIST_PTR, DEPENDENCIES_LIST_PTR} from miden::tx_kernel_core::memory
 use miden::tx_kernel_core::output_note
 use {NOTE_TYPE_PUBLIC} from miden::tx_kernel_core::note
-use {MAX_CODE_PATCH_ROOTS, WORD_NUM_ELEMENTS} from miden::tx_kernel_core::constants
+use {
+    ACCOUNT_PROCEDURE_DATA_LENGTH,
+    MAX_CODE_PATCH_ROOTS,
+    WORD_NUM_ELEMENTS,
+} from miden::tx_kernel_core::constants
 use miden::core::collections::smt
 use miden::core::collections::sorted_array
 use miden::core::crypto::hashes::eidos
@@ -56,19 +60,19 @@ const CODE_PATCH_BEFORE_WITNESS_VERIFIED_EVENT = event("miden::protocol::code_pa
 #! - CREATED_PROCS: the procedure roots that are absent from the code tree.
 #! - DEPENDENCIES: the present procedure roots that a created procedure references.
 #!
-#! The top-level procedure roots are the script roots of the public output notes and the
-#! procedure roots of the code of a new public account. This procedure asserts that each top-level
-#! root of the code that the transaction created so far is created or present (see
-#! `is_created_or_present`). The lists do not change after this procedure. See
-#! `assert_output_note_in_code_patch` for the notes that are created later.
+#! The top-level procedure roots are the script roots of the public output notes, the procedure
+#! roots of the code of a new public account, and the procedure roots that a pending code upgrade
+#! of a public account adds. This procedure asserts that each top-level root of the code that the
+#! transaction created so far is created or present (see `is_created_or_present`). The lists do not
+#! change after this procedure. See `assert_output_note_in_code_patch` for the notes that are
+#! created later. The code upgrade is final at this point, because the authentication procedure
+#! cannot upgrade the account.
 #!
 #! The kernel cannot read MAST, so it cannot check that the host provides all referenced
 #! procedures. Instead, the node checks that the code patch is complete, because the transaction
 #! commits to the code patch commitment that this procedure computes.
 #!
 #! The code witnesses are provided through the merkle store and the advice map.
-#!
-#! TODO(#4006): assert that the procedures that `account::upgrade` adds are in the code patch.
 #!
 #! Inputs:
 #!   Operand stack: []
@@ -116,6 +120,9 @@ pub proc load()
     # => []
 
     exec.assert_new_account_code_in_code_patch
+    # => []
+
+    exec.assert_code_upgrade_in_code_patch
     # => []
 
     exec.assert_output_notes_in_code_patch
@@ -259,6 +266,72 @@ proc assert_new_account_code_in_code_patch()
         end
 
         drop
+        # => []
+    end
+end
+
+#! Asserts that the procedure roots that the code upgrade of the native account adds are in the
+#! code patch if the account is public and the upgrade is pending.
+#!
+#! These are the added procedure roots and the new authentication procedure root, if the upgrade
+#! replaces the authentication procedure. The other procedures of the upgraded code are procedures
+#! of the current code.
+#!
+#! Inputs:  []
+#! Outputs: []
+#!
+#! Panics if:
+#! - an added procedure root or the new authentication procedure root is neither created nor
+#!   present (see `is_created_or_present`).
+proc assert_code_upgrade_in_code_patch()
+    exec.memory::get_native_account_id drop exec.account_id::is_public
+    # => [is_public]
+
+    # an upgrade that results in the current code leaves the code upgrade commitment empty, so the
+    # added procedure roots in memory are only checked if the commitment is set
+    exec.memory::has_code_upgrade and
+    # => [is_public_upgrade]
+
+    if.true
+        exec.memory::get_code_upgrade_new_auth_root
+        # => [NEW_AUTH_ROOT]
+
+        # the empty word means that the upgrade keeps the authentication procedure
+        exec.word::testz
+        # => [keeps_auth_procedure, NEW_AUTH_ROOT]
+
+        if.true
+            dropw
+            # => []
+        else
+            exec.assert_top_level_root_in_code_patch
+            # => []
+        end
+
+        exec.memory::get_code_upgrade_num_added_roots mul.ACCOUNT_PROCEDURE_DATA_LENGTH
+        # => [roots_length]
+
+        exec.memory::get_code_upgrade_added_roots_ptr dup movdn.2 add swap
+        # => [root_ptr, roots_end_ptr]
+
+        dup.1 dup.1 neq
+        # => [should_loop, root_ptr, roots_end_ptr]
+
+        while.true
+            padw dup.4 mem_loadw_le
+            # => [ADDED_ROOT, root_ptr, roots_end_ptr]
+
+            exec.assert_top_level_root_in_code_patch
+            # => [root_ptr, roots_end_ptr]
+
+            add.ACCOUNT_PROCEDURE_DATA_LENGTH
+            # => [root_ptr', roots_end_ptr]
+
+            dup.1 dup.1 neq
+            # => [should_loop, root_ptr', roots_end_ptr]
+        end
+
+        drop drop
         # => []
     end
 end

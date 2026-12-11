@@ -827,8 +827,9 @@ impl<'store, STORE> TransactionBaseHost<'store, STORE> {
         Ok(absent_roots)
     }
 
-    /// Returns the source of the code patch: the code of the new public account, the expected
-    /// scripts of the public output notes and the provided code to register (see
+    /// Returns the source of the code patch: the code of the new public account, the upgraded code
+    /// of the public account, the expected scripts of the public output notes and the provided
+    /// code to register (see
     /// [`DataStore::get_code_to_register`](crate::DataStore::get_code_to_register)).
     ///
     /// The scripts of public output notes are references to their roots, so their code comes from
@@ -846,10 +847,13 @@ impl<'store, STORE> TransactionBaseHost<'store, STORE> {
             .public_output_note_scripts()
             .filter_map(|note_script| self.expected_output_note_script(note_script.root()))
             .map(NoteScript::mast);
+        let upgraded_code_forest =
+            self.public_code_upgrade().map(|(upgraded_code, _)| upgraded_code.mast());
         let mast_forests = self
             .new_public_account_code
             .iter()
             .map(AccountCode::mast)
+            .chain(upgraded_code_forest)
             .chain(note_script_forests)
             .chain(code_to_register.iter().cloned())
             .collect::<Vec<_>>();
@@ -899,20 +903,37 @@ impl<'store, STORE> TransactionBaseHost<'store, STORE> {
 
     /// Returns the top-level procedure roots of the code patch.
     ///
-    /// These are the procedures of a new public account and the script roots of the public output
-    /// notes created so far. Executor and prover call this at the same point of the execution, so
-    /// that they load equal lists.
+    /// These are the procedures of a new public account, the
+    /// [new procedures](AccountCodeUpgrade::new_procedures) of a code upgrade of a public account
+    /// and the script roots of the public output notes created so far. They are the roots that the
+    /// kernel asserts to be created or present when it loads the code patch.
     pub(crate) fn code_patch_top_level_roots(&self) -> BTreeSet<ProcedureRoot> {
         let note_script_roots = self
             .public_output_note_scripts()
             .map(|note_script| ProcedureRoot::from(note_script.root()));
+        let upgrade_roots = self
+            .public_code_upgrade()
+            .into_iter()
+            .flat_map(|(_, code_upgrade)| code_upgrade.new_procedures())
+            .map(Word::from);
 
         self.new_public_account_code
             .iter()
             .flat_map(AccountCode::procedure_roots)
+            .chain(upgrade_roots)
             .map(ProcedureRoot::from_raw)
             .chain(note_script_roots)
             .collect()
+    }
+
+    /// Returns the upgraded code and the code upgrade of the native account if the account is
+    /// public and the transaction upgrades its code.
+    fn public_code_upgrade(&self) -> Option<(&AccountCode, &AccountCodeUpgrade)> {
+        if !self.native_account_id().is_public() {
+            return None;
+        }
+
+        self.update_tracker.code_upgrade()
     }
 
     /// Returns the scripts of the public output notes created so far.
