@@ -27,6 +27,7 @@ mod encrypted_assets;
 mod supply_restriction;
 mod supply_restriction_policy;
 mod token_restriction;
+mod token_restriction_policy;
 
 pub use allow_all::TransferAllowAll;
 pub use allowlist::{AllowlistManager, AllowlistStorage};
@@ -46,6 +47,7 @@ pub use token_restriction::{
     TokenRestrictionManager,
     TokenRestrictionStorage,
 };
+pub use token_restriction_policy::TokenRestrictionPolicy;
 
 // TRANSFER POLICY ERROR
 // ================================================================================================
@@ -189,6 +191,25 @@ impl SendPolicy {
         Self {
             root: SupplyRestrictionPolicy::send_root(),
             components: vec![SupplyRestrictionPolicy::new(storage).into()],
+        }
+    }
+
+    /// Returns a send policy that rejects output notes holding a frozen token of the faucet.
+    ///
+    /// Resolves to [`TokenRestrictionPolicy::send_root`] and ships the [`TokenRestrictionPolicy`]
+    /// component, which also provides [`BurnPolicy::token_restriction`]. The restrictions are
+    /// updated through a [`TokenRestrictionManager`].
+    ///
+    /// A custom policy that composes other checks with this one `exec`s
+    /// `token_restriction_policy::check_output_note` with the index of the note being sealed. A
+    /// faucet with such a policy must still install the [`TokenRestrictionPolicy`] component, which
+    /// provides the restrictions slot.
+    ///
+    /// [`BurnPolicy::token_restriction`]: crate::account::policies::BurnPolicy::token_restriction
+    pub fn token_restriction() -> Self {
+        Self {
+            root: TokenRestrictionPolicy::send_root(),
+            components: vec![TokenRestrictionPolicy.into()],
         }
     }
 

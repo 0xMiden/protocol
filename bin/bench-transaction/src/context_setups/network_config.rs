@@ -50,6 +50,7 @@ use miden_standards::account::policies::{
     SupplyRestrictionPolicy,
     TokenPolicyManager,
     TokenRestrictionManager,
+    TokenRestrictionPolicy,
 };
 use miden_standards::account::upgrade::UpgradeManager;
 use miden_standards::account::wallets::BasicWallet;
@@ -542,7 +543,8 @@ pub fn tx_consume_supply_restriction_config_note_network() -> Result<MockTransac
 /// Returns the transaction context for a network non-fungible faucet consuming a
 /// TOKEN_RESTRICTION_CONFIG note.
 ///
-/// The faucet carries the `TokenRestrictionManager` component gated by the owner wallet via
+/// The faucet carries the `TokenRestrictionPolicy` component, which installs the restrictions map,
+/// and the `TokenRestrictionManager` component gated by the owner wallet via
 /// `Authority::OwnerControlled` (mirrors the account fixture of the `token_restriction` test
 /// suite), and has issued the restricted token. The benchmarked action is `Freeze`, the most
 /// expensive selector: on top of the restrictions map write that `Unfreeze` also does, it reads
@@ -563,6 +565,7 @@ pub fn tx_consume_token_restriction_config_note_network() -> Result<MockTransact
         .with_component(faucet)
         .with_component(Ownable2Step::new(owner.id()))
         .with_component(Authority::OwnerControlled)
+        .with_component(TokenRestrictionPolicy)
         .with_component(TokenRestrictionManager)
         .with_assets([super::fee_funding_asset()?]);
     let mut account = builder.add_account_from_builder(

@@ -7,6 +7,8 @@ use miden_protocol::account::{AccountComponent, AccountProcedureRoot};
 use miden_protocol::asset::AssetAmount;
 use thiserror::Error;
 
+use super::TokenRestrictionPolicy;
+
 mod allow_all;
 mod min_burn_amount;
 mod owner_only;
@@ -37,9 +39,9 @@ pub enum BurnPolicyError {
 /// Binds the procedure root the manager dispatches to (via `dyncall`) with any companion
 /// [`AccountComponent`]s that must be installed for the procedure to work.
 ///
-/// Construct via [`Self::allow_all`], [`Self::owner_only`], [`Self::min_burn_amount`], or
-/// [`Self::custom`]. Pass to the [`super::TokenPolicyManager`] builder via `active_burn_policy`
-/// or `allowed_burn_policy`.
+/// Construct via [`Self::allow_all`], [`Self::owner_only`], [`Self::token_restriction`],
+/// [`Self::min_burn_amount`], or [`Self::custom`]. Pass to the [`super::TokenPolicyManager`]
+/// builder via `active_burn_policy` or `allowed_burn_policy`.
 #[derive(Debug, Clone)]
 pub struct BurnPolicy {
     root: AccountProcedureRoot,
@@ -60,6 +62,24 @@ impl BurnPolicy {
         Self {
             root: BurnOwnerOnly::root(),
             components: vec![BurnOwnerOnly.into()],
+        }
+    }
+
+    /// Returns a burn policy that rejects burning a frozen token of a non-fungible faucet.
+    ///
+    /// Resolves to [`TokenRestrictionPolicy::burn_root`] and ships the [`TokenRestrictionPolicy`]
+    /// component, which also provides
+    /// [`SendPolicy::token_restriction`](super::SendPolicy::token_restriction).
+    ///
+    /// It must be paired with the
+    /// [`SendPolicy::token_restriction`](super::SendPolicy::token_restriction) send policy: a
+    /// faucet without a send or receive policy has the asset callback flag disabled in its ID,
+    /// so its tokens are sent without any send policy check and freezing a token only
+    /// blocks burning it.
+    pub fn token_restriction() -> Self {
+        Self {
+            root: TokenRestrictionPolicy::burn_root(),
+            components: vec![TokenRestrictionPolicy.into()],
         }
     }
 
