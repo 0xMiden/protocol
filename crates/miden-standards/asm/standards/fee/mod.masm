@@ -569,12 +569,13 @@ end
 #! covered by the authorization, so the sum of what they carry is checked against the cap instead.
 #!
 #! Inputs:  [num_extra_cycles, CONVERSION_INFO, serial_number_block, initial_nonce, max_fee]
-#! Outputs: []
+#! Outputs: [total_fee_amount]
 #!
 #! Where:
 #! - num_extra_cycles, CONVERSION_INFO, serial_number_block and initial_nonce are as described in
 #!   pay_fee.
 #! - max_fee is the maximum amount the fee and the sponsorships may total, in the native fee asset.
+#! - total_fee_amount is the paid fee plus the sponsored fees, in the native fee asset.
 #!
 #! Panics if:
 #! - the fee payment fails (propagates the panics of pay_fee).
@@ -587,13 +588,16 @@ pub proc pay_bounded_fee(
     serial_number_block: BlockNumber,
     initial_nonce: felt,
     max_fee: AssetAmount
-)
+) -> AssetAmount
     exec.pay_fee
     # => [fee_amount, total_sponsored_fee_amount, max_fee]
 
     exec.fungible_asset::saturating_add_amount
     # => [total_fee_amount, max_fee]
 
+    dup movdn.2
+    # => [total_fee_amount, max_fee, total_fee_amount]
+
     gte assert.err=ERR_FEE_EXCEEDS_MAX_FEE
-    # => []
+    # => [total_fee_amount]
 end

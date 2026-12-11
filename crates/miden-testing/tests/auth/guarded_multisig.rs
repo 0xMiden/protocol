@@ -49,7 +49,12 @@ use rand::SeedableRng;
 use rand_chacha::ChaCha20Rng;
 use rstest::rstest;
 
-use super::fee_payment::{MAX_FEE, VERIFICATION_BASE_FEE, assert_single_fee_note};
+use super::fee_payment::{
+    MAX_FEE,
+    VERIFICATION_BASE_FEE,
+    assert_fee_paid_log,
+    assert_single_fee_note,
+};
 use super::multisig::{
     MultisigAuthArgsExt,
     build_update_signers_config_vector,
@@ -1195,6 +1200,7 @@ async fn test_guarded_multisig_pays_fee_note() -> anyhow::Result<()> {
         .await?;
 
     let paid_fee_asset = assert_single_fee_note(&executed_transaction)?;
+    assert_fee_paid_log(&executed_transaction, paid_fee_asset.amount())?;
 
     multisig_account.apply_patch(executed_transaction.account_patch())?;
     assert_eq!(

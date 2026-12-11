@@ -16,7 +16,7 @@ use miden_protocol::asset::AssetAmount;
 use miden_protocol::block::BlockNumber;
 use miden_protocol::crypto::SequentialCommit;
 use miden_protocol::errors::AccountError;
-use miden_protocol::transaction::{TransactionSummary, TransactionSummaryUserParams};
+use miden_protocol::transaction::{LogTopic, TransactionSummary, TransactionSummaryUserParams};
 use miden_protocol::utils::sync::LazyLock;
 use miden_protocol::{EMPTY_WORD, Felt, WORD_SIZE, Word, ZERO};
 
@@ -72,6 +72,10 @@ static PROCEDURE_THRESHOLDS_SLOT_NAME: LazyLock<StorageSlotName> = LazyLock::new
     StorageSlotName::new("miden::standards::auth::multisig::procedure_thresholds")
         .expect("storage slot name should be valid")
 });
+
+/// Topic of the log the multisig auth components emit with the total fee as its content.
+static FEE_PAID_TOPIC: LazyLock<LogTopic> =
+    LazyLock::new(|| LogTopic::from_name("miden::standards::auth::multisig::fee_paid"));
 
 // MULTISIG AUTHENTICATION COMPONENT
 // ================================================================================================
@@ -166,6 +170,14 @@ impl AuthMultisigConfig {
 /// fee and the sponsorships of its network output notes together exceed the cap. Signatures
 /// collected over a long period therefore stay valid when the fee changes, as long as it stays
 /// within the cap.
+///
+/// Because the transaction summary binds the cap and not the paid amount, the auth procedure
+/// emits the total of the fee and the sponsorships as a transaction log under
+/// [`AuthMultisig::fee_paid_topic`]. A party that holds the summary but did not execute the
+/// transaction, such as another approver, reads the log from the proven transaction to derive
+/// the new account state. The log is emitted after the summary, so it is not among the
+/// summary's logs and it counts toward the transaction's log limits: a transaction whose other
+/// logs already reach a limit fails once it is signed.
 ///
 /// # Expiration
 ///
@@ -341,6 +353,20 @@ impl AuthMultisig {
     /// Returns the [`StorageSlotName`] where the procedure thresholds are stored.
     pub fn procedure_thresholds_slot() -> &'static StorageSlotName {
         &PROCEDURE_THRESHOLDS_SLOT_NAME
+    }
+
+    /// Returns the topic of the log that the multisig auth components emit once the transaction
+    /// fee is paid.
+    ///
+    /// The log's content is the single word `[total_fee, 0, 0, 0]`, where `total_fee` is the
+    /// transaction fee plus the sponsorships of the transaction's network output notes, in the
+    /// native fee asset. It is emitted on every authenticated transaction, with a total of zero
+    /// if nothing was paid.
+    ///
+    /// The log is the last one of the transaction. Other account code can emit logs under the
+    /// same topic, so a reader must take the last log and not the first one with this topic.
+    pub fn fee_paid_topic() -> LogTopic {
+        *FEE_PAID_TOPIC
     }
 
     /// Returns the [`AccountComponentMetadata`] for this component.

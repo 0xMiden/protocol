@@ -22,7 +22,8 @@ pub use {get_signer_at} from miden::standards::auth::multisig
 #! verification base fee no note is created). The approvers thus sign the max fee the summary
 #! binds rather than the exact fee, so their signatures stay valid when the fee changes while
 #! they are being collected, and the transaction fails if the fee and the sponsorships of its
-#! network output notes together exceed the max fee.
+#! network output notes together exceed the max fee. The total of the two is emitted as a log
+#! once it is paid, see `multisig::emit_fee_paid_log`.
 #! The max fee is estimated on every execution (see `multisig::estimate_max_fee`) and used unless
 #! the auth args carry one: an unsigned execution thus reports a summary that sets the max fee,
 #! and the signed execution passes that upper bound back through the auth args.
@@ -45,6 +46,7 @@ pub use {get_signer_at} from miden::standards::auth::multisig
 #! - the approval expired at or before the transaction reference block, see
 #!   `multisig::assert_approval_not_expired`.
 #! - the transaction fee and the sponsored fees exceed the max fee, see `fee::pay_bounded_fee`.
+#! - the transaction log count or content size exceeds its limit.
 #!
 #! Invocation: call
 @auth_script
@@ -116,6 +118,10 @@ pub proc auth_tx_multisig(auth_args: word)
     # => [num_extra_cycles, CONVERSION_INFO, bound_block_num, initial_nonce, max_fee, approval_expiration_delta, TX_SUMMARY_COMMITMENT]
 
     exec.fee::pay_bounded_fee
+    # => [total_fee_amount, approval_expiration_delta, TX_SUMMARY_COMMITMENT]
+
+    # publish the total fee, which the transaction summary does not bind
+    exec.multisig::emit_fee_paid_log
     # => [approval_expiration_delta, TX_SUMMARY_COMMITMENT]
 
     # Record the transaction for replay protection.

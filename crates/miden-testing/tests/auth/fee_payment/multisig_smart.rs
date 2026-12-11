@@ -21,7 +21,7 @@ use miden_tx::TransactionExecutorError;
 use miden_tx::auth::{BasicAuthenticator, SigningInputs, TransactionAuthenticator};
 
 use super::super::multisig::{MultisigAuthArgsExt, setup_keys_and_authenticators_with_scheme};
-use super::{VERIFICATION_BASE_FEE, assert_single_fee_note};
+use super::{VERIFICATION_BASE_FEE, assert_fee_paid_log, assert_single_fee_note};
 
 // CONSTANTS
 // ================================================================================================
@@ -153,7 +153,8 @@ async fn multisig_smart_pays_fee_note() -> anyhow::Result<()> {
     )
     .await??;
 
-    assert_single_fee_note(&executed)?;
+    let paid_fee_asset = assert_single_fee_note(&executed)?;
+    assert_fee_paid_log(&executed, paid_fee_asset.amount())?;
 
     Ok(())
 }

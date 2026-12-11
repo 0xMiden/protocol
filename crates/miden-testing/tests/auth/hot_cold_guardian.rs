@@ -58,7 +58,7 @@ use rand::SeedableRng;
 use rand_chacha::ChaCha20Rng;
 use rstest::rstest;
 
-use super::fee_payment::{VERIFICATION_BASE_FEE, assert_single_fee_note};
+use super::fee_payment::{VERIFICATION_BASE_FEE, assert_fee_paid_log, assert_single_fee_note};
 use super::multisig::MultisigAuthArgsExt;
 
 // ================================================================================================
@@ -761,6 +761,7 @@ async fn test_hot_cold_guardian_pays_fee_note() -> anyhow::Result<()> {
     let executed = signed_builder.build()?.execute().await?;
 
     let paid_fee_asset = assert_single_fee_note(&executed)?;
+    assert_fee_paid_log(&executed, paid_fee_asset.amount())?;
     account.apply_patch(executed.account_patch())?;
     assert_eq!(
         account.vault().get_balance(initial_fee_asset.id())?.as_u64(),
