@@ -16,13 +16,14 @@ use crate::note::StandardNoteAttachment;
 /// the note can apply it to the code of an account.
 ///
 /// The encoding of [`AccountCodeUpgrade::to_elements`], which is also the value of the upgrade's
-/// advice map entry, is split into chunks of at most [`NoteAttachment::MAX_NUM_WORDS`] words, one
-/// [`NoteAttachment`] per chunk. An upgrade that is too large for a single attachment can thus
-/// still be carried by a note, within the limits of [`NoteAttachments`]. The chunks are joined in
-/// the order in which they appear in the note's attachments, which the note commits to.
+/// advice map entry, consists of whole words and is split into chunks of at most
+/// [`NoteAttachment::MAX_NUM_WORDS`] words, one [`NoteAttachment`] per chunk. An upgrade that is
+/// too large for a single attachment can thus still be carried by a note, within the limits of
+/// [`NoteAttachments`]. The chunks are joined in the order in which they appear in the note's
+/// attachments, which the note commits to.
 ///
 /// The [`UpgradeNote`](crate::note::UpgradeNote) script joins the chunks and inserts the upgrade
-/// into the advice map under [`AccountCodeUpgrade::advice_map_key`].
+/// into the advice map under its [commitment](AccountCodeUpgrade::commitment).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccountCodeUpgradeAttachment {
     code_upgrade: AccountCodeUpgrade,
@@ -109,7 +110,7 @@ impl AccountCodeUpgradeAttachment {
             .code_upgrade
             .to_elements()
             .to_words()
-            .expect("the code upgrade encoding should be padded to whole words");
+            .expect("the code upgrade encoding should consist of whole words");
 
         words
             .chunks(usize::from(NoteAttachment::MAX_NUM_WORDS))

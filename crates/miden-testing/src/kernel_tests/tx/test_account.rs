@@ -49,6 +49,7 @@ use miden_protocol::errors::tx_kernel::{
     ERR_ACCOUNT_UPGRADE_ADDED_PROC_ALREADY_IN_CODE,
     ERR_ACCOUNT_UPGRADE_CODE_ALREADY_SET,
     ERR_ACCOUNT_UPGRADE_COMMITMENT_MISMATCH,
+    ERR_ACCOUNT_UPGRADE_HEADER_PADDING_NOT_ZERO,
     ERR_ACCOUNT_UPGRADE_NOT_ALLOWED_FOR_NEW_ACCOUNT,
     ERR_ACCOUNT_UPGRADE_NOT_ALLOWED_IN_AUTH_PROCEDURE,
     ERR_ACCOUNT_UPGRADE_REMOVED_PROC_NOT_IN_CODE,
@@ -1546,10 +1547,7 @@ async fn test_account_upgrade_host_rejects_invalid_upgrade(
     let mut builder = TestTransactionBuilder::new(existing_mock_account())
         .tx_script(upgrade_tx_script([(code_upgrades_commitment, Word::empty())])?);
     if let Some(upgrade_data) = upgrade_data {
-        builder = builder.add_advice_map_entry(
-            AccountCodeUpgrade::advice_map_key(code_upgrades_commitment),
-            upgrade_data,
-        );
+        builder = builder.add_advice_map_entry(code_upgrades_commitment, upgrade_data);
     }
     let result = builder.build()?.execute().await;
 
@@ -1580,16 +1578,20 @@ fn upgrade_procedure_roots(
     let new_auth_procedure = new_auth_procedure.map_or(Word::empty(), Word::from);
 
     let mut commitment_elements: Vec<Felt> = Vec::new();
-    let mut data = Vec::new();
+    let mut data = vec![
+        Felt::from(removed_procedures.len() as u32),
+        Felt::from(added_procedures.len() as u32),
+        Felt::ZERO,
+        Felt::ZERO,
+    ];
+    data.extend(new_auth_procedure.as_elements());
     for procedures in [removed_procedures, added_procedures] {
         let elements: Vec<Felt> =
             procedures.iter().flat_map(AccountProcedureRoot::as_elements).copied().collect();
         commitment_elements.extend(Hasher::hash_elements(&elements).as_elements());
-        data.push(Felt::from(procedures.len() as u32));
         data.extend(elements);
     }
     commitment_elements.extend(new_auth_procedure.as_elements());
-    data.extend(new_auth_procedure.as_elements());
 
     let commitment = Hasher::hash_elements_in_domain(
         &commitment_elements,
@@ -1610,6 +1612,15 @@ fn upgrade_procedure_roots(
         upgrade_procedure_roots(&[], &sorted_procedure_roots(1), None).1,
     ),
     ERR_ACCOUNT_UPGRADE_COMMITMENT_MISMATCH,
+)]
+#[case::non_zero_header_padding(
+    {
+        let (code_upgrades_commitment, mut procedure_roots_data) =
+            upgrade_procedure_roots(&[], &[], None);
+        procedure_roots_data[2] = Felt::ONE;
+        (code_upgrades_commitment, procedure_roots_data)
+    },
+    ERR_ACCOUNT_UPGRADE_HEADER_PADDING_NOT_ZERO,
 )]
 #[case::too_many_removed_procedures(
     upgrade_procedure_roots(&sorted_procedure_roots(256), &[], None),
@@ -1662,8 +1673,8 @@ async fn test_account_upgrade_rejects_invalid_procedures(
 ) -> anyhow::Result<()> {
     let (code_upgrades_commitment, procedure_roots_data) = procedure_roots;
 
-    // Without lazy loading, the host does not provide the procedure roots of the upgrade, so the
-    // kernel loads the invalid procedure roots from the advice map.
+    // Without lazy loading, the host does not handle the upgrade event, so it cannot reject the
+    // procedure roots, and the kernel loads the invalid procedure roots from the advice map.
     let mock_tx = TestTransactionBuilder::new(existing_mock_account())
         .add_advice_map_entry(code_upgrades_commitment, procedure_roots_data)
         .build()?;
@@ -1679,8 +1690,8 @@ async fn test_account_upgrade_rejects_invalid_procedures(
 
 /// Tests the upgrade at the worst-case merge size: an account with the maximum number of procedures
 /// adds the maximum number of procedure roots. If it removes all procedures that follow the
-/// authentication procedure, the upgrade is valid. Otherwise, the merge writes the maximum number of
-/// procedures before the upgrade is rejected.
+/// authentication procedure, the upgrade is valid. Otherwise, the merge writes the maximum number
+/// of procedures before the upgrade is rejected.
 #[rstest::rstest]
 #[case::remove_all(true, None)]
 #[case::remove_none(false, Some(ERR_ACCOUNT_TOO_MANY_PROCEDURES))]
@@ -1689,7 +1700,8 @@ async fn test_account_upgrade_at_max_merge_size(
     #[case] removes_all: bool,
     #[case] expected_error: Option<MasmError>,
 ) -> anyhow::Result<()> {
-    let num_mock_procedures = AccountCodeUpgrade::MAX_NUM_PROCEDURE_ROOTS - mock_account_procedures().len();
+    let num_mock_procedures =
+        AccountCodeUpgrade::MAX_NUM_PROCEDURE_ROOTS - mock_account_procedures().len();
     let account = AccountBuilder::new([7; 32])
         .with_components(mock_account_components(
             IncrNonceAuthComponent,

@@ -453,9 +453,8 @@ impl TransactionEvent {
                 // STORAGE_UPGRADE_COMMITMENT]
                 let code_upgrades_commitment = process.get_stack_word(1);
 
-                let upgrade_key = AccountCodeUpgrade::advice_map_key(code_upgrades_commitment);
                 let upgrade_data =
-                    process.advice_provider().get_mapped_values(&upgrade_key).ok_or(
+                    process.advice_provider().get_mapped_values(&code_upgrades_commitment).ok_or(
                         TransactionKernelError::AccountCodeUpgradeMissing(code_upgrades_commitment),
                     )?;
                 let code_upgrade =
