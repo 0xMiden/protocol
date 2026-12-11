@@ -1,9 +1,10 @@
+use alloc::collections::BTreeSet;
 use alloc::string::ToString;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
-use miden_core::mast::{MastForest, UntrustedMastForest};
+use miden_core::mast::{MastForest, SparseMastForest, UntrustedMastForest};
 use miden_core::prettier::PrettyPrint;
 use miden_mast_package::debug_info::PackageDebugInfo;
 use miden_processor::LoadedMastForest;
@@ -20,6 +21,7 @@ use super::{
 };
 use crate::Word;
 use crate::account::{AccountCodeInterface, AccountComponent, AccountId};
+use crate::errors::AccountCodeUpgradeError;
 use crate::package::{loaded_mast_forest, package_debug_info};
 use crate::utils::create_external_node_forest;
 
@@ -260,6 +262,97 @@ impl AccountCode {
     /// And then concatenating the resulting elements into a single vector.
     pub fn to_elements(&self) -> Vec<Felt> {
         procedures_as_elements(self.procedures())
+    }
+
+    /// Returns the code that results from applying `upgrade` to this code.
+    ///
+    /// The upgraded code consists of the procedures of this code that `upgrade` does not remove and
+    /// the procedures it adds, with the new authentication procedure of `upgrade`, if any, at index
+    /// 0.
+    ///
+    /// `upgrade` carries only procedure roots, so the code of the procedures it adds and of its new
+    /// authentication procedure must be contained in this code or in `procedure_forests`. The
+    /// [`MastForest`] of the upgraded code contains only the code of the upgraded procedures, taken
+    /// from this code if it contains a procedure and otherwise from `procedure_forests`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if:
+    /// - a removed procedure is not a procedure of this code that follows the authentication
+    ///   procedure.
+    /// - an added procedure is already a procedure of this code that follows the authentication
+    ///   procedure.
+    /// - neither this code nor `procedure_forests` contain the code of an added procedure or of the
+    ///   new authentication procedure.
+    /// - the code of the upgraded procedures cannot be merged or extracted.
+    /// - the upgraded procedures are not valid account code, e.g. because their number is not
+    ///   within the bounds or the authentication procedure appears a second time.
+    pub fn apply_upgrade(
+        &self,
+        upgrade: &AccountCodeUpgrade,
+        procedure_forests: &[Arc<MastForest>],
+    ) -> Result<AccountCode, AccountCodeUpgradeError> {
+        let (auth_procedure, procedures) = self
+            .procedures
+            .split_first()
+            .expect("account code should contain at least two procedures");
+        let mut procedures: BTreeSet<AccountProcedureRoot> = procedures.iter().copied().collect();
+
+        for removed_procedure in upgrade.removed_procedures() {
+            if !procedures.remove(removed_procedure) {
+                return Err(AccountCodeUpgradeError::RemovedProcedureNotInCode(*removed_procedure));
+            }
+        }
+
+        // The removed and added procedures are disjoint, so an added procedure is only present if
+        // it is a procedure of this code.
+        for added_procedure in upgrade.added_procedures() {
+            if !procedures.insert(*added_procedure) {
+                return Err(AccountCodeUpgradeError::AddedProcedureAlreadyInCode(*added_procedure));
+            }
+        }
+
+        let auth_procedure = upgrade.new_auth_procedure().unwrap_or(*auth_procedure);
+        let procedures: Vec<AccountProcedureRoot> =
+            core::iter::once(auth_procedure).chain(procedures).collect();
+
+        // Merge this code with the forests that contain the code of a procedure that it lacks.
+        let is_missing = |procedure: &AccountProcedureRoot| {
+            self.mast.find_procedure_root(procedure.as_word()).is_none()
+        };
+        let supplying_forests = procedure_forests.iter().map(Arc::as_ref).filter(|forest| {
+            procedures.iter().filter(|procedure| is_missing(procedure)).any(|procedure| {
+                forest
+                    .find_procedure_root(procedure.as_word())
+                    .is_some_and(|node_id| !forest[node_id].is_external())
+            })
+        });
+        let (merged_mast, _) =
+            MastForest::merge(core::iter::once(self.mast.as_ref()).chain(supplying_forests))
+                .map_err(AccountCodeUpgradeError::MastForest)?;
+
+        // Extract the code of the upgraded procedures, which drops the code of the removed ones.
+        // External procedures of this code remain external.
+        let mut node_ids = Vec::new();
+        let mut external_procedures = Vec::new();
+        for procedure in &procedures {
+            match merged_mast.find_procedure_root(procedure.as_word()) {
+                Some(node_id) if !merged_mast[node_id].is_external() => node_ids.push(node_id),
+                Some(_) if !is_missing(procedure) => external_procedures.push(procedure.as_word()),
+                _ => return Err(AccountCodeUpgradeError::ProcedureCodeMissing(*procedure)),
+            }
+        }
+        let (mast, _) = SparseMastForest::from_procedure_roots(&merged_mast, &node_ids)
+            .and_then(|sparse_forest| sparse_forest.to_mast_forest_with_externals())
+            .and_then(|(mast, _)| {
+                let external_mast = create_external_node_forest(external_procedures)?;
+                MastForest::merge([&mast, &external_mast])
+            })
+            .map_err(AccountCodeUpgradeError::MastForest)?;
+        let mast = mast.with_advice_map(merged_mast.advice_map().clone());
+
+        Self::from_parts(Arc::new(mast), procedures)
+            .map_err(AccountCodeUpgradeError::InvalidUpgradedCode)
     }
 
     /// Returns the public interface of this account code: the given account ID and the set of

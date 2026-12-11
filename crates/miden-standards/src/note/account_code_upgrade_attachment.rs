@@ -13,15 +13,15 @@ use crate::note::StandardNoteAttachment;
 // ================================================================================================
 
 /// Carries an [`AccountCodeUpgrade`] in the attachments of a note, so that a transaction consuming
-/// the note can upgrade an account to its code.
+/// the note can apply it to the code of an account.
 ///
 /// The encoding of [`AccountCodeUpgrade::to_elements`], which is also the value of the upgrade's
 /// advice map entry, is split into chunks of at most [`NoteAttachment::MAX_NUM_WORDS`] words, one
-/// [`NoteAttachment`] per chunk. Code that is too large for a single attachment can thus still be
-/// carried by a note, within the limits of [`NoteAttachments`]. The chunks are joined in the order
-/// in which they appear in the note's attachments, which the note commits to.
+/// [`NoteAttachment`] per chunk. An upgrade that is too large for a single attachment can thus
+/// still be carried by a note, within the limits of [`NoteAttachments`]. The chunks are joined in
+/// the order in which they appear in the note's attachments, which the note commits to.
 ///
-/// The [`UpgradeNote`](crate::note::UpgradeNote) script joins the chunks and inserts the code
+/// The [`UpgradeNote`](crate::note::UpgradeNote) script joins the chunks and inserts the upgrade
 /// into the advice map under [`AccountCodeUpgrade::advice_map_key`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccountCodeUpgradeAttachment {
@@ -52,7 +52,7 @@ impl AccountCodeUpgradeAttachment {
     ///
     /// Returns an error if:
     /// - `attachments` do not contain any chunk.
-    /// - the joined chunks do not encode valid account code.
+    /// - the joined chunks do not encode a valid account code upgrade.
     pub fn try_from_attachments(
         attachments: &NoteAttachments,
     ) -> Result<Self, AccountCodeUpgradeAttachmentError> {
@@ -68,14 +68,14 @@ impl AccountCodeUpgradeAttachment {
     /// # Errors
     ///
     /// Returns an error if:
-    /// - the chunks in `attachments` do not decode or carry code other than `code_upgrade`.
+    /// - the chunks in `attachments` do not decode or carry an upgrade other than `code_upgrade`.
     /// - no chunk is present and the chunks of `code_upgrade` cannot be built.
     pub(crate) fn ensure_presence(
         attachments: &mut Vec<NoteAttachment>,
         code_upgrade: AccountCodeUpgrade,
     ) -> Result<(), NoteError> {
-        let is_present =
-            Self::validate_code(attachments, code_upgrade.commitment()).map_err(|err| {
+        let is_present = Self::validate_code_upgrade(attachments, code_upgrade.commitment())
+            .map_err(|err| {
                 NoteError::other_with_source("attached account code upgrade is invalid", err)
             })?;
 
@@ -137,25 +137,25 @@ impl AccountCodeUpgradeAttachment {
 
         AccountCodeUpgrade::try_from_elements(&elements)
             .map(Self::new)
-            .map_err(AccountCodeUpgradeAttachmentError::DecodeCode)
+            .map_err(AccountCodeUpgradeAttachmentError::DecodeCodeUpgrade)
     }
 
-    /// Validates the chunks among `attachments` against `code_commitment`, returning whether any
-    /// chunk is present.
+    /// Validates the chunks among `attachments` against `code_upgrades_commitment`, returning
+    /// whether any chunk is present.
     ///
     /// # Errors
     ///
-    /// Returns an error if the chunks do not decode or carry code with another commitment.
-    fn validate_code(
+    /// Returns an error if the chunks do not decode or carry an upgrade with another commitment.
+    fn validate_code_upgrade(
         attachments: &[NoteAttachment],
-        code_commitment: Word,
+        code_upgrades_commitment: Word,
     ) -> Result<bool, AccountCodeUpgradeAttachmentError> {
         match Self::from_chunks(attachments) {
             Ok(attachment) => {
                 let actual = attachment.code_upgrade.commitment();
-                if actual != code_commitment {
-                    return Err(AccountCodeUpgradeAttachmentError::CodeCommitmentMismatch {
-                        expected: code_commitment,
+                if actual != code_upgrades_commitment {
+                    return Err(AccountCodeUpgradeAttachmentError::CodeUpgradeCommitmentMismatch {
+                        expected: code_upgrades_commitment,
                         actual,
                     });
                 }
@@ -180,10 +180,10 @@ pub enum AccountCodeUpgradeAttachmentError {
         scheme = AccountCodeUpgradeAttachment::ATTACHMENT_SCHEME
     )]
     MissingCodeAttachment,
-    #[error("failed to decode the account code of the attachments")]
-    DecodeCode(#[source] DeserializationError),
-    #[error("attached account code {actual} does not match expected code {expected}")]
-    CodeCommitmentMismatch { expected: Word, actual: Word },
+    #[error("failed to decode the account code upgrade of the attachments")]
+    DecodeCodeUpgrade(#[source] DeserializationError),
+    #[error("attached account code upgrade {actual} does not match expected upgrade {expected}")]
+    CodeUpgradeCommitmentMismatch { expected: Word, actual: Word },
 }
 
 // TESTS
@@ -196,21 +196,28 @@ mod tests {
 
     use assert_matches::assert_matches;
     use miden_protocol::Word;
-    use miden_protocol::account::{AccountCode, AccountCodeUpgrade};
+    use miden_protocol::account::{AccountCodeUpgrade, AccountProcedureRoot};
     use miden_protocol::errors::NoteError;
     use miden_protocol::note::{NoteAttachment, NoteAttachmentScheme, NoteAttachments};
 
     use super::{AccountCodeUpgradeAttachment, AccountCodeUpgradeAttachmentError};
-    use crate::testing::account_component::{IncrNonceAuthComponent, MockProceduresComponent};
 
-    /// Returns an attachment carrying code with `num_procedures` procedures.
-    fn code_attachment(num_procedures: usize) -> anyhow::Result<AccountCodeUpgradeAttachment> {
-        let code = AccountCode::from_components(&[
-            IncrNonceAuthComponent.into(),
-            MockProceduresComponent::new(num_procedures).into(),
-        ])?;
+    /// Returns an attachment carrying a code upgrade that removes `num_procedures` procedures and
+    /// adds `num_procedures` other procedures.
+    fn code_upgrade_attachment(num_procedures: u32) -> AccountCodeUpgradeAttachment {
+        let procedure_roots = |kind: u32, num_roots: u32| {
+            (0..num_roots)
+                .map(|idx| AccountProcedureRoot::from_raw(Word::from([idx, kind, 0, 0])))
+                .collect()
+        };
+        let code_upgrade = AccountCodeUpgrade::new(
+            procedure_roots(0, num_procedures),
+            procedure_roots(1, num_procedures),
+            None,
+        )
+        .unwrap();
 
-        Ok(AccountCodeUpgradeAttachment::new(AccountCodeUpgrade::new(code)))
+        AccountCodeUpgradeAttachment::new(code_upgrade)
     }
 
     /// The chunks carry the upgrade's advice map entry and decode back to the same upgrade.
@@ -218,10 +225,10 @@ mod tests {
     #[case::single_chunk(1, 1)]
     #[case::two_chunks(200, 2)]
     fn attachments_roundtrip(
-        #[case] num_procedures: usize,
+        #[case] num_procedures: u32,
         #[case] expected_num_chunks: usize,
     ) -> anyhow::Result<()> {
-        let attachment = code_attachment(num_procedures)?;
+        let attachment = code_upgrade_attachment(num_procedures);
 
         let chunks = attachment.to_attachments()?;
         assert_eq!(chunks.len(), expected_num_chunks);
@@ -254,11 +261,11 @@ mod tests {
         Ok(())
     }
 
-    /// Caller-supplied chunks of the same code are kept in their position, and no duplicate chunks
-    /// are appended.
+    /// Caller-supplied chunks of the same upgrade are kept in their position, and no duplicate
+    /// chunks are appended.
     #[test]
     fn ensure_presence_keeps_matching_chunks() -> anyhow::Result<()> {
-        let attachment = code_attachment(200)?;
+        let attachment = code_upgrade_attachment(200);
         let unrelated =
             NoteAttachment::with_word(NoteAttachmentScheme::new(64)?, Word::from([7u32, 0, 0, 0]));
         let mut attachments = attachment.to_attachments()?;
@@ -275,12 +282,12 @@ mod tests {
         Ok(())
     }
 
-    /// Caller-supplied chunks of other code are rejected instead of being silently shadowed by
-    /// the chunks of the expected code.
+    /// Caller-supplied chunks of another upgrade are rejected instead of being silently shadowed by
+    /// the chunks of the expected upgrade.
     #[test]
-    fn ensure_presence_rejects_other_code() -> anyhow::Result<()> {
-        let attachment = code_attachment(1)?;
-        let other_attachment = code_attachment(2)?;
+    fn ensure_presence_rejects_other_code_upgrade() -> anyhow::Result<()> {
+        let attachment = code_upgrade_attachment(1);
+        let other_attachment = code_upgrade_attachment(2);
         let mut attachments = other_attachment.to_attachments()?;
 
         let result = AccountCodeUpgradeAttachment::ensure_presence(
@@ -291,7 +298,7 @@ mod tests {
         assert_matches!(result, Err(NoteError::Other { source: Some(source), .. })
             if matches!(
                 source.downcast_ref::<AccountCodeUpgradeAttachmentError>(),
-                Some(AccountCodeUpgradeAttachmentError::CodeCommitmentMismatch { expected, actual })
+                Some(AccountCodeUpgradeAttachmentError::CodeUpgradeCommitmentMismatch { expected, actual })
                     if *expected == attachment.code_upgrade().commitment()
                         && *actual == other_attachment.code_upgrade().commitment()
             )
@@ -303,7 +310,7 @@ mod tests {
     /// The appended chunks are placed after the caller's attachments, leaving their order intact.
     #[test]
     fn ensure_presence_appends_missing_chunks() -> anyhow::Result<()> {
-        let attachment = code_attachment(200)?;
+        let attachment = code_upgrade_attachment(200);
         let unrelated =
             NoteAttachment::with_word(NoteAttachmentScheme::new(64)?, Word::from([7u32, 0, 0, 0]));
         let mut attachments = vec![unrelated.clone()];
