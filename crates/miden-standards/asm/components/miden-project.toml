@@ -31,6 +31,7 @@ members = [
   "faucets/policies/transfer/encrypted_assets",
   "faucets/policies/transfer/supply_restriction/manager",
   "faucets/policies/transfer/supply_restriction_policy",
+  "faucets/policies/transfer/token_restriction/manager",
   "fees/policies/basic_constant_fee",
   "fees/policies/constant_fee_manager",
   "inspection/code_inspection",

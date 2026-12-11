@@ -1,0 +1,157 @@
+# miden::standards::faucets::policies::transfer::token_restriction
+#
+# Per-faucet token restriction primitive: records which individual tokens of the faucet's
+# non-fungible asset, identified by their token ID, are frozen.
+#
+# See `TokenRestrictionStorage` for more details.
+
+use {StorageMapKey} from miden::protocol::types
+use miden::protocol::active_account
+use miden::protocol::native_account
+use miden::standards::faucets::non_fungible
+use {TokenId} from miden::standards::faucets::non_fungible
+
+pub mod manager
+
+# TYPE ALIASES
+# ================================================================================================
+
+pub type TokenRestrictionState = u8
+
+# CONSTANTS
+# ================================================================================================
+
+# Slot holding the per-faucet map of token restrictions.
+# Map entries: [token_id_suffix, token_id_prefix, 0, 0] => [state, 0, 0, 0]
+const RESTRICTIONS_SLOT = word("miden::standards::faucets::policies::transfer::token_restriction::restrictions")
+
+# Restriction states stored at element 0 of the restriction value. An unrestricted token has no
+# entry in the map.
+const STATE_UNRESTRICTED = 0
+const STATE_FROZEN = 1
+
+# ERRORS
+# ================================================================================================
+
+const ERR_TOKEN_RESTRICTION_FREEZE_TOKEN_IS_RESTRICTED = "token to freeze is already restricted"
+
+const ERR_TOKEN_RESTRICTION_UNFREEZE_TOKEN_IS_NOT_FROZEN = "token to unfreeze is not frozen"
+
+# PUBLIC HELPERS
+# ================================================================================================
+
+#! Returns the restriction state of the given token ID on this faucet.
+#!
+#! Inputs:  [token_id_suffix, token_id_prefix]
+#! Outputs: [state]
+#!
+#! Where:
+#! - token_id_suffix, token_id_prefix are the first two elements of the asset value.
+#! - state is STATE_UNRESTRICTED (0) for a token that is not restricted or STATE_FROZEN (1) for a
+#!   frozen token.
+#!
+#! Invocation: exec
+pub proc get_restriction(token_id: TokenId) -> TokenRestrictionState
+    exec.build_restrictions_map_key
+    # => [KEY]
+
+    push.RESTRICTIONS_SLOT[0..2]
+    # => [slot_suffix, slot_prefix, KEY]
+
+    exec.active_account::get_map_item
+    # => [state, 0, 0, 0]
+
+    movdn.3 drop drop drop
+    # => [state]
+end
+
+#! Freezes the token with the given token ID.
+#!
+#! Inputs:  [token_id_suffix, token_id_prefix]
+#! Outputs: []
+#!
+#! Where:
+#! - token_id_suffix, token_id_prefix are the first two elements of the asset value.
+#!
+#! Panics if:
+#! - the token ID is not in the issued state.
+#! - the token is already restricted.
+#!
+#! Invocation: exec
+pub proc freeze(token_id: TokenId)
+    dup.1 dup.1 exec.non_fungible::assert_issued
+    # => [token_id_suffix, token_id_prefix]
+
+    push.0.0.0 push.STATE_FROZEN
+    # => [STATE_FROZEN, 0, 0, 0, token_id_suffix, token_id_prefix]
+
+    exec.set_restriction
+    # => [old_state]
+
+    eq.STATE_UNRESTRICTED assert.err=ERR_TOKEN_RESTRICTION_FREEZE_TOKEN_IS_RESTRICTED
+    # => []
+end
+
+#! Unfreezes the frozen token with the given token ID.
+#!
+#! Inputs:  [token_id_suffix, token_id_prefix]
+#! Outputs: []
+#!
+#! Where:
+#! - token_id_suffix, token_id_prefix are the first two elements of the asset value.
+#!
+#! Panics if:
+#! - the token is not frozen.
+#!
+#! Invocation: exec
+pub proc unfreeze(token_id: TokenId)
+    # the value of an unrestricted token is the empty word, which removes the token's entry
+    padw exec.set_restriction
+    # => [old_state]
+
+    eq.STATE_FROZEN assert.err=ERR_TOKEN_RESTRICTION_UNFREEZE_TOKEN_IS_NOT_FROZEN
+    # => []
+end
+
+# HELPER PROCEDURES
+# ================================================================================================
+
+#! Stores the restriction value of the given token ID and returns its previous restriction state.
+#!
+#! Inputs:  [VALUE, token_id_suffix, token_id_prefix]
+#! Outputs: [old_state]
+#!
+#! Where:
+#! - VALUE is the new restriction value of the token, [state, 0, 0, 0].
+#! - token_id_suffix, token_id_prefix are the first two elements of the asset value.
+#! - old_state is the restriction state of the token before this procedure.
+#!
+#! Invocation: exec
+proc set_restriction(value: word, token_id: TokenId) -> TokenRestrictionState
+    movup.5 movup.5 exec.build_restrictions_map_key
+    # => [KEY, VALUE]
+
+    push.RESTRICTIONS_SLOT[0..2]
+    # => [slot_suffix, slot_prefix, KEY, VALUE]
+
+    exec.native_account::set_map_item
+    # => [old_state, 0, 0, 0]
+
+    movdn.3 drop drop drop
+    # => [old_state]
+end
+
+#! Builds the restrictions map key for the given token ID.
+#!
+#! Inputs:  [token_id_suffix, token_id_prefix]
+#! Outputs: [KEY]
+#!
+#! Where:
+#! - KEY is [token_id_suffix, token_id_prefix, 0, 0].
+#!
+#! Invocation: exec
+proc build_restrictions_map_key(token_id: TokenId) -> StorageMapKey
+    push.0.0 movdn.3 movdn.3
+    # => [token_id_suffix, token_id_prefix, 0, 0]
+    # => [KEY]
+end
