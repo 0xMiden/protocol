@@ -13,6 +13,7 @@ use miden_protocol::account::{
     Account,
     AccountBuilder,
     AccountCode,
+    AccountCodeUpgrade,
     AccountComponent,
     AccountId,
     AccountType,
@@ -26,14 +27,20 @@ use miden_protocol::errors::tx_kernel::{
     ERR_CODE_PATCH_TOP_LEVEL_ROOT_MISSING,
 };
 use miden_protocol::note::{Note, NoteScript, NoteType, PartialNote};
-use miden_protocol::testing::account_id::{ACCOUNT_ID_PRIVATE_SENDER, ACCOUNT_ID_SENDER};
-use miden_protocol::transaction::RawOutputNote;
+use miden_protocol::testing::account_id::{
+    ACCOUNT_ID_PRIVATE_SENDER,
+    ACCOUNT_ID_REGULAR_PUBLIC_ACCOUNT_UPDATABLE_CODE,
+    ACCOUNT_ID_SENDER,
+};
+use miden_protocol::testing::add_component::AddComponent;
+use miden_protocol::transaction::{RawOutputNote, TransactionScript};
 use miden_protocol::{CoreLibrary, Felt, ProtocolLib, Word};
 use miden_standards::StandardsLib;
 use miden_standards::account::wallets::BasicWallet;
 use miden_standards::code_builder::CodeBuilder;
 use miden_standards::note::P2idNote;
-use miden_standards::testing::account_component::MockAccountComponent;
+use miden_standards::testing::account_component::{IncrNonceAuthComponent, MockAccountComponent};
+use miden_standards::testing::mock_account::MockAccountExt;
 use miden_standards::testing::mock_account_code::MockAccountCodeExt;
 use miden_standards::testing::note::NoteBuilder;
 use miden_standards::tx_script::SendNotesTransactionScript;
@@ -42,7 +49,13 @@ use rand::SeedableRng;
 use rand::rngs::SmallRng;
 
 use crate::mock_transaction::{MockTransaction, TestTransactionBuilder};
-use crate::{AccountState, Auth, MockChain, assert_transaction_executor_error};
+use crate::{
+    AccountState,
+    Auth,
+    MockChain,
+    assert_execution_error,
+    assert_transaction_executor_error,
+};
 
 // TESTS
 // ================================================================================================
@@ -351,6 +364,147 @@ async fn new_account_procedures_are_top_level_roots_if_public(
     Ok(())
 }
 
+/// The procedures that a code upgrade of a public account adds are top-level roots: an absent
+/// procedure is created, and the kernel verifies the witness of a present procedure. The
+/// procedures that a code upgrade of a private account adds are not top-level roots.
+#[rstest::rstest]
+#[case::public_absent(AccountType::Public, false, true)]
+#[case::public_present(AccountType::Public, true, false)]
+#[case::private_absent(AccountType::Private, false, false)]
+#[tokio::test]
+async fn upgrade_procedures_are_top_level_roots_if_public(
+    #[case] account_type: AccountType,
+    #[case] is_registered: bool,
+    #[case] is_created: bool,
+) -> anyhow::Result<()> {
+    let account = AccountBuilder::new([5; 32])
+        .account_type(account_type)
+        .with_component(IncrNonceAuthComponent)
+        .with_component(MockAccountComponent::with_empty_slots())
+        .build_existing()?;
+    let upgraded_code = AccountCode::from_components(&[
+        IncrNonceAuthComponent.into(),
+        MockAccountComponent::with_empty_slots().into(),
+        AddComponent.into(),
+    ])?;
+    let code_upgrade = AccountCodeUpgrade::from_code_diff(account.code(), &upgraded_code);
+    let added_procedures = code_upgrade
+        .added_procedures()
+        .iter()
+        .map(|procedure| ProcedureRoot::from_raw((*procedure).into()))
+        .collect::<BTreeSet<_>>();
+    assert!(!added_procedures.is_empty());
+
+    let mut builder = MockChain::builder();
+    builder.add_account(account.clone())?;
+    if is_registered {
+        builder.add_registered_code(upgraded_code.mast());
+    }
+    let mock_chain = builder.build()?;
+
+    // The data store provides the upgraded code only for execution, so the code patch takes the
+    // code of the absent procedure from the upgraded code.
+    let executed_tx = mock_chain
+        .build_transaction(account.clone())
+        .tx_script(upgrade_tx_script(code_upgrade.commitment())?)
+        .account_code_upgrade(code_upgrade)
+        .add_mast_forest(upgraded_code.mast())
+        .build()?
+        .execute()
+        .await?;
+
+    let expected_created_procedures = if is_created {
+        added_procedures.clone()
+    } else {
+        BTreeSet::new()
+    };
+    assert_eq!(executed_tx.code_patch().created_procedures(), expected_created_procedures);
+
+    // The transaction inputs contain the witnesses that the kernel verifies.
+    for procedure_root in &added_procedures {
+        assert_eq!(
+            executed_tx.tx_inputs().code_tree().is_tracked(procedure_root),
+            account_type.is_public()
+        );
+    }
+
+    Ok(())
+}
+
+/// A code upgrade that results in the current code is a no-op, so its new authentication procedure
+/// is not a top-level root, even though the kernel keeps it in memory.
+#[tokio::test]
+async fn noop_upgrade_procedures_are_not_top_level_roots() -> anyhow::Result<()> {
+    let account =
+        Account::mock(ACCOUNT_ID_REGULAR_PUBLIC_ACCOUNT_UPDATABLE_CODE, [IncrNonceAuthComponent]);
+    let auth_procedure = account.code().procedures()[0];
+    let code_upgrade =
+        AccountCodeUpgrade::new(BTreeSet::new(), BTreeSet::new(), Some(auth_procedure))?;
+
+    let mut builder = MockChain::builder();
+    builder.add_account(account.clone())?;
+    let mock_chain = builder.build()?;
+    let auth_root = ProcedureRoot::from_raw(auth_procedure.into());
+    assert!(account.id().is_public());
+    assert!(!mock_chain.code_tree().contains(&auth_root));
+
+    let executed_tx = mock_chain
+        .build_transaction(account.id())
+        .tx_script(upgrade_tx_script(code_upgrade.commitment())?)
+        .account_code_upgrade(code_upgrade)
+        .build()?
+        .execute()
+        .await?;
+
+    assert!(executed_tx.account_patch().code().as_code().is_none());
+    assert!(executed_tx.code_patch().is_empty());
+    assert!(!executed_tx.tx_inputs().code_tree().is_tracked(&auth_root));
+
+    Ok(())
+}
+
+/// The kernel asserts that the procedures that a pending code upgrade of a public account adds are
+/// created or present, even if the host does not put them into the code patch.
+#[rstest::rstest]
+#[case::added_procedure(1, Word::empty())]
+#[case::new_auth_procedure(0, absent_procedure_root())]
+#[tokio::test]
+async fn absent_upgrade_procedure_outside_code_patch_is_rejected(
+    #[case] num_added_roots: u32,
+    #[case] new_auth_root: Word,
+) -> anyhow::Result<()> {
+    let mock_tx = TestTransactionBuilder::with_existing_mock_account().build()?;
+    assert!(mock_tx.account().id().is_public());
+    let absent_procedure_root = absent_procedure_root();
+
+    // The code upgrade is written to the kernel memory directly, so the host does not know it.
+    let code = format!(
+        "
+        use miden::tx_kernel_core::code_patch
+        use miden::tx_kernel_core::memory
+        use miden::tx_kernel_core::prologue
+
+        begin
+            exec.prologue::prepare_transaction
+
+            push.{absent_procedure_root}
+            exec.memory::get_code_upgrade_added_roots_ptr mem_storew_le dropw
+            push.{num_added_roots} exec.memory::set_code_upgrade_num_added_roots
+            push.{new_auth_root} exec.memory::set_code_upgrade_new_auth_root
+            push.{code_upgrade_commitment} exec.memory::set_code_upgrade_commitment
+
+            exec.code_patch::load
+        end
+        ",
+        code_upgrade_commitment = Word::from([1, 2, 3, 4u32]),
+    );
+    let result = mock_tx.execute_code(&code).await;
+
+    assert_execution_error!(result, ERR_CODE_PATCH_TOP_LEVEL_ROOT_MISSING);
+
+    Ok(())
+}
+
 /// A note that the authentication procedure creates needs a witness that proves its script present,
 /// because the lists do not change after the load. The code patch does not change. The recipient of
 /// an expected output note does not add its script to the code patch.
@@ -563,6 +717,32 @@ const MOCK_PROCEDURE_REFERENCING_SCRIPT: &str = "
         call.::mock::account::get_nonce dropw dropw dropw dropw
     end
 ";
+
+/// Returns a procedure root that is absent from the genesis code tree.
+fn absent_procedure_root() -> Word {
+    Word::from([1, 0, 0, 0u32])
+}
+
+/// Returns a transaction script that initializes the code upgrade with the provided commitment
+/// through the mock account component.
+fn upgrade_tx_script(code_upgrades_commitment: Word) -> anyhow::Result<TransactionScript> {
+    let tx_script = format!(
+        "
+        use mock::account as mock_account
+
+        @transaction_script
+        pub proc main
+            padw push.{code_upgrades_commitment}
+            # => [CODE_UPGRADES_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
+
+            call.mock_account::upgrade
+            dropw dropw
+        end
+        "
+    );
+
+    Ok(CodeBuilder::with_mock_packages().compile_tx_script(tx_script)?)
+}
 
 /// Returns a transaction whose authentication procedure creates the note (see [`with_auth_note`]).
 fn auth_procedure_creating_note_tx(

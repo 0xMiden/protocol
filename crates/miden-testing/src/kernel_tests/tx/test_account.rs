@@ -1619,9 +1619,9 @@ async fn test_account_upgrade_rejects_upgrade_not_matching_commitment() -> anyho
 }
 
 /// Tests that the host rejects an upgrade that adds a procedure whose code neither the current code
-/// nor the data store provides, i.e. that is not registered.
+/// nor the data store provides.
 #[tokio::test]
-async fn test_account_upgrade_rejects_unregistered_procedure() -> anyhow::Result<()> {
+async fn test_account_upgrade_rejects_procedure_without_code() -> anyhow::Result<()> {
     let code_upgrade = mock_code_upgrade()?;
 
     let result = TestTransactionBuilder::new(existing_mock_account())

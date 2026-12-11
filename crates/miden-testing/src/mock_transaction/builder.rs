@@ -90,6 +90,7 @@ pub struct MockTransactionBuilder<'chain> {
     signatures: Vec<(PublicKeyCommitment, Word, Signature)>,
     ies_seal_seed: Option<IesSealSeed>,
     code_to_register: Vec<Arc<MastForest>>,
+    mast_forests: Vec<Arc<MastForest>>,
     source_manager: Option<Arc<dyn SourceManagerSync>>,
 }
 
@@ -123,6 +124,7 @@ impl<'chain> MockTransactionBuilder<'chain> {
             signatures: Vec::new(),
             ies_seal_seed: Some(IesSealSeed::new([0; 32])),
             code_to_register: Vec::new(),
+            mast_forests: Vec::new(),
             source_manager: None,
         }
     }
@@ -322,6 +324,14 @@ impl<'chain> MockTransactionBuilder<'chain> {
         self
     }
 
+    /// Adds code that the data store of the mock transaction provides for execution (see
+    /// [`DataStore::get_mast_forest`](miden_tx::DataStore::get_mast_forest)), but not as code to
+    /// register.
+    pub fn add_mast_forest(mut self, mast_forest: Arc<MastForest>) -> Self {
+        self.mast_forests.push(mast_forest);
+        self
+    }
+
     /// Sets the [`SourceManagerSync`] on the [`MockTransaction`] that will be built.
     ///
     /// This source manager should contain the sources of all involved scripts and account code in
@@ -387,6 +397,9 @@ impl<'chain> MockTransactionBuilder<'chain> {
         mast_store.load_account_code(tx_inputs.account().code());
         for (account, _) in self.foreign_account_inputs.values() {
             mast_store.load_account_code(account.code());
+        }
+        for mast_forest in self.mast_forests {
+            mast_store.insert(mast_forest);
         }
 
         let source_manager =
