@@ -1546,10 +1546,7 @@ async fn test_account_upgrade_host_rejects_invalid_upgrade(
     let mut builder = TestTransactionBuilder::new(existing_mock_account())
         .tx_script(upgrade_tx_script([(code_upgrades_commitment, Word::empty())])?);
     if let Some(upgrade_data) = upgrade_data {
-        builder = builder.add_advice_map_entry(
-            AccountCodeUpgrade::advice_map_key(code_upgrades_commitment),
-            upgrade_data,
-        );
+        builder = builder.add_advice_map_entry(code_upgrades_commitment, upgrade_data);
     }
     let result = builder.build()?.execute().await;
 
@@ -1654,8 +1651,8 @@ async fn test_account_upgrade_rejects_invalid_procedures(
 ) -> anyhow::Result<()> {
     let (code_upgrades_commitment, procedure_roots_data) = procedure_roots;
 
-    // Without lazy loading, the host does not provide the procedure roots of the upgrade, so the
-    // kernel loads the invalid procedure roots from the advice map.
+    // Without lazy loading, the host does not handle the upgrade event, so it cannot reject the
+    // procedure roots, and the kernel loads the invalid procedure roots from the advice map.
     let mock_tx = TestTransactionBuilder::new(existing_mock_account())
         .add_advice_map_entry(code_upgrades_commitment, procedure_roots_data)
         .build()?;

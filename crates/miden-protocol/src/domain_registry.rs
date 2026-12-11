@@ -27,8 +27,6 @@ miden_crypto::eidos_domain_registry! {
     ///
     /// Patch and delta commitments delegate versioning to their payload schemas. Non-empty
     /// payloads start with the layout version as one Felt; empty objects use an empty payload.
-    /// The code-upgrade advice key uses a numbered hash construction over a code upgrades
-    /// commitment.
     ///
     /// The domain tags used in MASM must match these assignments.
     pub registry ProtocolDomainRegistry {
@@ -51,13 +49,6 @@ miden_crypto::eidos_domain_registry! {
                 schema: "param0 = Felt count; param1 = param2 = 0; \
                     first Felt = layout version for non-empty deltas; \
                     empty deltas = empty sequence; zero-pad partial or empty block",
-            }
-            pub ACCOUNT_CODE_UPGRADE_ADVICE_DOMAIN: AccountCodeUpgradeAdviceDomain {
-                local_id: 2,
-                version: DomainVersion::numbered(1),
-                encoding: FeltSequence,
-                description: "Account code upgrade advice-map keys.",
-                schema: "param0 = 4 Felts; param1 = 0; param2 = 0; zero-pad the final block",
             }
             pub TRANSACTION_LOGS_COMMITMENT_DOMAIN: TransactionLogsCommitmentDomain {
                 local_id: 3,

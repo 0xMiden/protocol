@@ -12,17 +12,22 @@ use crate::note::StandardNoteAttachment;
 // ACCOUNT CODE UPGRADE ATTACHMENT
 // ================================================================================================
 
+/// The zeros that pad the encoding of an [`AccountCodeUpgrade`], whose length is always two more
+/// than a multiple of the word size, to whole words.
+const CODE_UPGRADE_PADDING: [Felt; 2] = [Felt::ZERO; 2];
+
 /// Carries an [`AccountCodeUpgrade`] in the attachments of a note, so that a transaction consuming
 /// the note can apply it to the code of an account.
 ///
 /// The encoding of [`AccountCodeUpgrade::to_elements`], which is also the value of the upgrade's
-/// advice map entry, is split into chunks of at most [`NoteAttachment::MAX_NUM_WORDS`] words, one
-/// [`NoteAttachment`] per chunk. An upgrade that is too large for a single attachment can thus
-/// still be carried by a note, within the limits of [`NoteAttachments`]. The chunks are joined in
-/// the order in which they appear in the note's attachments, which the note commits to.
+/// advice map entry, is padded with two zeros to whole words and split into chunks of at most
+/// [`NoteAttachment::MAX_NUM_WORDS`] words, one [`NoteAttachment`] per chunk. An upgrade that is
+/// too large for a single attachment can thus still be carried by a note, within the limits of
+/// [`NoteAttachments`]. The chunks are joined in the order in which they appear in the note's
+/// attachments, which the note commits to.
 ///
 /// The [`UpgradeNote`](crate::note::UpgradeNote) script joins the chunks and inserts the upgrade
-/// into the advice map under [`AccountCodeUpgrade::advice_map_key`].
+/// without the padding into the advice map under its [commitment](AccountCodeUpgrade::commitment).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccountCodeUpgradeAttachment {
     code_upgrade: AccountCodeUpgrade,
@@ -105,9 +110,9 @@ impl AccountCodeUpgradeAttachment {
     ///
     /// Returns an error if a chunk cannot be converted into a note attachment.
     pub fn to_attachments(&self) -> Result<Vec<NoteAttachment>, NoteError> {
-        let words = self
-            .code_upgrade
-            .to_elements()
+        let mut elements = self.code_upgrade.to_elements();
+        elements.extend(CODE_UPGRADE_PADDING);
+        let words = elements
             .to_words()
             .expect("the code upgrade encoding should be padded to whole words");
 
@@ -135,9 +140,11 @@ impl AccountCodeUpgradeAttachment {
             return Err(AccountCodeUpgradeAttachmentError::MissingCodeAttachment);
         }
 
-        AccountCodeUpgrade::try_from_elements(&elements)
-            .map(Self::new)
-            .map_err(AccountCodeUpgradeAttachmentError::DecodeCodeUpgrade)
+        AccountCodeUpgrade::try_from_elements(
+            elements.strip_suffix(&CODE_UPGRADE_PADDING).unwrap_or(&elements),
+        )
+        .map(Self::new)
+        .map_err(AccountCodeUpgradeAttachmentError::DecodeCodeUpgrade)
     }
 
     /// Validates the chunks among `attachments` against `code_upgrades_commitment`, returning
@@ -200,7 +207,11 @@ mod tests {
     use miden_protocol::errors::NoteError;
     use miden_protocol::note::{NoteAttachment, NoteAttachmentScheme, NoteAttachments};
 
-    use super::{AccountCodeUpgradeAttachment, AccountCodeUpgradeAttachmentError};
+    use super::{
+        AccountCodeUpgradeAttachment,
+        AccountCodeUpgradeAttachmentError,
+        CODE_UPGRADE_PADDING,
+    };
 
     /// Returns an attachment carrying a code upgrade that removes `num_procedures` procedures and
     /// adds `num_procedures` other procedures.
@@ -236,7 +247,10 @@ mod tests {
         let (_, advice_map_value) = attachment.code_upgrade().to_advice_map_entry();
         let chunk_elements: Vec<_> =
             chunks.iter().flat_map(|chunk| chunk.as_elements().iter().copied()).collect();
-        assert_eq!(chunk_elements, advice_map_value);
+        assert_eq!(
+            chunk_elements.strip_suffix(&CODE_UPGRADE_PADDING),
+            Some(advice_map_value.as_slice())
+        );
 
         let note_attachments = NoteAttachments::new(chunks)?;
         assert_eq!(
