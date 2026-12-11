@@ -43,7 +43,7 @@ use alloc::vec::Vec;
 
 use miden_processor::advice::AdviceMutation;
 use miden_processor::event::{EventError, EventHandlerRegistry, NoopEventHandler};
-use miden_processor::mast::MastForest;
+use miden_processor::mast::{MastForest, SparseMastForest};
 use miden_processor::trace::RowIndex;
 use miden_processor::{Felt, ProcessorState};
 use miden_protocol::account::{
@@ -835,6 +835,11 @@ impl<'store, STORE> TransactionBaseHost<'store, STORE> {
     /// The scripts of public output notes are references to their roots, so their code comes from
     /// the expected recipients with the same script root or the code to register.
     ///
+    /// The upgraded code carries the advice maps of the forests that its procedures are taken
+    /// from (see [`AccountCode::apply_upgrade`]), which can belong to other procedures. The source
+    /// therefore takes only the code of the procedures that the upgrade adds, without advice, so
+    /// these procedures are registered without advice.
+    ///
     /// # Errors
     ///
     /// Returns an error if the source cannot be built (see [`CodePatchSource::new`]).
@@ -847,16 +852,16 @@ impl<'store, STORE> TransactionBaseHost<'store, STORE> {
             .public_output_note_scripts()
             .filter_map(|note_script| self.expected_output_note_script(note_script.root()))
             .map(NoteScript::mast);
-        // The upgraded code carries the advice maps of the forests its procedures are taken from
-        // (see `AccountCode::apply_upgrade`), but the code registry does not store advice.
-        let upgraded_code_forest = self.public_code_upgrade().map(|(upgraded_code, _)| {
-            Arc::new(upgraded_code.mast().as_ref().clone().with_advice_map(AdviceMap::default()))
-        });
+        let upgrade_forest = self
+            .public_code_upgrade()
+            .map(|(upgraded_code, code_upgrade)| new_procedures_forest(upgraded_code, code_upgrade))
+            .transpose()?
+            .map(Arc::new);
         let mast_forests = self
             .new_public_account_code
             .iter()
             .map(AccountCode::mast)
-            .chain(upgraded_code_forest)
+            .chain(upgrade_forest)
             .chain(note_script_forests)
             .chain(code_to_register.iter().cloned())
             .collect::<Vec<_>>();
@@ -946,4 +951,29 @@ impl<'store, STORE> TransactionBaseHost<'store, STORE> {
             .filter(|note_builder| note_builder.metadata().is_public())
             .filter_map(|note_builder| note_builder.recipient().map(NoteRecipient::script))
     }
+}
+
+// HELPER FUNCTIONS
+// ================================================================================================
+
+/// Returns the code of the [new procedures](AccountCodeUpgrade::new_procedures) of `code_upgrade`,
+/// extracted from `upgraded_code` without its advice map.
+///
+/// A new procedure that is an external node of `upgraded_code` is left out, because its code is
+/// not available.
+fn new_procedures_forest(
+    upgraded_code: &AccountCode,
+    code_upgrade: &AccountCodeUpgrade,
+) -> Result<MastForest, TransactionKernelError> {
+    let mast = upgraded_code.mast();
+    let node_ids = code_upgrade
+        .new_procedures()
+        .filter_map(|procedure| mast.find_procedure_root(procedure.as_word()))
+        .filter(|node_id| !mast[*node_id].is_external())
+        .collect::<Vec<_>>();
+
+    SparseMastForest::from_procedure_roots(&mast, &node_ids)
+        .and_then(|sparse_forest| sparse_forest.to_mast_forest_with_externals())
+        .map(|(mast_forest, _)| mast_forest)
+        .map_err(TransactionKernelError::CodePatchMastForest)
 }

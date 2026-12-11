@@ -34,6 +34,7 @@ use miden_protocol::testing::account_id::{
 };
 use miden_protocol::testing::add_component::AddComponent;
 use miden_protocol::transaction::{RawOutputNote, TransactionScript};
+use miden_protocol::vm::AdviceMap;
 use miden_protocol::{CoreLibrary, Felt, ProtocolLib, Word};
 use miden_standards::StandardsLib;
 use miden_standards::account::wallets::BasicWallet;
@@ -404,12 +405,18 @@ async fn upgrade_procedures_are_top_level_roots_if_public(
     let mock_chain = builder.build()?;
 
     // The data store provides the upgraded code only for execution, so the code patch takes the
-    // code of the absent procedures from the upgraded code.
+    // code of the absent procedures from the upgraded code. The forest carries an advice map entry,
+    // which the code patch leaves out.
+    let upgraded_code_forest = upgraded_code
+        .mast()
+        .as_ref()
+        .clone()
+        .with_advice_map(AdviceMap::from_iter([(Word::from([9, 9, 9, 9u32]), vec![Felt::ONE])]));
     let executed_tx = mock_chain
         .build_transaction(account.clone())
         .tx_script(upgrade_tx_script(code_upgrade.commitment())?)
         .account_code_upgrade(code_upgrade)
-        .add_mast_forest(upgraded_code.mast())
+        .add_mast_forest(Arc::new(upgraded_code_forest))
         .build()?
         .execute()
         .await?;
@@ -478,7 +485,9 @@ async fn absent_upgrade_procedure_outside_code_patch_is_rejected(
     assert!(mock_tx.account().id().is_public());
     let absent_procedure_root = absent_procedure_root();
 
-    // The code upgrade is written to the kernel memory directly, so the host does not know it.
+    // The code upgrade is written to the kernel memory directly, so the host does not know it. The
+    // absent root is written to the added roots in both cases, but only counts if num_added_roots
+    // is 1.
     let code = format!(
         "
         use miden::tx_kernel_core::code_patch
