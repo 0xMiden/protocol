@@ -108,6 +108,11 @@ pub trait DataStore {
     /// Returns the MAST forest that contains the procedure with the provided root, or `None` if
     /// the data store does not have it.
     ///
+    /// Implementations should resolve the procedure from trusted packages, e.g. a
+    /// [`TransactionMastStore`](crate::TransactionMastStore), before they query the
+    /// [`CodeRegistry`](miden_protocol::code::CodeRegistry). The registry has no debug info, so
+    /// errors raised in code resolved from it carry no messages.
+    ///
     /// # Errors
     /// Returns an error if the data store encountered an internal error while attempting to
     /// retrieve the forest.
