@@ -12,6 +12,9 @@ use {ACCOUNT_ADD_ASSET_OFFSET, ACCOUNT_COMPUTE_COMMITMENT_OFFSET, ACCOUNT_COMPUT
     from miden::protocol::kernel_proc_offsets
 use miden::core::word
 
+# Re-exported from the `miden::protocol_utils` library, which the transaction kernel shares.
+pub use {compute_code_upgrades_commitment} from miden::protocol_utils::account_code
+
 # NATIVE ACCOUNT PROCEDURES
 # =================================================================================================
 
@@ -170,8 +173,9 @@ end
 #! Outputs: []
 #!
 #! Where:
-#! - CODE_UPGRADES_COMMITMENT is the commitment to the code upgrade, see the Rust
-#!   `AccountCodeUpgrade::commitment`.
+#! - CODE_UPGRADES_COMMITMENT is the commitment to the code upgrade, see
+#!   `compute_code_upgrades_commitment`. The advice map must provide the procedure roots of the
+#!   upgrade under it, see the Rust `AccountCodeUpgrade::to_advice_map_entry`.
 #! - STORAGE_UPGRADE_COMMITMENT is reserved for storage upgrades and must be empty.
 #!
 #! Panics if:

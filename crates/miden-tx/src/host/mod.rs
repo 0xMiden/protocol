@@ -24,7 +24,7 @@ use miden_protocol::transaction::{
     TransactionLogError,
     TransactionLogs,
 };
-use miden_protocol::vm::{AdviceMap, EventId, EventName};
+use miden_protocol::vm::{EventId, EventName};
 use note_builder::OutputNoteBuilder;
 
 mod kernel_process;
@@ -559,8 +559,7 @@ impl<'store, STORE> TransactionBaseHost<'store, STORE> {
         Ok(Vec::new())
     }
 
-    /// Handles the before code upgrade event by recording the upgraded code in the update tracker
-    /// and providing the procedure roots of `code_upgrade` to the kernel through the advice map.
+    /// Handles the before code upgrade event by recording the upgraded code in the update tracker.
     ///
     /// `procedure_forests` must contain the code of the procedures that `code_upgrade` adds (see
     /// [`AccountCodeUpgrade::new_procedures`]).
@@ -575,9 +574,7 @@ impl<'store, STORE> TransactionBaseHost<'store, STORE> {
     ) -> Result<Vec<AdviceMutation>, TransactionKernelError> {
         self.update_tracker.record_code_upgrade(&code_upgrade, procedure_forests)?;
 
-        Ok(vec![AdviceMutation::extend_map(AdviceMap::from_iter([
-            code_upgrade.to_procedure_roots_advice_map_entry()
-        ]))])
+        Ok(Vec::new())
     }
 
     // ACCOUNT STORAGE UPDATE HANDLERS

@@ -4,7 +4,6 @@ use alloc::vec::Vec;
 
 use super::procedures_as_elements;
 use crate::account::{AccountCode, AccountProcedureRoot};
-use crate::crypto::utils::{bytes_to_elements_with_padding, padded_elements_to_bytes};
 use crate::errors::AccountCodeUpgradeError;
 use crate::utils::serde::{
     ByteReader,
@@ -13,14 +12,7 @@ use crate::utils::serde::{
     DeserializationError,
     Serializable,
 };
-use crate::{
-    ACCOUNT_CODE_UPGRADE_ADVICE_DOMAIN,
-    ACCOUNT_CODE_UPGRADES_COMMITMENT_DOMAIN,
-    Felt,
-    Hasher,
-    WORD_SIZE,
-    Word,
-};
+use crate::{ACCOUNT_CODE_UPGRADES_COMMITMENT_DOMAIN, Felt, Hasher, Word};
 
 // ACCOUNT CODE UPGRADE
 // ================================================================================================
@@ -41,9 +33,8 @@ use crate::{
 /// enforce this, so the account authority must make sure that the layout stays the same.
 ///
 /// The kernel only learns the [commitment](AccountCodeUpgrade::commitment) of the upgrade, so the
-/// host must obtain the upgrade when the kernel initializes it. It looks for the upgrade, encoded
-/// by [`AccountCodeUpgrade::to_elements`], in the advice map under
-/// [`AccountCodeUpgrade::advice_map_key`]. Local transactions provide it e.g. via
+/// kernel and the host load the upgrade from the advice map entry under the commitment (see
+/// [`AccountCodeUpgrade::to_advice_map_entry`]). Local transactions provide it e.g. via
 /// [`TransactionArgs::with_account_code_upgrade`](crate::transaction::TransactionArgs::with_account_code_upgrade),
 /// while a note script can insert it during execution.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -127,19 +118,6 @@ impl AccountCodeUpgrade {
     // PUBLIC ACCESSORS
     // --------------------------------------------------------------------------------------------
 
-    /// Returns the advice map key under which the upgrade with `code_upgrades_commitment` is
-    /// provided.
-    ///
-    /// The transaction kernel loads the procedure roots of the upgrade from the advice map entry
-    /// under the commitment itself (see [`Self::to_procedure_roots_advice_map_entry`]), so the
-    /// upgrade is keyed by a domain-separated hash of the commitment instead.
-    pub fn advice_map_key(code_upgrades_commitment: Word) -> Word {
-        Hasher::hash_elements_in_domain(
-            code_upgrades_commitment.as_elements(),
-            ACCOUNT_CODE_UPGRADE_ADVICE_DOMAIN,
-        )
-    }
-
     /// Returns the procedures that the upgrade removes.
     pub fn removed_procedures(&self) -> &BTreeSet<AccountProcedureRoot> {
         &self.removed_procedures
@@ -183,37 +161,24 @@ impl AccountCodeUpgrade {
         Hasher::hash_elements_in_domain(&elements, ACCOUNT_CODE_UPGRADES_COMMITMENT_DOMAIN)
     }
 
-    /// Returns the encoding of the upgrade as field elements.
-    ///
-    /// The serialized upgrade is packed into field elements, 7 bytes per element, with a non-zero
-    /// padding marker in the last packed element, and then padded with zero elements to a whole
-    /// number of words, so that it can also be carried as words, e.g. in a note attachment.
+    /// Returns the encoding of the upgrade as field elements:
+    /// `[num_removed, [REMOVED_ROOT*], num_added, [ADDED_ROOT*], NEW_AUTH_ROOT]`, where the roots
+    /// in each list are sorted in ascending order and `NEW_AUTH_ROOT` is the empty word if the
+    /// upgrade keeps the current authentication procedure.
     pub fn to_elements(&self) -> Vec<Felt> {
-        let mut elements = bytes_to_elements_with_padding(&self.to_bytes());
-        elements.resize(elements.len().next_multiple_of(WORD_SIZE), Felt::ZERO);
-        elements
-    }
-
-    /// Returns the advice map entry that provides this upgrade to a transaction.
-    pub fn to_advice_map_entry(&self) -> (Word, Vec<Felt>) {
-        (Self::advice_map_key(self.commitment()), self.to_elements())
-    }
-
-    /// Returns the advice map entry from which the transaction kernel loads the procedure roots of
-    /// this upgrade.
-    ///
-    /// The entry maps the [commitment](Self::commitment) to
-    /// `[num_removed, [REMOVED_ROOT*], num_added, [ADDED_ROOT*], NEW_AUTH_ROOT]`, where
-    /// `NEW_AUTH_ROOT` is the empty word if the upgrade keeps the current authentication procedure.
-    pub fn to_procedure_roots_advice_map_entry(&self) -> (Word, Vec<Felt>) {
         let mut elements = Vec::new();
         for procedures in [&self.removed_procedures, &self.added_procedures] {
             elements.push(Felt::from(procedures.len() as u32));
             elements.extend(roots_as_elements(procedures));
         }
         elements.extend(self.new_auth_procedure.map_or(Word::empty(), Word::from).as_elements());
+        elements
+    }
 
-        (self.commitment(), elements)
+    /// Returns the advice map entry that provides this upgrade to a transaction, which maps the
+    /// [commitment](Self::commitment) to the [elements](Self::to_elements) of the upgrade.
+    pub fn to_advice_map_entry(&self) -> (Word, Vec<Felt>) {
+        (self.commitment(), self.to_elements())
     }
 
     /// Decodes an [`AccountCodeUpgrade`] from the elements produced by
@@ -223,17 +188,19 @@ impl AccountCodeUpgrade {
     ///
     /// Returns an error if `elements` do not encode a valid upgrade.
     pub fn try_from_elements(elements: &[Felt]) -> Result<Self, DeserializationError> {
-        // The last packed element holds a non-zero padding marker, so any trailing zero elements
-        // are word padding.
-        let packed_len = elements
-            .iter()
-            .rposition(|element| *element != Felt::ZERO)
-            .map_or(0, |last_packed_idx| last_packed_idx + 1);
-        let bytes = padded_elements_to_bytes(&elements[..packed_len]).ok_or_else(|| {
-            DeserializationError::InvalidValue("encoded account code upgrade is not padded".into())
+        let mut remaining = elements;
+        let removed_procedures = read_sorted_roots(&mut remaining)?;
+        let added_procedures = read_sorted_roots(&mut remaining)?;
+        let new_auth_procedure = Word::try_from(remaining).map_err(|_| {
+            DeserializationError::InvalidValue(
+                "encoded account code upgrade must end with the new auth procedure root".into(),
+            )
         })?;
+        let new_auth_procedure = (!new_auth_procedure.is_empty())
+            .then(|| AccountProcedureRoot::from_raw(new_auth_procedure));
 
-        Self::read_from_bytes(&bytes)
+        Self::new(removed_procedures, added_procedures, new_auth_procedure)
+            .map_err(|err| DeserializationError::InvalidValue(err.to_string()))
     }
 }
 
@@ -281,6 +248,35 @@ fn roots_as_elements(procedures: &BTreeSet<AccountProcedureRoot>) -> Vec<Felt> {
     procedures_as_elements(&procedures.iter().copied().collect::<Vec<_>>())
 }
 
+/// Reads a list of procedure roots, prefixed by their number, from the start of `elements` and
+/// advances `elements` past it. The roots must be sorted in ascending order and unique.
+fn read_sorted_roots(
+    elements: &mut &[Felt],
+) -> Result<BTreeSet<AccountProcedureRoot>, DeserializationError> {
+    let (num_roots, rest) = elements.split_first().ok_or(DeserializationError::UnexpectedEOF)?;
+    let num_elements = usize::try_from(num_roots.as_canonical_u64())
+        .ok()
+        .and_then(|num_roots| num_roots.checked_mul(Word::NUM_ELEMENTS))
+        .filter(|num_elements| *num_elements <= rest.len())
+        .ok_or(DeserializationError::UnexpectedEOF)?;
+    let (roots, rest) = rest.split_at(num_elements);
+    *elements = rest;
+
+    let roots: Vec<AccountProcedureRoot> = roots
+        .as_chunks::<{ Word::NUM_ELEMENTS }>()
+        .0
+        .iter()
+        .map(|root| AccountProcedureRoot::from_raw(Word::from(*root)))
+        .collect();
+    if !roots.is_sorted_by(|previous, next| previous < next) {
+        return Err(DeserializationError::InvalidValue(
+            "procedure roots of an account code upgrade must be sorted and unique".into(),
+        ));
+    }
+
+    Ok(roots.into_iter().collect())
+}
+
 /// Reads a list of procedure roots that is sorted in ascending order and unique.
 fn read_sorted_procedures<R: ByteReader>(
     source: &mut R,
@@ -314,7 +310,8 @@ mod tests {
     use crate::testing::add_component::AddComponent;
     use crate::testing::assembler::assemble_test_package;
     use crate::testing::noop_auth_component::NoopAuthComponent;
-    use crate::{WORD_SIZE, Word};
+    use crate::utils::serde::DeserializationError;
+    use crate::{Felt, Word};
 
     /// Returns an auth component whose procedure differs from the one of [`NoopAuthComponent`].
     fn other_auth_component() -> AccountComponent {
@@ -379,18 +376,43 @@ mod tests {
         Ok(())
     }
 
+    /// Elements that do not encode an upgrade in the layout of
+    /// [`AccountCodeUpgrade::to_elements`] are rejected.
     #[test]
-    fn advice_map_entry_roundtrips() {
-        let upgrade = AccountCodeUpgrade::from_code_diff(
-            &AccountCode::mock(),
-            &add_code(other_auth_component()),
+    fn try_from_elements_rejects_malformed_elements() {
+        let root = |seed: u32| Word::from([seed, 0, 0, 0]);
+        let elements = |num_removed: u32, roots: &[Word], trailing: &[Felt]| {
+            let mut elements = vec![Felt::from(num_removed)];
+            elements.extend(roots.iter().flat_map(Word::as_elements));
+            elements.push(Felt::ZERO);
+            elements.extend(Word::empty().as_elements());
+            elements.extend(trailing);
+            elements
+        };
+
+        // the removed roots claim more elements than there are
+        assert_matches!(
+            AccountCodeUpgrade::try_from_elements(&elements(5, &[root(1), root(2)], &[])),
+            Err(DeserializationError::UnexpectedEOF)
         );
-
-        let (key, elements) = upgrade.to_advice_map_entry();
-
-        assert_eq!(key, AccountCodeUpgrade::advice_map_key(upgrade.commitment()));
-        assert_eq!(elements.len() % WORD_SIZE, 0);
-        assert_eq!(AccountCodeUpgrade::try_from_elements(&elements).unwrap(), upgrade);
+        // an element follows the new auth procedure root
+        assert_matches!(
+            AccountCodeUpgrade::try_from_elements(&elements(1, &[root(1)], &[Felt::ONE])),
+            Err(DeserializationError::InvalidValue(_))
+        );
+        // the removed roots are not sorted
+        assert_matches!(
+            AccountCodeUpgrade::try_from_elements(&elements(2, &[root(2), root(1)], &[])),
+            Err(DeserializationError::InvalidValue(_))
+        );
+        // the elements decode, but the upgrade removes and adds the same root
+        let mut removed_and_added = elements(1, &[root(1)], &[]);
+        removed_and_added[5] = Felt::ONE;
+        removed_and_added.splice(6..6, root(1).as_elements().iter().copied());
+        assert_matches!(
+            AccountCodeUpgrade::try_from_elements(&removed_and_added),
+            Err(DeserializationError::InvalidValue(_))
+        );
     }
 
     #[test]

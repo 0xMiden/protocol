@@ -1,38 +1,38 @@
 {
   "genesis_registry": {
-    "procedures": 1635,
-    "nodes": 7486,
-    "serialized_bytes": 750963,
-    "hashless_bytes": 511411
+    "procedures": 1636,
+    "nodes": 7421,
+    "serialized_bytes": 746212,
+    "hashless_bytes": 508868
   },
   "groups": [
     {
       "name": "transaction kernel",
       "procedures": 73,
-      "nodes": 935,
-      "serialized_bytes": 59367,
-      "hashless_bytes": 30279
+      "nodes": 1032,
+      "serialized_bytes": 64400,
+      "hashless_bytes": 32272
     },
     {
       "name": "core",
-      "procedures": 865,
-      "nodes": 2460,
-      "serialized_bytes": 466019,
-      "hashless_bytes": 387299
+      "procedures": 868,
+      "nodes": 2467,
+      "serialized_bytes": 466391,
+      "hashless_bytes": 387447
     },
     {
       "name": "protocol",
-      "procedures": 150,
-      "nodes": 489,
-      "serialized_bytes": 26315,
-      "hashless_bytes": 11211
+      "procedures": 151,
+      "nodes": 498,
+      "serialized_bytes": 26733,
+      "hashless_bytes": 11373
     },
     {
       "name": "standards",
-      "procedures": 470,
-      "nodes": 2863,
-      "serialized_bytes": 156118,
-      "hashless_bytes": 68278
+      "procedures": 471,
+      "nodes": 2859,
+      "serialized_bytes": 156052,
+      "hashless_bytes": 68308
     },
     {
       "name": "standard components",
@@ -50,10 +50,10 @@
     },
     {
       "name": "xusdc",
-      "procedures": 4,
-      "nodes": 199,
-      "serialized_bytes": 11619,
-      "hashless_bytes": 5955
+      "procedures": 0,
+      "nodes": 4,
+      "serialized_bytes": 189,
+      "hashless_bytes": 189
     }
   ]
 }
