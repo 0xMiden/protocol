@@ -4,6 +4,7 @@ use std::io::Write;
 use std::path::Path;
 
 use anyhow::{Context, Result};
+use bench_transaction::code_registry_size::write_code_registry_size;
 use bench_transaction::context_setups::build_benchmark_context;
 use bench_transaction::cycle_counting_benchmarks::ExecutionBenchmark;
 use bench_transaction::cycle_counting_benchmarks::trace_capture::capture_measurements_and_trace_summary;
@@ -35,6 +36,8 @@ async fn main() -> Result<()> {
         Some("update-generated") => true,
         Some(other) => anyhow::bail!("unknown argument `{other}`; expected `update-generated`"),
     };
+
+    write_code_registry_size(Path::new("bin/bench-transaction/code-registry-size.json"))?;
 
     // create a template file for benchmark results
     let path = Path::new("bin/bench-transaction/bench-tx.json");

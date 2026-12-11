@@ -1,6 +1,8 @@
 #![cfg_attr(not(feature = "concurrent"), no_std)]
 
 #[cfg(feature = "concurrent")]
+pub mod code_registry_size;
+#[cfg(feature = "concurrent")]
 pub mod context_setups;
 #[cfg(feature = "concurrent")]
 pub mod cycle_counting_benchmarks;
