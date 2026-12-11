@@ -65,12 +65,6 @@ pub use upgrade::UpgradeNote;
 mod network_account_target;
 pub use network_account_target::{NetworkAccountTarget, NetworkAccountTargetError};
 
-mod account_code_upgrade_attachment;
-pub use account_code_upgrade_attachment::{
-    AccountCodeUpgradeAttachment,
-    AccountCodeUpgradeAttachmentError,
-};
-
 mod encrypted_assets_attachment;
 pub use encrypted_assets_attachment::{
     EncryptedAssetsAttachment,
@@ -279,7 +273,7 @@ impl StandardNote {
             Self::NETWORK_ACCOUNT_CONFIG => {
                 NumStorageItems::Exact(NetworkAccountConfigNote::NUM_STORAGE_ITEMS)
             },
-            Self::UPGRADE => NumStorageItems::Exact(UpgradeNote::NUM_STORAGE_ITEMS),
+            Self::UPGRADE => UpgradeNote::NUM_STORAGE_ITEMS,
             Self::FEE_SPONSORSHIP => NumStorageItems::Exact(FeeSponsorshipNote::NUM_STORAGE_ITEMS),
             Self::TX_FEE => NumStorageItems::Exact(TxFeeNote::NUM_STORAGE_ITEMS),
         }
