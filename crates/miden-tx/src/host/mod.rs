@@ -559,36 +559,25 @@ impl<'store, STORE> TransactionBaseHost<'store, STORE> {
         Ok(Vec::new())
     }
 
-    /// Handles the before code upgrade event by recording the new code in the update tracker and
-    /// providing its procedures to the kernel through the advice map.
+    /// Handles the before code upgrade event by recording the upgraded code in the update tracker
+    /// and providing the procedure roots of `code_upgrade` to the kernel through the advice map.
     ///
-    /// The `code_upgrade` is taken from the advice map entry under
-    /// [`AccountCodeUpgrade::advice_map_key`] when the event is extracted.
+    /// `procedure_forests` must contain the code of the procedures that `code_upgrade` adds (see
+    /// [`AccountCodeUpgrade::new_procedures`]).
     ///
     /// # Errors
     ///
-    /// Returns an error if:
-    /// - the commitment of `code_upgrade` does not match `new_code_commitment`.
-    /// - the update tracker rejects the upgrade.
+    /// Returns an error if the update tracker rejects the upgrade.
     pub fn on_account_before_code_upgrade(
         &mut self,
-        new_code_commitment: Word,
         code_upgrade: AccountCodeUpgrade,
+        procedure_forests: &[Arc<MastForest>],
     ) -> Result<Vec<AdviceMutation>, TransactionKernelError> {
-        if code_upgrade.commitment() != new_code_commitment {
-            return Err(TransactionKernelError::AccountCodeUpgradeCommitmentMismatch {
-                expected: new_code_commitment,
-                actual: code_upgrade.commitment(),
-            });
-        }
+        self.update_tracker.record_code_upgrade(&code_upgrade, procedure_forests)?;
 
-        let procedures = code_upgrade.code().to_elements();
-        self.update_tracker.record_code_upgrade(code_upgrade)?;
-
-        Ok(vec![AdviceMutation::extend_map(AdviceMap::from_iter([(
-            new_code_commitment,
-            procedures,
-        )]))])
+        Ok(vec![AdviceMutation::extend_map(AdviceMap::from_iter([
+            code_upgrade.to_procedure_roots_advice_map_entry()
+        ]))])
     }
 
     // ACCOUNT STORAGE UPDATE HANDLERS

@@ -60,7 +60,7 @@ pub const AUTHORITY_CONFIG_CONSUMPTION_CYCLES: u32 = 23034;
 pub const NETWORK_ACCOUNT_CONFIG_CONSUMPTION_CYCLES: u32 = 23410;
 
 /// Cycles of consuming an UPGRADE note (single benchmarked path).
-pub const UPGRADE_CONSUMPTION_CYCLES: u32 = 23890;
+pub const UPGRADE_CONSUMPTION_CYCLES: u32 = 26074;
 
 /// Cycles of consuming a FEE_SPONSORSHIP note (single benchmarked path).
 pub const FEE_SPONSORSHIP_CONSUMPTION_CYCLES: u32 = 26093;

@@ -669,7 +669,10 @@ async fn test_hot_cold_guardian_code_upgrade_requires_both_categories() -> anyho
         .build_existing()?;
     let upgraded_code =
         AccountCode::from_components(&components(vec![MockProceduresComponent::new(1).into()])?)?;
-    let mock_chain = MockChainBuilder::with_accounts([account.clone()])?.build()?;
+    let code_upgrade = AccountCodeUpgrade::from_code_diff(account.code(), &upgraded_code);
+    let mut builder = MockChainBuilder::with_accounts([account.clone()])?;
+    builder.add_registered_code(upgraded_code.mast());
+    let mock_chain = builder.build()?;
 
     let script = CodeBuilder::default()
         .with_dynamically_linked_package(UpgradeManager::code())?
@@ -677,18 +680,18 @@ async fn test_hot_cold_guardian_code_upgrade_requires_both_categories() -> anyho
             "
             @transaction_script
             pub proc main
-                padw push.{new_code_commitment}
+                padw push.{code_upgrades_commitment}
                 call.::miden::standards::components::upgrade::manager::upgrade
                 dropw dropw
             end
             ",
-            new_code_commitment = upgraded_code.commitment(),
+            code_upgrades_commitment = code_upgrade.commitment(),
         ))?;
     let upgrade_tx = || {
         mock_chain
             .build_transaction(account.id())
             .tx_script(script.clone())
-            .account_code_upgrade(AccountCodeUpgrade::new(upgraded_code.clone()))
+            .account_code_upgrade(code_upgrade.clone())
             .multisig_auth_args(MultisigAuthArgs::new(
                 mock_chain.latest_block_header().block_num(),
                 salt(1),

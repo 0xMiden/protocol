@@ -43,6 +43,7 @@ impl_verification_error_from!(
     miden_protocol::crypto::merkle::mmr::MmrError,
     miden_protocol::crypto::merkle::smt::SmtLeafError,
     miden_protocol::crypto::merkle::smt::SmtProofError,
+    miden_protocol::errors::AccountCodeUpgradeError,
     miden_protocol::errors::AccountDeltaError,
     miden_protocol::errors::AccountError,
     miden_protocol::errors::AccountIdError,

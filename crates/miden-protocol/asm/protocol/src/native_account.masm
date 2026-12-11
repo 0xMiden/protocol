@@ -153,23 +153,25 @@ pub proc compute_delta_commitment() -> word
     # => [DELTA_COMMITMENT]
 end
 
-#! Initializes an upgrade of the native account's code to the code with the given commitment.
+#! Initializes an upgrade of the native account's code.
 #!
-#! The new code is validated the same way as the code of a new account when the upgrade is
-#! initialized. The new code becomes active after the current authentication procedure has run, so
-#! the account's code does not change during the transaction and the current auth procedure
-#! authenticates the upgrade.
+#! The upgrade removes procedures from and adds procedures to the procedures following the
+#! authentication procedure, and optionally replaces the authentication procedure. The upgraded
+#! code becomes active after the current authentication procedure has run, so the account's code
+#! does not change during the transaction and the current auth procedure authenticates the upgrade.
 #!
-#! A NEW_CODE_COMMITMENT that is empty or equal to the current code commitment is a no-op.
+#! An empty CODE_UPGRADES_COMMITMENT is a no-op, and so is an upgrade that results in the current
+#! code.
 #!
-#! WARNING: The upgrade does not change the account's storage, so the new code must use the same
-#! storage layout as the current code. Otherwise, the account can become unusable.
+#! WARNING: The upgrade does not change the account's storage, so the upgraded code must use the
+#! same storage layout as the current code. Otherwise, the account can become unusable.
 #!
-#! Inputs:  [NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
+#! Inputs:  [CODE_UPGRADES_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
 #! Outputs: []
 #!
 #! Where:
-#! - NEW_CODE_COMMITMENT is the commitment to the new account code.
+#! - CODE_UPGRADES_COMMITMENT is the commitment to the code upgrade, see the Rust
+#!   `AccountCodeUpgrade::commitment`.
 #! - STORAGE_UPGRADE_COMMITMENT is reserved for storage upgrades and must be empty.
 #!
 #! Panics if:
@@ -180,17 +182,18 @@ end
 #! - the native account is new.
 #! - the epilogue executes the authentication procedure.
 #! - a code upgrade is already pending.
-#! - the new code is not valid account code.
+#! - the procedure roots of the upgrade do not match CODE_UPGRADES_COMMITMENT.
+#! - the upgrade cannot be applied to the current code or results in invalid account code.
 #!
 #! Invocation: exec
-pub proc upgrade(new_code_commitment: word, storage_upgrade_commitment: word)
+pub proc upgrade(code_upgrades_commitment: word, storage_upgrade_commitment: word)
     # pad the stack
     padw push.0.0.0 push.ACCOUNT_UPGRADE_OFFSET
     swapdw
-    # => [NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, offset, pad(7)]
+    # => [CODE_UPGRADES_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, offset, pad(7)]
 
     movup.8
-    # => [offset, NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(7)]
+    # => [offset, CODE_UPGRADES_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(7)]
 
     syscall.exec_kernel_proc
     # => [pad(16)]

@@ -263,20 +263,31 @@ end
 #! Initializes an upgrade of the native account's code, which the epilogue applies after the
 #! authentication procedure.
 #!
-#! A NEW_CODE_COMMITMENT that is empty or equal to the current code commitment is a no-op.
+#! The upgrade removes procedures from and adds procedures to the procedures following the
+#! authentication procedure, and optionally replaces the authentication procedure. See
+#! `account::upgrade` for details.
+#!
+#! An empty CODE_UPGRADES_COMMITMENT is a no-op, and so is an upgrade that results in the current
+#! code.
 #!
 #! Inputs:
-#!   Operand stack: [NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8)]
+#!   Operand stack: [CODE_UPGRADES_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8)]
 #!   Advice map: {
-#!     NEW_CODE_COMMITMENT: [[ACCOUNT_PROCEDURE_DATA]],
+#!     CODE_UPGRADES_COMMITMENT: [
+#!       num_removed_roots, [REMOVED_ROOT*], num_added_roots, [ADDED_ROOT*], NEW_AUTH_ROOT
+#!     ],
 #!   }
 #! Outputs:
 #!   Operand stack: [pad(16)]
 #!
 #! Where:
-#! - NEW_CODE_COMMITMENT is the commitment to the new account code.
+#! - CODE_UPGRADES_COMMITMENT is the commitment to the code upgrade.
 #! - STORAGE_UPGRADE_COMMITMENT is reserved for storage upgrades and must be empty.
-#! - ACCOUNT_PROCEDURE_DATA are the roots of the procedures of the new account code.
+#! - num_removed_roots and num_added_roots are the number of roots in the respective list.
+#! - REMOVED_ROOT are the roots of the procedures the upgrade removes, sorted in ascending order.
+#! - ADDED_ROOT are the roots of the procedures the upgrade adds, sorted in ascending order.
+#! - NEW_AUTH_ROOT is the root of the new authentication procedure, or the empty word if the
+#!   upgrade keeps the current one.
 #!
 #! Panics if:
 #! - an asset callback is executing.
@@ -286,21 +297,22 @@ end
 #! - the native account is new.
 #! - the epilogue executes the authentication procedure.
 #! - a code upgrade is already pending.
-#! - the new code is not valid account code.
+#! - the procedure roots do not match CODE_UPGRADES_COMMITMENT.
+#! - the upgrade cannot be applied to the current code or results in invalid account code.
 #!
 #! Invocation: dynexec
-pub proc account_upgrade(new_code_commitment: Commitment, storage_upgrade_commitment: Commitment, padding: [felt; 8]) -> [felt; 16]
+pub proc account_upgrade(code_upgrades_commitment: Commitment, storage_upgrade_commitment: Commitment, padding: [felt; 8]) -> [felt; 16]
     # check that this procedure was executed against the native account
     exec.memory::assert_native_account
-    # => [NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8)]
+    # => [CODE_UPGRADES_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8)]
 
     # check that this procedure was not invoked by an asset callback
     exec.memory::assert_not_in_asset_callback
-    # => [NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8)]
+    # => [CODE_UPGRADES_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8)]
 
     # authenticate that the procedure invocation originates from the account context
     exec.authenticate_account_origin
-    # => [NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8)]
+    # => [CODE_UPGRADES_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8)]
 
     exec.account::upgrade
     # => [pad(16)]

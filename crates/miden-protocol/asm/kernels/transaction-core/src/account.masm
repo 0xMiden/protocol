@@ -19,6 +19,7 @@ use miden::core::collections::sorted_array
 use miden::core::crypto::hashes::eidos
 use miden::core::mem
 use miden::core::word
+use miden::protocol_utils::mem as protocol_mem
 use {
     ACCOUNT_HEADER_NUM_ELEMENTS,
     ACCOUNT_PROCEDURE_DATA_LENGTH,
@@ -114,6 +115,18 @@ const ERR_ACCOUNT_UPGRADE_CODE_ALREADY_SET = "an account code upgrade is already
 const ERR_ACCOUNT_UPGRADE_NOT_ALLOWED_IN_AUTH_PROCEDURE =
     "an account cannot be upgraded in the authentication procedure"
 
+const ERR_ACCOUNT_UPGRADE_TOO_MANY_PROCEDURE_ROOTS =
+    "number of procedure roots that an account code upgrade removes or adds exceeds the maximum of 255"
+
+const ERR_ACCOUNT_UPGRADE_COMMITMENT_MISMATCH =
+    "procedure roots of the account code upgrade do not match the code upgrades commitment"
+
+const ERR_ACCOUNT_UPGRADE_REMOVED_PROC_NOT_IN_CODE =
+    "procedure removed by the account code upgrade is not part of the account code"
+
+const ERR_ACCOUNT_UPGRADE_ADDED_PROC_ALREADY_IN_CODE =
+    "procedure added by the account code upgrade is already part of the account code"
+
 const ERR_FOREIGN_ACCOUNT_ID_MISMATCH =
     "foreign account ID provided with advice map doesn't match the ID provided by the operand stack"
 
@@ -132,8 +145,22 @@ const MIN_NUM_PROCEDURES = 2
 # The maximum number of account interface procedures.
 const MAX_NUM_PROCEDURES = 256
 
-# The local memory offset at which account::upgrade loads the new code section.
-const UPGRADE_CODE_SECTION_LOC = 0
+# The maximum number of procedure roots that an account code upgrade removes or adds, which is the
+# maximum number of procedures following the authentication procedure.
+const MAX_NUM_UPGRADE_PROCEDURE_ROOTS = MAX_NUM_PROCEDURES - 1
+
+# Eidos domain tag of the account code upgrades commitment, see the Rust `ProtocolDomainRegistry`.
+const ACCOUNT_CODE_UPGRADES_COMMITMENT_DOMAIN = 0x02000901
+
+# The number of elements the account code upgrades commitment hashes: the removed and added
+# procedures commitments and the new authentication procedure root.
+const CODE_UPGRADES_COMMITMENT_NUM_ELEMENTS = 12
+
+# The local memory offset at which account::upgrade loads the removed procedure roots.
+const UPGRADE_REMOVED_ROOTS_LOC = 0
+
+# The local memory offset at which account::upgrade writes the upgraded procedures.
+const UPGRADE_PROCEDURES_LOC = MAX_NUM_UPGRADE_PROCEDURE_ROOTS * ACCOUNT_PROCEDURE_DATA_LENGTH
 
 # The number of field elements it takes to store one account storage slot.
 const ACCOUNT_STORAGE_SLOT_DATA_LENGTH = 8
@@ -225,8 +252,8 @@ const ACCOUNT_AFTER_INCREMENT_NONCE_EVENT = event("miden::protocol::account::aft
 # the advice stack.
 const ACCOUNT_PUSH_PROCEDURE_INDEX_EVENT = event("miden::protocol::account::push_procedure_index")
 
-# Event emitted before the procedures of the new code of an account code upgrade are loaded from the
-# advice inputs.
+# Event emitted before the procedure roots of an account code upgrade are loaded from the advice
+# inputs.
 const ACCOUNT_BEFORE_CODE_UPGRADE_EVENT = event("miden::protocol::account::before_code_upgrade")
 
 # CONSTANT ACCESSORS
@@ -943,82 +970,106 @@ end
 #! Initializes an upgrade of the native account's code, which the epilogue applies after the
 #! authentication procedure.
 #!
-#! The new code is validated here rather than in the epilogue, so that the work after the
-#! authentication procedure does not depend on the number of new procedures.
+#! The upgrade removes procedures from and adds procedures to the procedures following the
+#! authentication procedure, and optionally replaces the authentication procedure. The commitment
+#! to the upgraded code is computed here rather than in the epilogue, so that the work after the
+#! authentication procedure does not depend on the number of procedures. The procedures of the
+#! native account in memory do not change, so the current authentication procedure authenticates
+#! the upgrade.
 #!
-#! The host provides the procedures of the new code in the advice map in response to the event
-#! emitted before they are loaded.
+#! The host provides the procedure roots of the upgrade in the advice map in response to the event
+#! emitted before they are loaded. The added procedure roots and the new authentication procedure
+#! root are kept in the code upgrade section of the kernel memory.
 #!
-#! A NEW_CODE_COMMITMENT that is empty or equal to the current code commitment is a no-op.
+#! An empty CODE_UPGRADES_COMMITMENT is a no-op, and so is an upgrade that results in the current
+#! code.
 #!
 #! Inputs:
-#!   Operand stack: [NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
+#!   Operand stack: [CODE_UPGRADES_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
 #!   Advice map: {
-#!     NEW_CODE_COMMITMENT: [[ACCOUNT_PROCEDURE_DATA]],
+#!     CODE_UPGRADES_COMMITMENT: [
+#!       num_removed_roots, [REMOVED_ROOT*], num_added_roots, [ADDED_ROOT*], NEW_AUTH_ROOT
+#!     ],
 #!   }
 #! Outputs:
 #!   Operand stack: []
 #!
 #! Where:
-#! - NEW_CODE_COMMITMENT is the commitment to the new account code.
+#! - CODE_UPGRADES_COMMITMENT is the commitment to the code upgrade, which is the hash of the
+#!   commitments to the REMOVED_ROOT and ADDED_ROOT lists (see
+#!   `protocol_mem::pipe_strictly_sorted_words_to_memory`) and NEW_AUTH_ROOT.
 #! - STORAGE_UPGRADE_COMMITMENT is reserved for storage upgrades and must be empty.
-#! - ACCOUNT_PROCEDURE_DATA are the roots of the procedures of the new account code.
+#! - num_removed_roots and num_added_roots are the number of roots in the respective list.
+#! - REMOVED_ROOT are the roots of the procedures the upgrade removes, sorted in ascending order.
+#! - ADDED_ROOT are the roots of the procedures the upgrade adds, sorted in ascending order.
+#! - NEW_AUTH_ROOT is the root of the new authentication procedure, or the empty word if the
+#!   upgrade keeps the current one.
 #!
 #! Panics if:
 #! - STORAGE_UPGRADE_COMMITMENT is not empty.
 #! - the native account is new.
 #! - the epilogue executes the authentication procedure.
 #! - a code upgrade is already pending.
-#! - the number of new procedures is less than 2 or more than 256.
-#! - the new procedures do not match NEW_CODE_COMMITMENT.
-#! - the new procedures are not sorted and unique, or the auth procedure root is duplicated.
+#! - the upgrade removes or adds more than 255 procedures.
+#! - the removed or added roots are not sorted and unique.
+#! - the procedure roots do not match CODE_UPGRADES_COMMITMENT.
+#! - a removed procedure is not a procedure following the authentication procedure.
+#! - an added procedure is already a procedure following the authentication procedure.
+#! - the number of upgraded procedures is less than 2 or more than 256.
+#! - the root of the upgraded authentication procedure appears among the other upgraded procedures.
 #!
 #! Locals:
-#! - 0..1028: the new code section, whose length is
-#!   CODE_SECTION_PROCEDURES_OFFSET + MAX_NUM_PROCEDURES * ACCOUNT_PROCEDURE_DATA_LENGTH.
-@locals(1028)
-pub proc upgrade(new_code_commitment: Commitment, storage_upgrade_commitment: Commitment)
+#! - 0..1020: the removed procedure roots, whose length is
+#!   MAX_NUM_UPGRADE_PROCEDURE_ROOTS * ACCOUNT_PROCEDURE_DATA_LENGTH.
+#! - 1020..3064: the upgraded procedures. The current procedures following the authentication
+#!   procedure and the added procedures are merged into this section, so its length is
+#!   (1 + 2 * MAX_NUM_UPGRADE_PROCEDURE_ROOTS) * ACCOUNT_PROCEDURE_DATA_LENGTH.
+@locals(3064)
+pub proc upgrade(code_upgrades_commitment: Commitment, storage_upgrade_commitment: Commitment)
     swapw exec.word::testz assert.err=ERR_ACCOUNT_UPGRADE_STORAGE_UPGRADES_UNSUPPORTED swapw
-    # => [NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
+    # => [CODE_UPGRADES_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
 
     # a new account's code is already part of its creation, so upgrading it is meaningless
     exec.memory::is_new_account assertz.err=ERR_ACCOUNT_UPGRADE_NOT_ALLOWED_FOR_NEW_ACCOUNT
-    # => [NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
+    # => [CODE_UPGRADES_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
 
     # the authentication procedure authenticates the upgrade, so it cannot initialize one
     exec.memory::is_epilogue_auth_in_progress
     assertz.err=ERR_ACCOUNT_UPGRADE_NOT_ALLOWED_IN_AUTH_PROCEDURE
-    # => [NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
+    # => [CODE_UPGRADES_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
 
     exec.memory::has_code_upgrade assertz.err=ERR_ACCOUNT_UPGRADE_CODE_ALREADY_SET
-    # => [NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
+    # => [CODE_UPGRADES_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
 
-    # store the empty word if the new code is the current code, so that the upgrade is a no-op
-    dupw exec.memory::get_account_code_commitment exec.word::eq
-    # => [is_current_code, NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
-
-    padw movup.4
-    # => [is_current_code, EMPTY_WORD, NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
-
-    # If is_current_code EMPTY_WORD remains.
-    # If !is_current_code NEW_CODE_COMMITMENT remains.
-    cdropw
-    # => [NEW_CODE_COMMITMENT', STORAGE_UPGRADE_COMMITMENT]
-
-    # a no-op upgrade has no new code to load and validate
+    # an empty commitment is a no-op, so there are no procedure roots to load
     exec.word::testz not
-    # => [has_code_upgrade, NEW_CODE_COMMITMENT', STORAGE_UPGRADE_COMMITMENT]
+    # => [has_code_upgrades, CODE_UPGRADES_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
 
     if.true
-        # let the host provide the procedures of the new code in the advice map
+        # let the host provide the procedure roots of the upgrade in the advice map
         emit.ACCOUNT_BEFORE_CODE_UPGRADE_EVENT
-        # => [NEW_CODE_COMMITMENT', STORAGE_UPGRADE_COMMITMENT]
+        # => [CODE_UPGRADES_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
 
-        dupw locaddr.UPGRADE_CODE_SECTION_LOC exec.save_account_procedure_data
-        # => [NEW_CODE_COMMITMENT', STORAGE_UPGRADE_COMMITMENT]
+        locaddr.UPGRADE_REMOVED_ROOTS_LOC exec.load_code_upgrade
+        # => [removed_roots_end_ptr, STORAGE_UPGRADE_COMMITMENT]
 
-        locaddr.UPGRADE_CODE_SECTION_LOC exec.validate_procedures
-        # => [NEW_CODE_COMMITMENT', STORAGE_UPGRADE_COMMITMENT]
+        locaddr.UPGRADE_REMOVED_ROOTS_LOC locaddr.UPGRADE_PROCEDURES_LOC
+        # => [procedures_ptr, removed_roots_ptr, removed_roots_end_ptr, STORAGE_UPGRADE_COMMITMENT]
+
+        exec.compute_upgraded_code_commitment
+        # => [NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
+
+        # store the empty word if the upgraded code is the current code, so that the upgrade is a
+        # no-op
+        dupw exec.memory::get_account_code_commitment exec.word::eq
+        # => [is_current_code, NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
+
+        padw movup.4
+        # => [is_current_code, EMPTY_WORD, NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
+
+        # If is_current_code EMPTY_WORD remains.
+        # If !is_current_code NEW_CODE_COMMITMENT remains.
+        cdropw
     end
     # => [NEW_CODE_COMMITMENT', STORAGE_UPGRADE_COMMITMENT]
 
@@ -2399,4 +2450,347 @@ proc create_id_key(account_id: AccountId) -> Commitment
     push.0.0
     # => [0, 0, account_id_suffix, account_id_prefix]
     # => [ACCOUNT_ID_KEY]
+end
+
+#! Loads the procedure roots of an account code upgrade from the advice map and verifies them
+#! against CODE_UPGRADES_COMMITMENT.
+#!
+#! The removed procedure roots are written to removed_roots_ptr. The added procedure roots and the
+#! new authentication procedure root are written to the code upgrade section of the kernel memory.
+#!
+#! Inputs:
+#!   Operand stack: [removed_roots_ptr, CODE_UPGRADES_COMMITMENT]
+#!   Advice map: {
+#!     CODE_UPGRADES_COMMITMENT: [
+#!       num_removed_roots, [REMOVED_ROOT*], num_added_roots, [ADDED_ROOT*], NEW_AUTH_ROOT
+#!     ],
+#!   }
+#! Outputs:
+#!   Operand stack: [removed_roots_end_ptr]
+#!
+#! Where:
+#! - removed_roots_ptr is the memory address at which the removed procedure roots are written.
+#! - removed_roots_end_ptr is the memory address immediately after the removed procedure roots.
+#! - the other inputs are described in `upgrade`.
+#!
+#! Panics if:
+#! - the upgrade removes or adds more than MAX_NUM_UPGRADE_PROCEDURE_ROOTS procedures.
+#! - the removed or added roots are not sorted and unique.
+#! - the procedure roots do not match CODE_UPGRADES_COMMITMENT.
+proc load_code_upgrade(
+    removed_roots_ptr: ptr<AccountProcedureRoot>,
+    code_upgrades_commitment: Commitment
+) -> ptr<AccountProcedureRoot>
+    movdn.4 adv.push_mapval movup.4
+    # OS => [removed_roots_ptr, CODE_UPGRADES_COMMITMENT]
+    # AS => [num_removed_roots, [REMOVED_ROOT*], num_added_roots, [ADDED_ROOT*], NEW_AUTH_ROOT]
+
+    exec.pipe_upgrade_procedure_roots
+    # OS => [REMOVED_ROOTS_COMMITMENT, removed_roots_end_ptr, CODE_UPGRADES_COMMITMENT]
+    # AS => [num_added_roots, [ADDED_ROOT*], NEW_AUTH_ROOT]
+
+    exec.memory::get_code_upgrade_added_roots_ptr exec.pipe_upgrade_procedure_roots
+    # OS => [ADDED_ROOTS_COMMITMENT, added_roots_end_ptr, REMOVED_ROOTS_COMMITMENT,
+    #        removed_roots_end_ptr, CODE_UPGRADES_COMMITMENT]
+    # AS => [NEW_AUTH_ROOT]
+
+    # num_added_roots = (added_roots_end_ptr - added_roots_ptr) / ACCOUNT_PROCEDURE_DATA_LENGTH
+    movup.4 exec.memory::get_code_upgrade_added_roots_ptr sub div.ACCOUNT_PROCEDURE_DATA_LENGTH
+    exec.memory::set_code_upgrade_num_added_roots
+    # OS => [ADDED_ROOTS_COMMITMENT, REMOVED_ROOTS_COMMITMENT, removed_roots_end_ptr,
+    #        CODE_UPGRADES_COMMITMENT]
+    # AS => [NEW_AUTH_ROOT]
+
+    padw adv_loadw dupw exec.memory::set_code_upgrade_new_auth_root
+    # OS => [NEW_AUTH_ROOT, ADDED_ROOTS_COMMITMENT, REMOVED_ROOTS_COMMITMENT,
+    #        removed_roots_end_ptr, CODE_UPGRADES_COMMITMENT]
+    # AS => []
+
+    swapw.2 exec.hash_code_upgrade
+    # => [COMPUTED_CODE_UPGRADES_COMMITMENT, removed_roots_end_ptr, CODE_UPGRADES_COMMITMENT]
+
+    movup.4 movdn.8
+    # => [COMPUTED_CODE_UPGRADES_COMMITMENT, CODE_UPGRADES_COMMITMENT, removed_roots_end_ptr]
+
+    assert_eqw.err=ERR_ACCOUNT_UPGRADE_COMMITMENT_MISMATCH
+    # => [removed_roots_end_ptr]
+end
+
+#! Writes a list of procedure roots of an account code upgrade from the advice stack to memory and
+#! returns its commitment.
+#!
+#! Inputs:
+#!   Operand stack: [write_ptr]
+#!   Advice stack: [num_roots, [PROC_ROOT*]]
+#! Outputs:
+#!   Operand stack: [ROOTS_COMMITMENT, end_ptr]
+#!
+#! Where:
+#! - write_ptr is the memory address at which the roots are written.
+#! - num_roots is the number of roots in the list.
+#! - ROOTS_COMMITMENT is the commitment to the list, see
+#!   `protocol_mem::pipe_strictly_sorted_words_to_memory`.
+#! - end_ptr is the memory address immediately after the written roots.
+#!
+#! Panics if:
+#! - num_roots exceeds MAX_NUM_UPGRADE_PROCEDURE_ROOTS.
+#! - the roots are not sorted and unique.
+proc pipe_upgrade_procedure_roots(
+    write_ptr: ptr<AccountProcedureRoot>
+) -> (Commitment, ptr<AccountProcedureRoot>)
+    adv_push u32assert.err=ERR_ACCOUNT_UPGRADE_TOO_MANY_PROCEDURE_ROOTS
+    # => [num_roots, write_ptr]
+
+    dup u32lte.MAX_NUM_UPGRADE_PROCEDURE_ROOTS
+    assert.err=ERR_ACCOUNT_UPGRADE_TOO_MANY_PROCEDURE_ROOTS
+    # => [num_roots, write_ptr]
+
+    exec.protocol_mem::pipe_strictly_sorted_words_to_memory
+    # => [ROOTS_COMMITMENT, end_ptr]
+end
+
+#! Computes the commitment to an account code upgrade.
+#!
+#! Inputs:  [REMOVED_ROOTS_COMMITMENT, ADDED_ROOTS_COMMITMENT, NEW_AUTH_ROOT]
+#! Outputs: [CODE_UPGRADES_COMMITMENT]
+#!
+#! Where:
+#! - REMOVED_ROOTS_COMMITMENT is the commitment to the removed procedure roots.
+#! - ADDED_ROOTS_COMMITMENT is the commitment to the added procedure roots.
+#! - NEW_AUTH_ROOT is the root of the new authentication procedure, or the empty word.
+#! - CODE_UPGRADES_COMMITMENT is the hash of the inputs in the account code upgrades commitment
+#!   domain.
+proc hash_code_upgrade(
+    removed_roots_commitment: Commitment,
+    added_roots_commitment: Commitment,
+    new_auth_root: AccountProcedureRoot
+) -> Commitment
+    push.CODE_UPGRADES_COMMITMENT_NUM_ELEMENTS push.ACCOUNT_CODE_UPGRADES_COMMITMENT_DOMAIN
+    exec.eidos::init_chaining_word_in_domain
+    # => [CHAINING_WORD, REMOVED_ROOTS_COMMITMENT, ADDED_ROOTS_COMMITMENT, NEW_AUTH_ROOT]
+
+    movdnw.2 exec.eidos::compress
+    # => [BLOCK_LO, BLOCK_HI, CHAINING_WORD', NEW_AUTH_ROOT]
+
+    # the final block consists of NEW_AUTH_ROOT and zero padding
+    dropw dropw swapw padw swapw
+    # => [NEW_AUTH_ROOT, EMPTY_WORD, CHAINING_WORD']
+
+    exec.eidos::compress exec.eidos::digest
+    # => [CODE_UPGRADES_COMMITMENT]
+end
+
+#! Computes the procedures of the native account code after the loaded code upgrade and returns
+#! their commitment.
+#!
+#! The procedures are written to procedures_ptr. The authentication procedure is the new one of the
+#! upgrade, or the current one if the upgrade keeps it. The other procedures are the union of the
+#! current procedures that the upgrade does not remove and the procedures it adds, merged in
+#! ascending order in one pass over the sorted lists.
+#!
+#! Inputs:  [procedures_ptr, removed_roots_ptr, removed_roots_end_ptr]
+#! Outputs: [NEW_CODE_COMMITMENT]
+#!
+#! Where:
+#! - procedures_ptr is the memory address at which the upgraded procedures are written.
+#! - removed_roots_{ptr,end_ptr} are the memory addresses at which the removed procedure roots
+#!   begin and end.
+#! - NEW_CODE_COMMITMENT is the commitment to the upgraded procedures.
+#!
+#! Panics if:
+#! - a removed procedure is not a current procedure following the authentication procedure.
+#! - an added procedure is already a current procedure following the authentication procedure.
+#! - the number of upgraded procedures is less than 2 or more than 256.
+#! - the root of the upgraded authentication procedure appears among the other upgraded procedures.
+proc compute_upgraded_code_commitment(
+    procedures_ptr: ptr<AccountProcedureRoot>,
+    removed_roots_ptr: ptr<AccountProcedureRoot>,
+    removed_roots_end_ptr: ptr<AccountProcedureRoot>
+) -> Commitment
+    # write the authentication procedure
+    # ---------------------------------------------------------------------------------------------
+
+    push.0 exec.memory::get_account_procedure_ptr padw movup.4 mem_loadw_le
+    # => [CURRENT_AUTH_ROOT, procedures_ptr, removed_roots_ptr, removed_roots_end_ptr]
+
+    exec.memory::get_code_upgrade_new_auth_root exec.word::testz not
+    # => [replaces_auth, NEW_AUTH_ROOT, CURRENT_AUTH_ROOT, procedures_ptr, removed_roots_ptr,
+    #     removed_roots_end_ptr]
+
+    # If replaces_auth NEW_AUTH_ROOT remains.
+    # If !replaces_auth CURRENT_AUTH_ROOT remains.
+    cdropw
+    # => [AUTH_ROOT, procedures_ptr, removed_roots_ptr, removed_roots_end_ptr]
+
+    dup.4 mem_storew_le dropw
+    # => [procedures_ptr, removed_roots_ptr, removed_roots_end_ptr]
+
+    # merge the other procedures
+    # ---------------------------------------------------------------------------------------------
+
+    dup add.ACCOUNT_PROCEDURE_DATA_LENGTH movdn.3 movdn.3
+    # => [removed_ptr, removed_roots_end_ptr, out_ptr, procedures_ptr]
+
+    exec.memory::get_code_upgrade_num_added_roots mul.ACCOUNT_PROCEDURE_DATA_LENGTH
+    exec.memory::get_code_upgrade_added_roots_ptr add movdn.3
+    # => [removed_ptr, removed_roots_end_ptr, out_ptr, added_roots_end_ptr, procedures_ptr]
+
+    exec.memory::get_num_account_procedures exec.memory::get_account_procedure_ptr movdn.3
+    # => [removed_ptr, removed_roots_end_ptr, out_ptr, current_end_ptr, added_roots_end_ptr,
+    #     procedures_ptr]
+
+    exec.memory::get_code_upgrade_added_roots_ptr movdn.3
+    push.1 exec.memory::get_account_procedure_ptr
+    # => [current_ptr, removed_ptr, removed_roots_end_ptr, out_ptr, added_ptr, current_end_ptr,
+    #     added_roots_end_ptr, procedures_ptr]
+
+    # while both the current and the added procedures have roots left, take the lower root
+    dup dup.6 neq dup.5 dup.8 neq and
+    # => [has_both, current_ptr, removed_ptr, removed_roots_end_ptr, out_ptr, added_ptr,
+    #     current_end_ptr, added_roots_end_ptr, procedures_ptr]
+
+    while.true
+        padw dup.4 mem_loadw_le padw dup.12 mem_loadw_le
+        # => [ADDED_ROOT, CURRENT_ROOT, current_ptr, removed_ptr, removed_roots_end_ptr, out_ptr,
+        #     added_ptr, current_end_ptr, added_roots_end_ptr, procedures_ptr]
+
+        # the roots of both lists are unique, so equal roots are the only possible duplicates
+        dupw.1 dupw.1 exec.word::eq assertz.err=ERR_ACCOUNT_UPGRADE_ADDED_PROC_ALREADY_IN_CODE
+        # => [ADDED_ROOT, CURRENT_ROOT, current_ptr, removed_ptr, removed_roots_end_ptr, out_ptr,
+        #     added_ptr, current_end_ptr, added_roots_end_ptr, procedures_ptr]
+
+        exec.word::lt
+        # => [is_current_lower, current_ptr, removed_ptr, removed_roots_end_ptr, out_ptr,
+        #     added_ptr, current_end_ptr, added_roots_end_ptr, procedures_ptr]
+
+        if.true
+            exec.take_current_procedure
+        else
+            padw dup.8 mem_loadw_le dup.7 mem_storew_le dropw
+            # => [current_ptr, removed_ptr, removed_roots_end_ptr, out_ptr, added_ptr, ...]
+
+            movup.3 add.ACCOUNT_PROCEDURE_DATA_LENGTH movdn.3
+            movup.4 add.ACCOUNT_PROCEDURE_DATA_LENGTH movdn.4
+        end
+        # => [current_ptr', removed_ptr', removed_roots_end_ptr, out_ptr', added_ptr',
+        #     current_end_ptr, added_roots_end_ptr, procedures_ptr]
+
+        dup dup.6 neq dup.5 dup.8 neq and
+        # => [has_both, current_ptr', removed_ptr', removed_roots_end_ptr, out_ptr', added_ptr',
+        #     current_end_ptr, added_roots_end_ptr, procedures_ptr]
+    end
+    # => [current_ptr, removed_ptr, removed_roots_end_ptr, out_ptr, added_ptr, current_end_ptr,
+    #     added_roots_end_ptr, procedures_ptr]
+
+    # take the remaining current procedures
+    dup dup.6 neq
+    # => [has_current, current_ptr, removed_ptr, removed_roots_end_ptr, out_ptr, added_ptr,
+    #     current_end_ptr, added_roots_end_ptr, procedures_ptr]
+
+    while.true
+        exec.take_current_procedure
+        # => [current_ptr', removed_ptr', removed_roots_end_ptr, out_ptr', added_ptr,
+        #     current_end_ptr, added_roots_end_ptr, procedures_ptr]
+
+        dup dup.6 neq
+        # => [has_current, current_ptr', removed_ptr', removed_roots_end_ptr, out_ptr', added_ptr,
+        #     current_end_ptr, added_roots_end_ptr, procedures_ptr]
+    end
+    # => [current_end_ptr, removed_ptr, removed_roots_end_ptr, out_ptr, added_ptr, current_end_ptr,
+    #     added_roots_end_ptr, procedures_ptr]
+
+    # the removed roots are sorted like the current procedures, so the removed pointer reached the
+    # end of the removed roots only if every removed root matched a current procedure
+    drop assert_eq.err=ERR_ACCOUNT_UPGRADE_REMOVED_PROC_NOT_IN_CODE
+    # => [out_ptr, added_ptr, current_end_ptr, added_roots_end_ptr, procedures_ptr]
+
+    # copy the remaining added procedures
+    movup.2 drop movup.2 dup.2 sub div.ACCOUNT_PROCEDURE_DATA_LENGTH
+    # => [num_remaining_added, out_ptr, added_ptr, procedures_ptr]
+
+    dup mul.ACCOUNT_PROCEDURE_DATA_LENGTH dup.2 add movdn.4
+    # => [num_remaining_added, out_ptr, added_ptr, procedures_ptr, procedures_end_ptr]
+
+    movup.2 swap exec.mem::memcopy_words
+    # => [procedures_ptr, procedures_end_ptr]
+
+    # validate and hash the upgraded procedures
+    # ---------------------------------------------------------------------------------------------
+
+    dup.1 dup.1 sub div.ACCOUNT_PROCEDURE_DATA_LENGTH
+    # => [num_procs, procedures_ptr, procedures_end_ptr]
+
+    dup u32gte.MIN_NUM_PROCEDURES assert.err=ERR_ACCOUNT_NOT_ENOUGH_PROCEDURES
+    u32lte.MAX_NUM_PROCEDURES assert.err=ERR_ACCOUNT_TOO_MANY_PROCEDURES
+    # => [procedures_ptr, procedures_end_ptr]
+
+    # the other procedures are sorted, so the authentication procedure is searched among them
+    padw dup.4 mem_loadw_le
+    # => [AUTH_ROOT, procedures_ptr, procedures_end_ptr]
+
+    dup.5 dup.5 add.ACCOUNT_PROCEDURE_DATA_LENGTH movdn.5 movdn.5
+    # => [AUTH_ROOT, other_procedures_ptr, procedures_end_ptr, procedures_ptr, procedures_end_ptr]
+
+    exec.sorted_array::find_word
+    # => [is_auth_proc_dup, auth_proc_dup_ptr, other_procedures_ptr, procedures_end_ptr,
+    #     procedures_ptr, procedures_end_ptr]
+
+    assertz.err=ERR_ACCOUNT_AUTH_PROCEDURE_MUST_NOT_BE_DUPLICATED drop drop drop
+    # => [procedures_ptr, procedures_end_ptr]
+
+    exec.eidos::hash_words
+    # => [NEW_CODE_COMMITMENT]
+end
+
+#! Takes the next current procedure of a code upgrade merge: the procedure is skipped if it is the
+#! next removed procedure, and written to out_ptr otherwise.
+#!
+#! The removed roots are sorted like the current procedures, so the next removed root is the only
+#! one that can match the current procedure.
+#!
+#! Inputs:  [current_ptr, removed_ptr, removed_roots_end_ptr, out_ptr]
+#! Outputs: [current_ptr', removed_ptr', removed_roots_end_ptr, out_ptr']
+#!
+#! Where:
+#! - current_ptr is the memory address of the current procedure, which is advanced by one root.
+#! - removed_ptr is the memory address of the next removed root, which is advanced by one root if
+#!   it matches the current procedure.
+#! - removed_roots_end_ptr is the memory address immediately after the removed roots.
+#! - out_ptr is the memory address at which the next upgraded procedure is written, which is
+#!   advanced by one root if the current procedure is written.
+proc take_current_procedure(
+    current_ptr: ptr<AccountProcedureRoot>,
+    removed_ptr: ptr<AccountProcedureRoot>,
+    removed_roots_end_ptr: ptr<AccountProcedureRoot>,
+    out_ptr: ptr<AccountProcedureRoot>
+) -> (
+    ptr<AccountProcedureRoot>,
+    ptr<AccountProcedureRoot>,
+    ptr<AccountProcedureRoot>,
+    ptr<AccountProcedureRoot>
+)
+    padw dup.4 mem_loadw_le
+    # => [CURRENT_ROOT, current_ptr, removed_ptr, removed_roots_end_ptr, out_ptr]
+
+    dup.6 dup.6 neq
+    # => [has_removed, CURRENT_ROOT, current_ptr, removed_ptr, removed_roots_end_ptr, out_ptr]
+
+    if.true
+        padw dup.9 mem_loadw_le dupw.1 exec.word::eq
+    else
+        push.0
+    end
+    # => [is_removed, CURRENT_ROOT, current_ptr, removed_ptr, removed_roots_end_ptr, out_ptr]
+
+    if.true
+        dropw swap add.ACCOUNT_PROCEDURE_DATA_LENGTH swap
+        # => [current_ptr, removed_ptr', removed_roots_end_ptr, out_ptr]
+    else
+        dup.7 mem_storew_le dropw
+        movup.3 add.ACCOUNT_PROCEDURE_DATA_LENGTH movdn.3
+        # => [current_ptr, removed_ptr, removed_roots_end_ptr, out_ptr']
+    end
+
+    add.ACCOUNT_PROCEDURE_DATA_LENGTH
+    # => [current_ptr', removed_ptr', removed_roots_end_ptr, out_ptr']
 end

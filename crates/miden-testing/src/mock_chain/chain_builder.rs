@@ -132,6 +132,7 @@ pub struct MockChainBuilder {
     notes: Vec<RawOutputNote>,
     rng: EidosRandomCoin,
     validator_signing_keys: Option<Vec<SigningKey>>,
+    registered_code: Vec<Arc<MastForest>>,
     // Fee parameters.
     fee_faucet_id: AccountId,
     verification_base_fee: u32,
@@ -159,6 +160,7 @@ impl MockChainBuilder {
             notes: Vec::new(),
             rng: EidosRandomCoin::new(Default::default()),
             validator_signing_keys: None,
+            registered_code: Vec::new(),
             fee_faucet_id,
             verification_base_fee: 0,
         }
@@ -271,7 +273,7 @@ impl MockChainBuilder {
         let chain_commitment = Blockchain::new().commitment();
         let account_root = account_tree.root();
         let nullifier_root = NullifierTree::<Smt>::default().root();
-        let code_registry = default_code_registry()?;
+        let code_registry = genesis_code_registry(&self.registered_code)?;
         let code_tree = CodeTree::with_entries(code_registry.procedure_roots())
             .context("failed to create genesis code tree")?;
         let note_root = note_tree.root();
@@ -791,6 +793,15 @@ impl MockChainBuilder {
         Ok(())
     }
 
+    // CODE ADD METHODS
+    // ----------------------------------------------------------------------------------------
+
+    /// Adds `mast_forest` to the code that the initial chain state registers, in addition to the
+    /// default libraries.
+    pub fn add_registered_code(&mut self, mast_forest: Arc<MastForest>) {
+        self.registered_code.push(mast_forest);
+    }
+
     // NOTE ADD METHODS
     // ----------------------------------------------------------------------------------------
 
@@ -1004,6 +1015,22 @@ static GENESIS_CODE_REGISTRY: LazyLock<Result<CodeRegistry, MastForestError>> =
 
         Ok(CodeRegistry::new(Arc::new(mast)))
     });
+
+/// Returns the genesis code registry, which contains the default libraries and `registered_code`.
+fn genesis_code_registry(registered_code: &[Arc<MastForest>]) -> anyhow::Result<CodeRegistry> {
+    let default_registry = default_code_registry()?;
+    if registered_code.is_empty() {
+        return Ok(default_registry);
+    }
+
+    let (mast, _) = MastForest::merge(
+        core::iter::once(default_registry.mast().as_ref())
+            .chain(registered_code.iter().map(AsRef::as_ref)),
+    )
+    .context("failed to merge the registered code")?;
+
+    Ok(CodeRegistry::new(Arc::new(mast)))
+}
 
 /// Returns the code registry with the default libraries that other code can reference.
 ///

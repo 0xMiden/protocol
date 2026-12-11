@@ -53,7 +53,9 @@ message AccountCode {
 }
 
 message AccountCodeUpgrade {
-  AccountCode code = 1;
+  repeated primitives.Word removed_procedures = 1;
+  repeated primitives.Word added_procedures = 2;
+  optional primitives.Word new_auth_procedure = 3;
 }
 
 message StorageSlotId {

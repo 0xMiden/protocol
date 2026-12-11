@@ -333,6 +333,18 @@ pub const CODE_UPGRADE_COMMITMENT_PTR = 532744
 # The memory address at which the native account storage upgrade commitment is stored.
 pub const STORAGE_UPGRADE_COMMITMENT_PTR = 532748
 
+# The memory address at which the root of the new authentication procedure of the native account
+# code upgrade is stored, or the empty word if the upgrade keeps the authentication procedure.
+const CODE_UPGRADE_NEW_AUTH_ROOT_PTR = 532752
+
+# The memory address at which the number of procedure roots that the native account code upgrade
+# adds is stored.
+const CODE_UPGRADE_NUM_ADDED_ROOTS_PTR = 532756
+
+# The memory address at which the procedure roots that the native account code upgrade adds begin.
+# The roots are sorted in ascending order and occupy up to 255 words.
+const CODE_UPGRADE_ADDED_ROOTS_PTR = 532760
+
 # INPUT NOTES DATA
 # -------------------------------------------------------------------------------------------------
 
@@ -1605,6 +1617,64 @@ end
 #! - STORAGE_UPGRADE_COMMITMENT is the commitment to the account storage upgrade.
 pub proc set_storage_upgrade_commitment(storage_upgrade_commitment: Commitment)
     mem_storew_le.STORAGE_UPGRADE_COMMITMENT_PTR dropw
+end
+
+#! Returns the root of the new authentication procedure of the native account code upgrade.
+#!
+#! Inputs:  []
+#! Outputs: [NEW_AUTH_ROOT]
+#!
+#! Where:
+#! - NEW_AUTH_ROOT is the root of the new authentication procedure, or the empty word if the code
+#!   upgrade keeps the authentication procedure.
+pub proc get_code_upgrade_new_auth_root() -> AccountProcedureRoot
+    padw mem_loadw_le.CODE_UPGRADE_NEW_AUTH_ROOT_PTR
+end
+
+#! Sets the root of the new authentication procedure of the native account code upgrade.
+#!
+#! Inputs:  [NEW_AUTH_ROOT]
+#! Outputs: []
+#!
+#! Where:
+#! - NEW_AUTH_ROOT is the root of the new authentication procedure, or the empty word if the code
+#!   upgrade keeps the authentication procedure.
+pub proc set_code_upgrade_new_auth_root(new_auth_root: AccountProcedureRoot)
+    mem_storew_le.CODE_UPGRADE_NEW_AUTH_ROOT_PTR dropw
+end
+
+#! Returns the number of procedure roots that the native account code upgrade adds.
+#!
+#! Inputs:  []
+#! Outputs: [num_added_roots]
+#!
+#! Where:
+#! - num_added_roots is the number of procedure roots that the code upgrade adds.
+pub proc get_code_upgrade_num_added_roots() -> u16
+    mem_load.CODE_UPGRADE_NUM_ADDED_ROOTS_PTR
+end
+
+#! Sets the number of procedure roots that the native account code upgrade adds.
+#!
+#! Inputs:  [num_added_roots]
+#! Outputs: []
+#!
+#! Where:
+#! - num_added_roots is the number of procedure roots that the code upgrade adds.
+pub proc set_code_upgrade_num_added_roots(num_added_roots: u16)
+    mem_store.CODE_UPGRADE_NUM_ADDED_ROOTS_PTR
+end
+
+#! Returns the memory address at which the procedure roots that the native account code upgrade
+#! adds begin.
+#!
+#! Inputs:  []
+#! Outputs: [added_roots_ptr]
+#!
+#! Where:
+#! - added_roots_ptr is the memory address of the first added procedure root.
+pub proc get_code_upgrade_added_roots_ptr() -> ptr<AccountProcedureRoot>
+    push.CODE_UPGRADE_ADDED_ROOTS_PTR
 end
 
 #! Sets the dirty flag for the native account storage commitment.

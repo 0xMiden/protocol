@@ -40,7 +40,19 @@ impl From<AccountCode> for proto::account::AccountCode {
 
 impl From<&AccountCodeUpgrade> for proto::account::AccountCodeUpgrade {
     fn from(upgrade: &AccountCodeUpgrade) -> Self {
-        Self { code: Some(upgrade.code().into()) }
+        Self {
+            removed_procedures: upgrade
+                .removed_procedures()
+                .iter()
+                .map(|root| Word::from(*root).into())
+                .collect(),
+            added_procedures: upgrade
+                .added_procedures()
+                .iter()
+                .map(|root| Word::from(*root).into())
+                .collect(),
+            new_auth_procedure: upgrade.new_auth_procedure().map(|root| Word::from(root).into()),
+        }
     }
 }
 

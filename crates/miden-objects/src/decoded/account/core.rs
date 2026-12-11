@@ -47,7 +47,16 @@ impl Verify for AccountCodeUpgrade {
     type Verified = miden_protocol::account::AccountCodeUpgrade;
     type Error = VerificationError;
     fn verify(self) -> Result<Self::Verified, Self::Error> {
-        Ok(Self::Verified::new(self.code.verify()?))
+        use miden_protocol::account::AccountProcedureRoot;
+
+        Ok(Self::Verified::new(
+            self.removed_procedures
+                .map(AccountProcedureRoot::from_raw)
+                .into_iter()
+                .collect(),
+            self.added_procedures.map(AccountProcedureRoot::from_raw).into_iter().collect(),
+            self.new_auth_procedure.into_inner().map(AccountProcedureRoot::from_raw),
+        )?)
     }
 }
 
