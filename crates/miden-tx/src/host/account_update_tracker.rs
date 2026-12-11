@@ -96,16 +96,28 @@ impl AccountUpdateTracker {
                     .apply_upgrade(code_upgrade, procedure_forests)
                     .map_err(TransactionKernelError::AccountCodeUpgradeFailed)?;
                 if upgraded_code.commitment() != code.commitment() {
-                    self.code = AccountCodeState::Upgraded(upgraded_code);
+                    self.code = AccountCodeState::Upgraded {
+                        code: upgraded_code,
+                        code_upgrade: code_upgrade.clone(),
+                    };
                 }
                 Ok(())
             },
             AccountCodeState::New(_) => {
                 Err(TransactionKernelError::AccountCodeUpgradeNotAllowedForNewAccount)
             },
-            AccountCodeState::Upgraded(_) => {
+            AccountCodeState::Upgraded { .. } => {
                 Err(TransactionKernelError::other("account code upgrade was already initialized"))
             },
+        }
+    }
+
+    /// Returns the upgraded code and the code upgrade that results in it, or `None` if the
+    /// transaction does not upgrade the code.
+    pub(crate) fn code_upgrade(&self) -> Option<(&AccountCode, &AccountCodeUpgrade)> {
+        match &self.code {
+            AccountCodeState::Upgraded { code, code_upgrade } => Some((code, code_upgrade)),
+            AccountCodeState::Unchanged(_) | AccountCodeState::New(_) => None,
         }
     }
 
@@ -220,8 +232,12 @@ enum AccountCodeState {
     Unchanged(AccountCode),
     /// The code of a new account, which the transaction creates.
     New(AccountCode),
-    /// The upgraded code of an existing account, which the transaction applies.
-    Upgraded(AccountCode),
+    /// The upgraded code of an existing account, which the transaction applies, and the code
+    /// upgrade that results in it.
+    Upgraded {
+        code: AccountCode,
+        code_upgrade: AccountCodeUpgrade,
+    },
 }
 
 impl AccountCodeState {
@@ -229,9 +245,7 @@ impl AccountCodeState {
     fn into_option_code(self) -> Option<AccountCode> {
         match self {
             AccountCodeState::Unchanged(_) => None,
-            AccountCodeState::New(account_code) | AccountCodeState::Upgraded(account_code) => {
-                Some(account_code)
-            },
+            AccountCodeState::New(code) | AccountCodeState::Upgraded { code, .. } => Some(code),
         }
     }
 }

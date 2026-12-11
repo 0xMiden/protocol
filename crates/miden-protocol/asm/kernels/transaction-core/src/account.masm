@@ -153,11 +153,8 @@ const MAX_NUM_UPGRADE_PROCEDURE_ROOTS = MAX_NUM_PROCEDURES - 1
 # The local memory offset at which account::upgrade loads the removed procedure roots.
 const UPGRADE_REMOVED_ROOTS_LOC = 0
 
-# The local memory offset at which account::upgrade loads the added procedure roots.
-const UPGRADE_ADDED_ROOTS_LOC = MAX_NUM_UPGRADE_PROCEDURE_ROOTS * ACCOUNT_PROCEDURE_DATA_LENGTH
-
 # The local memory offset at which account::upgrade writes the upgraded procedures.
-const UPGRADE_PROCEDURES_LOC = 2 * UPGRADE_ADDED_ROOTS_LOC
+const UPGRADE_PROCEDURES_LOC = MAX_NUM_UPGRADE_PROCEDURE_ROOTS * ACCOUNT_PROCEDURE_DATA_LENGTH
 
 # The number of field elements it takes to store one account storage slot.
 const ACCOUNT_STORAGE_SLOT_DATA_LENGTH = 8
@@ -975,7 +972,8 @@ end
 #! the upgrade.
 #!
 #! The procedure roots of the upgrade are loaded from the advice map, which the host also reads in
-#! response to the event emitted before they are loaded.
+#! response to the event emitted before they are loaded. The added procedure roots and the new
+#! authentication procedure root are kept in the code upgrade section of the kernel memory.
 #!
 #! An empty CODE_UPGRADES_COMMITMENT is a no-op, and so is an upgrade that results in the current
 #! code.
@@ -1017,11 +1015,10 @@ end
 #! Locals:
 #! - 0..1020: the removed procedure roots, whose length is
 #!   MAX_NUM_UPGRADE_PROCEDURE_ROOTS * ACCOUNT_PROCEDURE_DATA_LENGTH.
-#! - 1020..2040: the added procedure roots, of the same length.
-#! - 2040..4084: the upgraded procedures. The current procedures following the authentication
+#! - 1020..3064: the upgraded procedures. The current procedures following the authentication
 #!   procedure and the added procedures are merged into this section, so its length is
 #!   (1 + 2 * MAX_NUM_UPGRADE_PROCEDURE_ROOTS) * ACCOUNT_PROCEDURE_DATA_LENGTH.
-@locals(4084)
+@locals(3064)
 pub proc upgrade(code_upgrades_commitment: Commitment, storage_upgrade_commitment: Commitment)
     swapw exec.word::testz assert.err=ERR_ACCOUNT_UPGRADE_STORAGE_UPGRADES_UNSUPPORTED swapw
     # => [CODE_UPGRADES_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
@@ -1047,10 +1044,19 @@ pub proc upgrade(code_upgrades_commitment: Commitment, storage_upgrade_commitmen
         emit.ACCOUNT_BEFORE_CODE_UPGRADE_EVENT
         # => [CODE_UPGRADES_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
 
-        locaddr.UPGRADE_ADDED_ROOTS_LOC locaddr.UPGRADE_REMOVED_ROOTS_LOC exec.load_code_upgrade
+        exec.memory::get_code_upgrade_added_roots_ptr locaddr.UPGRADE_REMOVED_ROOTS_LOC
+        exec.load_code_upgrade
         # => [NEW_AUTH_ROOT, removed_roots_end_ptr, added_roots_end_ptr, STORAGE_UPGRADE_COMMITMENT]
 
-        locaddr.UPGRADE_ADDED_ROOTS_LOC movdn.5 locaddr.UPGRADE_REMOVED_ROOTS_LOC movdn.4
+        # keep the new authentication procedure root and the number of added procedure roots in
+        # memory for the code patch
+        dupw exec.memory::set_code_upgrade_new_auth_root
+        dup.5 exec.memory::get_code_upgrade_added_roots_ptr sub div.ACCOUNT_PROCEDURE_DATA_LENGTH
+        exec.memory::set_code_upgrade_num_added_roots
+        # => [NEW_AUTH_ROOT, removed_roots_end_ptr, added_roots_end_ptr, STORAGE_UPGRADE_COMMITMENT]
+
+        exec.memory::get_code_upgrade_added_roots_ptr movdn.5
+        locaddr.UPGRADE_REMOVED_ROOTS_LOC movdn.4
         locaddr.UPGRADE_PROCEDURES_LOC movdn.4
         # => [NEW_AUTH_ROOT, procedures_ptr, removed_roots_ptr, removed_roots_end_ptr,
         #     added_roots_ptr, added_roots_end_ptr, STORAGE_UPGRADE_COMMITMENT]
