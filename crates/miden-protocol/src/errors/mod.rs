@@ -1900,6 +1900,9 @@ pub enum CodePatchError {
     #[error("dependency {0} of code patch is also a created procedure")]
     DependencyIsCreatedProcedure(ProcedureRoot),
 
+    #[error("contained dependency {0} of code patch is not a node of its MAST forest")]
+    ContainedDependencyNotInForest(ProcedureRoot),
+
     #[error("node {0} of the code patch MAST forest is not reachable from a created procedure")]
     UnreachableMastNode(Word),
 

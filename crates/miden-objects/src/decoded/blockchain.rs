@@ -168,7 +168,12 @@ impl Verify for BlockCodePatch {
     type Verified = miden_protocol::block::BlockCodePatch;
     type Error = VerificationError;
     fn verify(self) -> Result<Self::Verified, Self::Error> {
-        Ok(Self::Verified::new(alloc::sync::Arc::new(self.mast.verify()?))?)
+        let contained_dependencies =
+            self.contained_dependencies.map(miden_protocol::code::ProcedureRoot::from_raw);
+        Ok(Self::Verified::new(
+            alloc::sync::Arc::new(self.mast.verify()?),
+            contained_dependencies,
+        )?)
     }
 }
 

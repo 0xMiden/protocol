@@ -70,7 +70,8 @@ impl TransactionCodePatch {
     /// - the advice map of the forest is not empty.
     /// - the serialized forest exceeds [`Self::MAX_SIZE`].
     pub fn new(mast: Arc<MastForest>) -> Result<Self, CodePatchError> {
-        CodePatch::new(mast).map(Self)
+        // A tx's code patch does not contain inlined dependencies.
+        CodePatch::new(mast, []).map(Self)
     }
 
     // PUBLIC ACCESSORS

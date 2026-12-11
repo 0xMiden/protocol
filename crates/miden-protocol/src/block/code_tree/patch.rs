@@ -37,10 +37,13 @@ pub(crate) trait CodePatchKind {
 
 /// The shared implementation of the code patches of all levels.
 ///
-/// See [`TransactionCodePatch`](crate::transaction::TransactionCodePatch) for the invariants.
+/// See [`TransactionCodePatch`](crate::transaction::TransactionCodePatch) for the invariants and
+/// [`BatchCodePatch`](crate::batch::BatchCodePatch) for the contained dependencies of a merged
+/// patch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CodePatch<Kind> {
     mast: Arc<MastForest>,
+    contained_dependencies: BTreeSet<ProcedureRoot>,
     commitment: Word,
     kind: PhantomData<Kind>,
 }
@@ -49,19 +52,29 @@ impl<Kind: CodePatchKind> CodePatch<Kind> {
     // CONSTRUCTORS
     // --------------------------------------------------------------------------------------------
 
-    /// Creates a new [`CodePatch`] from the MAST forest of the created procedures.
+    /// Creates a new [`CodePatch`] from the MAST forest of the created procedures and the
+    /// dependencies whose code the forest contains.
     ///
     /// # Errors
     ///
     /// Returns an error if:
-    /// - the number of procedure roots or external nodes of the forest exceeds
-    ///   [`CodePatchKind::MAX_ROOTS`].
-    /// - a procedure root or an external node digest of the forest is duplicated.
+    /// - the number of procedure roots or dependencies exceeds [`CodePatchKind::MAX_ROOTS`].
+    /// - a procedure root or a dependency is duplicated, e.g. a contained dependency is also an
+    ///   external node of the forest.
     /// - an external node references a procedure root of the forest.
+    /// - a contained dependency is not the digest of a node of the forest.
     /// - a node of the forest is not reachable from a procedure root.
     /// - the advice map of the forest is not empty.
     /// - the serialized forest exceeds [`CodePatchKind::MAX_SIZE`].
-    pub(crate) fn new(mast: Arc<MastForest>) -> Result<Self, CodePatchError> {
+    pub(crate) fn new(
+        mast: Arc<MastForest>,
+        contained_dependencies: impl IntoIterator<Item = ProcedureRoot>,
+    ) -> Result<Self, CodePatchError> {
+        let contained_dependencies: Vec<ProcedureRoot> =
+            contained_dependencies.into_iter().collect();
+
+        // Bound the lists that a kernel commits to. Count before building any set, so an
+        // oversized patch is rejected cheaply.
         let num_created_procedures = mast.procedure_roots().len();
         if num_created_procedures > Kind::MAX_ROOTS {
             return Err(CodePatchError::TooManyCreatedProcedures {
@@ -70,7 +83,7 @@ impl<Kind: CodePatchKind> CodePatch<Kind> {
             });
         }
 
-        let num_dependencies = external_node_digests(&mast).count();
+        let num_dependencies = external_node_digests(&mast).count() + contained_dependencies.len();
         if num_dependencies > Kind::MAX_ROOTS {
             return Err(CodePatchError::TooManyDependencies {
                 count: num_dependencies,
@@ -78,19 +91,49 @@ impl<Kind: CodePatchKind> CodePatch<Kind> {
             });
         }
 
-        let created_procedures = unique_procedure_roots(mast.procedure_digests())
-            .map_err(CodePatchError::DuplicateCreatedProcedure)?;
-        let dependencies = unique_procedure_roots(external_node_digests(&mast))
+        // A kernel commits to strictly sorted lists, so a duplicate would make the commitments of
+        // the patch differ from the kernel's.
+        let created_procedures =
+            unique_procedure_roots(mast.procedure_digests().map(ProcedureRoot::from_raw))
+                .map_err(CodePatchError::DuplicateCreatedProcedure)?;
+        let external_dependencies =
+            unique_procedure_roots(external_node_digests(&mast).map(ProcedureRoot::from_raw))
+                .map_err(CodePatchError::DuplicateDependency)?;
+        let contained_dependencies = unique_procedure_roots(contained_dependencies.into_iter())
             .map_err(CodePatchError::DuplicateDependency)?;
 
-        if let Some(created_dependency) = created_procedures.intersection(&dependencies).next() {
+        // An external node that references a created procedure would register a reference instead
+        // of code. `MastForest::merge` replaces such references with the procedure itself.
+        if let Some(created_dependency) =
+            created_procedures.intersection(&external_dependencies).next()
+        {
             return Err(CodePatchError::DependencyIsCreatedProcedure(*created_dependency));
         }
 
+        // The dependencies are the union of both sets, so an overlap would be a duplicate.
+        if let Some(duplicate_dependency) =
+            contained_dependencies.intersection(&external_dependencies).next()
+        {
+            return Err(CodePatchError::DuplicateDependency(*duplicate_dependency));
+        }
+
+        // A dependency is contained only if a merge replaced its external node with code of the
+        // forest. Any other dependency must be an external node.
+        let node_digests: BTreeSet<Word> = mast.nodes().iter().map(MastNodeExt::digest).collect();
+        if let Some(missing_dependency) = contained_dependencies
+            .iter()
+            .find(|dependency| !node_digests.contains(&dependency.as_word()))
+        {
+            return Err(CodePatchError::ContainedDependencyNotInForest(*missing_dependency));
+        }
+
+        // The commitments do not cover unreachable nodes, so they could add arbitrary data to the
+        // registry.
         if let Some(unreachable_node) = find_unreachable_node(&mast) {
             return Err(CodePatchError::UnreachableMastNode(unreachable_node));
         }
 
+        // The code tree and the registry neither commit to nor store advice.
         if !mast.advice_map().is_empty() {
             return Err(CodePatchError::AdviceMapNotEmpty);
         }
@@ -106,17 +149,15 @@ impl<Kind: CodePatchKind> CodePatch<Kind> {
             });
         }
 
-        Ok(Self::new_unchecked(mast))
+        Ok(Self::new_unchecked(mast, contained_dependencies))
     }
 
     /// Merges the patches of a lower level into one patch, e.g. the patches of the transactions of
     /// a batch.
     ///
-    /// The merge deduplicates code that more than one patch contains. A dependency of one patch is
-    /// not a dependency of the merged patch if another patch contains its code, because
-    /// [`MastForest::merge`] replaces the external node with this code. If the code is a created
-    /// procedure, the patches prove against different code tree roots, and its insertion into the
-    /// code tree is a no-op.
+    /// The merge deduplicates code that more than one patch contains. The dependencies of the
+    /// merged patch are the union of the dependencies of the patches (see
+    /// [`BatchCodePatch`](crate::batch::BatchCodePatch)).
     ///
     /// # Errors
     ///
@@ -125,22 +166,42 @@ impl<Kind: CodePatchKind> CodePatch<Kind> {
     /// - the merged forest is not a valid patch (see [`Self::new`]), e.g. because it exceeds the
     ///   limits or contains two procedures with equal digests that differ in their MAST.
     pub(crate) fn merge<'patch, PatchKind: CodePatchKind + 'patch>(
-        patches: impl IntoIterator<Item = &'patch CodePatch<PatchKind>>,
+        patches: impl IntoIterator<Item = &'patch CodePatch<PatchKind>, IntoIter: Clone>,
     ) -> Result<Self, CodePatchError> {
-        let (mast, _) = MastForest::merge(patches.into_iter().map(|patch| patch.mast.as_ref()))
+        let patches = patches.into_iter();
+        let (mast, _) = MastForest::merge(patches.clone().map(|patch| patch.mast.as_ref()))
             .map_err(CodePatchError::MastForestMerge)?;
 
-        Self::new(Arc::new(mast))
+        // `MastForest::merge` replaces the external node of a dependency with any node of another
+        // patch that has its digest, so the dependency must be kept as a contained dependency.
+        let external_dependencies: BTreeSet<ProcedureRoot> =
+            external_node_digests(&mast).map(ProcedureRoot::from_raw).collect();
+        let contained_dependencies: BTreeSet<ProcedureRoot> = patches
+            .flat_map(|patch| patch.dependencies())
+            .filter(|dependency| !external_dependencies.contains(dependency))
+            .collect();
+
+        Self::new(Arc::new(mast), contained_dependencies)
     }
 
-    /// Creates a new [`CodePatch`] from the MAST forest without validation.
-    fn new_unchecked(mast: Arc<MastForest>) -> Self {
+    /// Creates a new [`CodePatch`] without validation.
+    fn new_unchecked(
+        mast: Arc<MastForest>,
+        contained_dependencies: BTreeSet<ProcedureRoot>,
+    ) -> Self {
+        let dependencies_commitment =
+            compute_dependencies_commitment(&mast, &contained_dependencies);
         let commitment = Hasher::hash_elements_in_domain(
-            Word::words_as_elements(&[mast.interface_commitment(), mast.dependency_commitment()]),
+            Word::words_as_elements(&[mast.interface_commitment(), dependencies_commitment]),
             Kind::COMMITMENT_DOMAIN,
         );
 
-        Self { mast, commitment, kind: PhantomData }
+        Self {
+            mast,
+            contained_dependencies,
+            commitment,
+            kind: PhantomData,
+        }
     }
 
     // PUBLIC ACCESSORS
@@ -156,9 +217,18 @@ impl<Kind: CodePatchKind> CodePatch<Kind> {
         self.mast.procedure_digests().map(ProcedureRoot::from_raw).collect()
     }
 
-    /// Returns the set of dependencies.
+    /// Returns the set of dependencies, i.e. the external nodes of the forest and the contained
+    /// dependencies.
     pub(crate) fn dependencies(&self) -> BTreeSet<ProcedureRoot> {
-        external_node_digests(&self.mast).map(ProcedureRoot::from_raw).collect()
+        external_node_digests(&self.mast)
+            .map(ProcedureRoot::from_raw)
+            .chain(self.contained_dependencies.iter().copied())
+            .collect()
+    }
+
+    /// Returns the set of dependencies whose code the forest contains.
+    pub(crate) fn contained_dependencies(&self) -> &BTreeSet<ProcedureRoot> {
+        &self.contained_dependencies
     }
 
     /// Returns `true` if the patch creates no procedures.
@@ -176,7 +246,7 @@ impl<Kind: CodePatchKind> CodePatch<Kind> {
 
     /// Returns the commitment to the dependencies.
     pub(crate) fn dependencies_commitment(&self) -> Word {
-        self.mast.dependency_commitment()
+        compute_dependencies_commitment(&self.mast, &self.contained_dependencies)
     }
 
     /// Returns the commitment to this patch.
@@ -190,7 +260,7 @@ impl<Kind: CodePatchKind> CodePatch<Kind> {
 
 impl<Kind: CodePatchKind> Default for CodePatch<Kind> {
     fn default() -> Self {
-        Self::new_unchecked(Arc::new(MastForest::new()))
+        Self::new_unchecked(Arc::new(MastForest::new()), BTreeSet::new())
     }
 }
 
@@ -202,12 +272,28 @@ fn external_node_digests(mast: &MastForest) -> impl Iterator<Item = Word> + '_ {
     mast.nodes().iter().filter(|node| node.is_external()).map(|node| node.digest())
 }
 
-/// Returns the set of procedure roots of the digests, or the first duplicated procedure root.
+/// Returns the commitment to the sorted dependencies, i.e. the external nodes of the forest and the
+/// contained dependencies.
+///
+/// Without contained dependencies, it equals the dependency commitment of the forest.
+fn compute_dependencies_commitment(
+    mast: &MastForest,
+    contained_dependencies: &BTreeSet<ProcedureRoot>,
+) -> Word {
+    let mut dependencies: Vec<Word> = external_node_digests(mast)
+        .chain(contained_dependencies.iter().map(ProcedureRoot::as_word))
+        .collect();
+    dependencies.sort();
+
+    Hasher::hash_elements(Word::words_as_elements(&dependencies))
+}
+
+/// Returns the set of the procedure roots, or the first duplicated procedure root.
 fn unique_procedure_roots(
-    digests: impl Iterator<Item = Word>,
+    procedure_roots: impl Iterator<Item = ProcedureRoot>,
 ) -> Result<BTreeSet<ProcedureRoot>, ProcedureRoot> {
     let mut unique_roots = BTreeSet::new();
-    for procedure_root in digests.map(ProcedureRoot::from_raw) {
+    for procedure_root in procedure_roots {
         if !unique_roots.insert(procedure_root) {
             return Err(procedure_root);
         }
@@ -288,6 +374,11 @@ mod tests {
         end
     ";
 
+    /// Returns a patch of the forest without contained dependencies.
+    fn forest_patch(mast: Arc<MastForest>) -> Result<CodePatch, CodePatchError> {
+        CodePatch::new(mast, [])
+    }
+
     fn assemble_forest(source: &str) -> Arc<MastForest> {
         assemble_test_package("test-code-patch", "test::code_patch", source)
             .mast_forest()
@@ -310,7 +401,7 @@ mod tests {
         }
         let mast = MastForest::from_raw_parts(nodes, roots, AdviceMap::default())?;
 
-        Ok(CodePatch::new(Arc::new(mast))?)
+        Ok(forest_patch(Arc::new(mast))?)
     }
 
     /// Returns the sorted digests as a sequence of field elements.
@@ -322,7 +413,7 @@ mod tests {
 
     #[test]
     fn empty_patch_commits_to_empty_lists() -> anyhow::Result<()> {
-        let patch = CodePatch::new(Arc::new(MastForest::new()))?;
+        let patch = forest_patch(Arc::new(MastForest::new()))?;
 
         assert!(patch.is_empty());
         assert_eq!(patch.created_procedures().len(), 0);
@@ -350,7 +441,7 @@ mod tests {
         #[case] expected_dependencies: Vec<Word>,
     ) -> anyhow::Result<()> {
         let mast = assemble_forest(source);
-        let patch = CodePatch::new(mast.clone())?;
+        let patch = forest_patch(mast.clone())?;
 
         let mut expected_created_procedures: Vec<ProcedureRoot> =
             mast.procedure_digests().map(ProcedureRoot::from_raw).collect();
@@ -414,8 +505,8 @@ mod tests {
 
     #[test]
     fn merge_deduplicates_shared_dependency() -> anyhow::Result<()> {
-        let first_patch = CodePatch::new(assemble_forest(LIBRARY_SOURCE))?;
-        let second_patch = CodePatch::new(assemble_forest(&format!(
+        let first_patch = forest_patch(assemble_forest(LIBRARY_SOURCE))?;
+        let second_patch = forest_patch(assemble_forest(&format!(
             "
             pub proc baz
                 push.3 drop
@@ -436,12 +527,12 @@ mod tests {
         Ok(())
     }
 
-    /// A procedure that one patch creates and another one depends on is a created procedure of the
-    /// merged patch. The insertion into the code tree is then a no-op, because the dependency
-    /// proves that the procedure is present.
+    /// A procedure that one patch creates and another one depends on is both a created procedure
+    /// and a dependency of the merged patch. The insertion into the code tree is then a no-op,
+    /// because the dependency proves that the procedure is present.
     #[test]
-    fn merge_makes_dependency_created_procedure() -> anyhow::Result<()> {
-        let creating_patch = CodePatch::new(assemble_forest(
+    fn merge_keeps_dependency_on_created_procedure() -> anyhow::Result<()> {
+        let creating_patch = forest_patch(assemble_forest(
             "
             pub proc foo
                 push.1 drop
@@ -452,7 +543,7 @@ mod tests {
             .created_procedures()
             .pop_first()
             .ok_or_else(|| anyhow::anyhow!("patch should create foo"))?;
-        let depending_patch = CodePatch::new(assemble_forest(&format!(
+        let depending_patch = forest_patch(assemble_forest(&format!(
             "
             pub proc bar
                 call.{foo_root}
@@ -465,10 +556,55 @@ mod tests {
 
         assert!(merged_patch.created_procedures().contains(&foo_root));
         assert_eq!(merged_patch.created_procedures().len(), 2);
-        assert!(merged_patch.dependencies().is_empty());
+        assert_eq!(merged_patch.dependencies(), BTreeSet::from([foo_root]));
+        assert_eq!(merged_patch.contained_dependencies(), &BTreeSet::from([foo_root]));
         assert_eq!(
             CodePatch::merge([&depending_patch, &creating_patch])?.commitment(),
             merged_patch.commitment()
+        );
+
+        Ok(())
+    }
+
+    /// A dependency of one patch whose code another patch inlines is a dependency of the merged
+    /// patch, but not a created procedure.
+    #[test]
+    fn merge_keeps_dependency_on_inlined_code() -> anyhow::Result<()> {
+        let inlining_patch = forest_patch(assemble_forest(
+            "
+            pub proc foo
+                if.true
+                    push.1 drop
+                else
+                    push.2 drop
+                end
+            end
+            ",
+        ))?;
+        let created_procedures = inlining_patch.created_procedures();
+        let inlined_root = inlining_patch
+            .mast()
+            .nodes()
+            .iter()
+            .map(|node| ProcedureRoot::from_raw(node.digest()))
+            .find(|digest| !created_procedures.contains(digest))
+            .ok_or_else(|| anyhow::anyhow!("foo should contain an inner node"))?;
+        let depending_patch = forest_patch(assemble_forest(&format!(
+            "
+            pub proc bar
+                call.{inlined_root}
+            end
+            "
+        )))?;
+
+        let merged_patch = CodePatch::merge([&inlining_patch, &depending_patch])?;
+
+        assert!(!merged_patch.created_procedures().contains(&inlined_root));
+        assert_eq!(merged_patch.dependencies(), BTreeSet::from([inlined_root]));
+        assert_eq!(merged_patch.contained_dependencies(), &BTreeSet::from([inlined_root]));
+        assert_eq!(
+            merged_patch.dependencies_commitment(),
+            Hasher::hash_elements(inlined_root.as_word().as_elements())
         );
 
         Ok(())
@@ -486,7 +622,7 @@ mod tests {
                     .into(),
             )?;
             let mast = MastForest::from_raw_parts(nodes, vec![node_id], AdviceMap::default())?;
-            Ok(CodePatch::new(Arc::new(mast))?)
+            Ok(forest_patch(Arc::new(mast))?)
         };
         let first_patch = assert_patch(1)?;
         let second_patch = assert_patch(2)?;
@@ -526,7 +662,7 @@ mod tests {
         }
         let mast = MastForest::from_raw_parts(nodes, roots, AdviceMap::default())?;
 
-        let error = CodePatch::new(Arc::new(mast)).unwrap_err();
+        let error = forest_patch(Arc::new(mast)).unwrap_err();
         assert_matches!(
             error,
             CodePatchError::TooManyCreatedProcedures { count, .. } if count == num_roots
@@ -546,7 +682,7 @@ mod tests {
         let root = nodes.push(push_block(0)?)?;
         let mast = MastForest::from_raw_parts(nodes, vec![root], AdviceMap::default())?;
 
-        let error = CodePatch::new(Arc::new(mast)).unwrap_err();
+        let error = forest_patch(Arc::new(mast)).unwrap_err();
         assert_matches!(
             error,
             CodePatchError::TooManyDependencies { count, .. } if count == num_external_nodes
@@ -562,7 +698,7 @@ mod tests {
         let mast = MastForest::from_raw_parts(nodes, vec![node_id, node_id], AdviceMap::default())?;
         let duplicate_procedure = ProcedureRoot::from_raw(mast[node_id].digest());
 
-        let error = CodePatch::new(Arc::new(mast)).unwrap_err();
+        let error = forest_patch(Arc::new(mast)).unwrap_err();
         assert_matches!(
             error,
             CodePatchError::DuplicateCreatedProcedure(root) if root == duplicate_procedure
@@ -577,10 +713,44 @@ mod tests {
         let (mast, _) = create_external_node_forest(external_digest);
         let external_root = ProcedureRoot::from_raw(external_digest);
 
-        let error = CodePatch::new(Arc::new(mast)).unwrap_err();
+        let error = forest_patch(Arc::new(mast)).unwrap_err();
         assert_matches!(
             error,
             CodePatchError::DependencyIsCreatedProcedure(root) if root == external_root
+        );
+    }
+
+    /// A contained dependency must not be listed twice or also be an external node of the forest.
+    #[rstest]
+    #[case::listed_twice(vec![EXTERNAL_DIGEST, EXTERNAL_DIGEST], NO_DEPENDENCIES_SOURCE)]
+    #[case::external_node(vec![EXTERNAL_DIGEST], LIBRARY_SOURCE)]
+    fn new_rejects_duplicate_contained_dependency(
+        #[case] contained_dependencies: Vec<Word>,
+        #[case] source: &str,
+    ) {
+        let error = CodePatch::new(
+            assemble_forest(source),
+            contained_dependencies.into_iter().map(ProcedureRoot::from_raw),
+        )
+        .unwrap_err();
+
+        assert_matches!(
+            error,
+            CodePatchError::DuplicateDependency(root)
+                if root == ProcedureRoot::from_raw(EXTERNAL_DIGEST)
+        );
+    }
+
+    #[test]
+    fn new_rejects_contained_dependency_not_in_forest() {
+        let missing_dependency = ProcedureRoot::from_raw(EXTERNAL_DIGEST);
+
+        let error = CodePatch::new(assemble_forest(NO_DEPENDENCIES_SOURCE), [missing_dependency])
+            .unwrap_err();
+
+        assert_matches!(
+            error,
+            CodePatchError::ContainedDependencyNotInForest(root) if root == missing_dependency
         );
     }
 
@@ -600,7 +770,7 @@ mod tests {
             AdviceMap::default(),
         )?;
 
-        let error = CodePatch::new(Arc::new(mast)).unwrap_err();
+        let error = forest_patch(Arc::new(mast)).unwrap_err();
         assert_matches!(
             error,
             CodePatchError::UnreachableMastNode(digest) if digest == EXTERNAL_DIGEST
@@ -616,7 +786,7 @@ mod tests {
         advice_map.insert(Hasher::hash_elements(&value), value);
         let mast = MastForest::new().with_advice_map(advice_map);
 
-        let error = CodePatch::new(Arc::new(mast)).unwrap_err();
+        let error = forest_patch(Arc::new(mast)).unwrap_err();
         assert_matches!(error, CodePatchError::AdviceMapNotEmpty);
     }
 
@@ -629,7 +799,7 @@ mod tests {
         let node_id = nodes.push(BasicBlockNodeBuilder::new(operations).build()?.into())?;
         let mast = MastForest::from_raw_parts(nodes, vec![node_id], AdviceMap::default())?;
 
-        let error = CodePatch::new(Arc::new(mast)).unwrap_err();
+        let error = forest_patch(Arc::new(mast)).unwrap_err();
         assert_matches!(
             error,
             CodePatchError::SizeLimitExceeded { size, .. } if size > TransactionCodePatch::MAX_SIZE as usize

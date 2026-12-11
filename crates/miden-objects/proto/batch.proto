@@ -39,4 +39,6 @@ message ProvenBatch {
 // The merged code patch of the transactions of a batch.
 message BatchCodePatch {
   primitives.MastForest mast = 1;
+  // The dependencies whose code the forest contains.
+  repeated primitives.Word contained_dependencies = 2;
 }
