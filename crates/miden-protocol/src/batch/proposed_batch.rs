@@ -17,7 +17,7 @@ use crate::transaction::{
     PartialBlockchain,
     ProvenTransaction,
     TransactionHeader,
-    TransactionLogs,
+    TransactionLogsCollection,
     TransactionVerifier,
 };
 use crate::{MAX_ACCOUNTS_PER_BATCH, MAX_INPUT_NOTES_PER_BATCH, MAX_OUTPUT_NOTES_PER_BATCH};
@@ -57,6 +57,8 @@ pub struct ProposedBatch {
     /// batch that are not consumed within the same batch. These are sorted by
     /// [`OutputNote::id`].
     output_notes: Vec<OutputNote>,
+    /// The logs of each transaction, in the order of `transactions`.
+    transaction_logs: TransactionLogsCollection,
     /// The merged code patch of the transactions in the batch.
     code_patch: BatchCodePatch,
 }
@@ -135,8 +137,6 @@ impl ProposedBatch {
         if transactions.is_empty() {
             return Err(ProposedBatchError::EmptyTransactionBatch);
         }
-
-        TransactionLogs::check_aggregate_num_words(transactions.iter().map(|tx| tx.logs()))?;
 
         let mut transaction_set = BTreeSet::new();
         for tx in transactions.iter() {
@@ -321,6 +321,13 @@ impl ProposedBatch {
             return Err(ProposedBatchError::TooManyOutputNotes(output_notes.len()));
         }
 
+        // Collect the transaction logs.
+        // --------------------------------------------------------------------------------------------
+
+        let transaction_logs = TransactionLogsCollection::new(
+            transactions.iter().map(|tx| tx.logs().clone()).collect(),
+        )?;
+
         // Merge the code patches.
         // --------------------------------------------------------------------------------------------
 
@@ -342,6 +349,7 @@ impl ProposedBatch {
             batch_expiration_block_num,
             input_notes,
             output_notes,
+            transaction_logs,
             code_patch,
         })
     }
@@ -466,6 +474,12 @@ impl ProposedBatch {
         &self.output_notes
     }
 
+    /// Returns the logs of each transaction, including empty ones, in the order of
+    /// [`Self::transactions`].
+    pub fn transaction_logs(&self) -> &TransactionLogsCollection {
+        &self.transaction_logs
+    }
+
     /// Returns the merged code patch of the transactions in the batch.
     pub fn code_patch(&self) -> &BatchCodePatch {
         &self.code_patch
@@ -485,6 +499,7 @@ impl ProposedBatch {
         InputNotes<InputNoteCommitment>,
         Vec<OutputNote>,
         BlockNumber,
+        TransactionLogsCollection,
         BatchCodePatch,
     ) {
         (
@@ -497,6 +512,7 @@ impl ProposedBatch {
             self.input_notes,
             self.output_notes,
             self.batch_expiration_block_num,
+            self.transaction_logs,
             self.code_patch,
         )
     }

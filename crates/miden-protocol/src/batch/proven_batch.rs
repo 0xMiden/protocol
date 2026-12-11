@@ -13,7 +13,7 @@ use crate::transaction::{
     OrderedTransactionHeaders,
     OutputNote,
     TransactionHeader,
-    TransactionLogs,
+    TransactionLogsCollection,
 };
 use crate::vm::ExecutionProof;
 use crate::{
@@ -43,7 +43,7 @@ pub struct ProvenBatch {
     batch_expiration_block_num: BlockNumber,
     transactions: OrderedTransactionHeaders,
     /// The complete logs of each transaction, in the order of `transactions`.
-    transaction_logs: Vec<TransactionLogs>,
+    transaction_logs: TransactionLogsCollection,
     code_patch: BatchCodePatch,
     proof: ExecutionProof,
 }
@@ -79,7 +79,7 @@ impl ProvenBatch {
         output_notes: Vec<OutputNote>,
         batch_expiration_block_num: BlockNumber,
         transactions: OrderedTransactionHeaders,
-        transaction_logs: Vec<TransactionLogs>,
+        transaction_logs: TransactionLogsCollection,
         code_patch: BatchCodePatch,
         proof: ExecutionProof,
     ) -> Result<Self, ProvenBatchError> {
@@ -122,10 +122,7 @@ impl ProvenBatch {
 
         validate_account_updates(&account_updates_by_id, transactions.as_slice())?;
         validate_notes(&input_notes, &output_notes)?;
-        TransactionLogs::validate_against_headers(
-            &transaction_logs,
-            transactions.as_slice().iter(),
-        )?;
+        transaction_logs.validate_against_headers(transactions.as_slice().iter())?;
 
         let id =
             BatchId::from_ids(transactions.as_slice().iter().map(|tx| (tx.id(), tx.account_id())));
@@ -164,7 +161,7 @@ impl ProvenBatch {
         output_notes: Vec<OutputNote>,
         batch_expiration_block_num: BlockNumber,
         transactions: OrderedTransactionHeaders,
-        transaction_logs: Vec<TransactionLogs>,
+        transaction_logs: TransactionLogsCollection,
         code_patch: BatchCodePatch,
         proof: ExecutionProof,
     ) -> Result<Self, ProvenBatchError> {
@@ -264,7 +261,7 @@ impl ProvenBatch {
 
     /// Returns the complete logs of each transaction, including empty collections, in the order
     /// of [`Self::transactions`].
-    pub fn transaction_logs(&self) -> &[TransactionLogs] {
+    pub fn transaction_logs(&self) -> &TransactionLogsCollection {
         &self.transaction_logs
     }
 
@@ -276,10 +273,9 @@ impl ProvenBatch {
     // MUTATORS
     // --------------------------------------------------------------------------------------------
 
-    /// Consumes self and returns the contained [`OrderedTransactionHeaders`] of this batch and the
-    /// logs of each transaction, in the same order.
-    pub fn into_transactions_and_logs(self) -> (OrderedTransactionHeaders, Vec<TransactionLogs>) {
-        (self.transactions, self.transaction_logs)
+    /// Consumes self and returns the contained [`OrderedTransactionHeaders`] of this batch.
+    pub fn into_transactions(self) -> OrderedTransactionHeaders {
+        self.transactions
     }
 }
 
@@ -410,7 +406,7 @@ mod tests {
         RawOutputNote,
         TransactionCodePatch,
         TransactionHeader,
-        TransactionLogs,
+        TransactionLogsCollection,
     };
     use crate::{MAX_ACCOUNTS_PER_BATCH, Word};
 
@@ -508,7 +504,7 @@ mod tests {
         let (transactions, update) =
             transactions_with_conflicting_notes(&input_notes, &output_notes);
 
-        let (transactions, logs) = TransactionLogs::mock_for_batch(transactions);
+        let (transactions, logs) = TransactionLogsCollection::mock_for_batch(transactions);
 
         ProvenBatch::new(
             Word::empty(),
@@ -530,7 +526,7 @@ mod tests {
         let update = private_account_update();
         let account_id = update.account_id();
 
-        let (transactions, logs) = TransactionLogs::mock_for_batch(transaction_headers());
+        let (transactions, logs) = TransactionLogsCollection::mock_for_batch(transaction_headers());
 
         let batch = ProvenBatch::new(
             Word::empty(),
@@ -786,7 +782,7 @@ mod tests {
             vec![],
         )]);
 
-        let (transactions, logs) = TransactionLogs::mock_for_batch(transactions);
+        let (transactions, logs) = TransactionLogsCollection::mock_for_batch(transactions);
 
         ProvenBatch::new(
             Word::empty(),
@@ -807,7 +803,7 @@ mod tests {
     fn accepts_output_note_missing_from_transaction_headers() {
         let (_, _, output_notes) = conflicting_notes();
 
-        let (transactions, logs) = TransactionLogs::mock_for_batch(transaction_headers());
+        let (transactions, logs) = TransactionLogsCollection::mock_for_batch(transaction_headers());
 
         ProvenBatch::new(
             Word::empty(),
@@ -834,7 +830,7 @@ mod tests {
             vec![*note.header()],
         )]);
 
-        let (transactions, logs) = TransactionLogs::mock_for_batch(transactions);
+        let (transactions, logs) = TransactionLogsCollection::mock_for_batch(transactions);
 
         ProvenBatch::new(
             Word::empty(),

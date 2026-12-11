@@ -7,6 +7,7 @@ use crate::transaction::{
     TransactionHeader,
     TransactionLog,
     TransactionLogs,
+    TransactionLogsCollection,
 };
 use crate::{Felt, Word};
 
@@ -31,7 +32,7 @@ impl TransactionLog {
     }
 }
 
-impl TransactionLogs {
+impl TransactionLogsCollection {
     /// Builds matching headers and nonempty logs from the fixture header templates of a batch.
     ///
     /// Replaces log commitments and recomputes transaction IDs, preserving all other fields.
@@ -39,9 +40,7 @@ impl TransactionLogs {
     ///
     /// # Panics
     /// Panics if the templates contain invalid note associations.
-    pub fn mock_for_batch(
-        headers: OrderedTransactionHeaders,
-    ) -> (OrderedTransactionHeaders, Vec<Self>) {
+    pub fn mock_for_batch(headers: OrderedTransactionHeaders) -> (OrderedTransactionHeaders, Self) {
         let (mut batches, logs) = Self::mock_for_block(vec![headers]);
         (batches.remove(0), logs)
     }
@@ -56,8 +55,8 @@ impl TransactionLogs {
     /// Panics if the templates contain invalid note associations.
     pub fn mock_for_block(
         batches: Vec<OrderedTransactionHeaders>,
-    ) -> (Vec<OrderedTransactionHeaders>, Vec<Self>) {
-        let mock_logs = Self::new(vec![TransactionLog::mock(1)])
+    ) -> (Vec<OrderedTransactionHeaders>, Self) {
+        let mock_logs = TransactionLogs::new(vec![TransactionLog::mock(1)])
             .expect("mock logs should fit the transaction limits");
         let batches: Vec<_> = batches
             .into_iter()
@@ -83,7 +82,9 @@ impl TransactionLogs {
             })
             .collect();
         let num_transactions = batches.iter().map(|batch| batch.as_slice().len()).sum();
-        (batches, vec![mock_logs; num_transactions])
+        let logs = Self::new(vec![mock_logs; num_transactions])
+            .expect("mock logs should fit the aggregate limit");
+        (batches, logs)
     }
 }
 
@@ -91,7 +92,11 @@ impl TransactionLogs {
 mod tests {
     use crate::Word;
     use crate::testing::account_id::ACCOUNT_ID_REGULAR_PUBLIC_ACCOUNT_IMMUTABLE_CODE;
-    use crate::transaction::{OrderedTransactionHeaders, TransactionHeader, TransactionLogs};
+    use crate::transaction::{
+        OrderedTransactionHeaders,
+        TransactionHeader,
+        TransactionLogsCollection,
+    };
 
     fn public_header(seed: u32) -> TransactionHeader {
         let template = TransactionHeader::mock(seed);
@@ -111,12 +116,12 @@ mod tests {
     fn mock_transaction_logs_include_content() {
         let public = public_header(1);
         let headers = OrderedTransactionHeaders::new_unchecked(vec![public.clone()]);
-        let (headers, logs) = TransactionLogs::mock_for_batch(headers);
-        TransactionLogs::validate_against_headers(&logs, headers.as_slice().iter()).unwrap();
-        assert!(!logs[0].is_empty());
+        let (headers, logs) = TransactionLogsCollection::mock_for_batch(headers);
+        logs.validate_against_headers(headers.as_slice().iter()).unwrap();
+        assert!(!logs.as_slice()[0].is_empty());
         let rebuilt = &headers.as_slice()[0];
         assert_ne!(rebuilt.id(), public.id());
-        assert_eq!(rebuilt.logs_commitment(), logs[0].commitment());
+        assert_eq!(rebuilt.logs_commitment(), logs.as_slice()[0].commitment());
         assert_eq!(rebuilt.account_id(), public.account_id());
         assert_eq!(rebuilt.initial_state_commitment(), public.initial_state_commitment());
         assert_eq!(rebuilt.final_state_commitment(), public.final_state_commitment());
@@ -135,15 +140,15 @@ mod tests {
         let first = public_header(1);
         let private = TransactionHeader::mock(2);
         let second = if duplicate { first.clone() } else { public_header(3) };
-        let (batches, logs) = TransactionLogs::mock_for_block(vec![
+        let (batches, logs) = TransactionLogsCollection::mock_for_block(vec![
             OrderedTransactionHeaders::new_unchecked(vec![first, private]),
             OrderedTransactionHeaders::new_unchecked(vec![second]),
         ]);
         assert_eq!(batches.len(), 2);
         assert_eq!(batches[0].as_slice().len(), 2);
         assert_eq!(batches[1].as_slice().len(), 1);
-        assert_eq!(logs.len(), 3);
-        assert!(logs.iter().all(|logs| !logs.is_empty()));
+        assert_eq!(logs.as_slice().len(), 3);
+        assert!(logs.as_slice().iter().all(|logs| !logs.is_empty()));
         let first_id = batches[0].as_slice()[0].id();
         if duplicate {
             assert_eq!(batches[1].as_slice()[0].id(), first_id);
@@ -152,8 +157,7 @@ mod tests {
                 Err(BlockBodyError::DuplicateTransaction(id)) if id == first_id)
             );
         } else {
-            TransactionLogs::validate_against_headers(
-                &logs,
+            logs.validate_against_headers(
                 batches.iter().flat_map(OrderedTransactionHeaders::as_slice),
             )
             .unwrap();

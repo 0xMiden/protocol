@@ -71,7 +71,7 @@ fn proposal() -> ProposedBatch {
 fn proven(proposal: &ProposedBatch) -> ProvenBatch {
     {
         let embedded_headers = proposal.transaction_headers();
-        let embedded_logs = proposal.transactions().iter().map(|tx| tx.logs().clone()).collect();
+        let embedded_logs = proposal.transaction_logs().clone();
         ProvenBatch::new(
             proposal.reference_block_header().commitment(),
             proposal.reference_block_header().block_num(),

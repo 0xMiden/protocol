@@ -17,6 +17,7 @@ use crate::transaction::{
     TransactionLog,
     TransactionLogError,
     TransactionLogs,
+    TransactionLogsCollection,
 };
 
 fn header(seed: u32, public: bool, logs: &TransactionLogs) -> TransactionHeader {
@@ -43,7 +44,7 @@ fn headers(values: Vec<TransactionHeader>) -> OrderedTransactionHeaders {
 }
 
 fn batch(headers: OrderedTransactionHeaders) -> ProvenBatch {
-    let logs: Vec<_> = headers
+    let logs = headers
         .as_slice()
         .iter()
         .map(|tx| {
@@ -54,7 +55,8 @@ fn batch(headers: OrderedTransactionHeaders) -> ProvenBatch {
             }
         })
         .collect();
-    TransactionLogs::validate_against_headers(&logs, headers.as_slice().iter()).unwrap();
+    let logs = TransactionLogsCollection::new(logs).unwrap();
+    logs.validate_against_headers(headers.as_slice().iter()).unwrap();
     ProvenBatch::new_unchecked(
         BatchId::from_ids(headers.as_slice().iter().map(|tx| (tx.id(), tx.account_id()))),
         Word::empty(),
@@ -71,6 +73,19 @@ fn batch(headers: OrderedTransactionHeaders) -> ProvenBatch {
     .unwrap()
 }
 
+/// Returns the logs of the transactions of all batches, in the order of the batches.
+fn block_logs(batches: &OrderedBatches) -> TransactionLogsCollection {
+    TransactionLogsCollection::new(
+        batches
+            .as_slice()
+            .iter()
+            .flat_map(|batch| batch.transaction_logs().as_slice())
+            .cloned()
+            .collect(),
+    )
+    .unwrap()
+}
+
 #[test]
 fn transaction_logs_match_headers_of_public_and_private_accounts() {
     let log = TransactionLog::mock(1);
@@ -79,8 +94,10 @@ fn transaction_logs_match_headers_of_public_and_private_accounts() {
     let private = header(2, false, &logs);
     let empty = header(3, true, &TransactionLogs::default());
     let all = headers(vec![public, private, empty]);
-    let transaction_logs = vec![logs.clone(), logs, TransactionLogs::default()];
-    TransactionLogs::validate_against_headers(&transaction_logs, all.as_slice().iter()).unwrap();
+    let transaction_logs =
+        TransactionLogsCollection::new(vec![logs.clone(), logs, TransactionLogs::default()])
+            .unwrap();
+    transaction_logs.validate_against_headers(all.as_slice().iter()).unwrap();
 }
 
 #[rstest::rstest]
@@ -111,11 +128,10 @@ fn rejects_invalid_transaction_logs(#[case] mutation: u8) {
         5 => transaction_logs[0] = TransactionLogs::default(),
         _ => unreachable!(),
     }
-    let error = TransactionLogs::validate_against_headers(
-        &transaction_logs,
-        headers(all).as_slice().iter(),
-    )
-    .unwrap_err();
+    let error = TransactionLogsCollection::new(transaction_logs)
+        .unwrap()
+        .validate_against_headers(headers(all).as_slice().iter())
+        .unwrap_err();
     if matches!(mutation, 2 | 5) {
         assert!(matches!(error, TransactionLogError::CommitmentMismatch));
     } else {
@@ -129,8 +145,8 @@ fn transaction_uniqueness_is_enforced_by_the_owner() {
     let tx = header(1, true, &logs);
     let id = tx.id();
     let all = headers(vec![tx.clone(), tx]);
-    let transaction_logs = vec![logs.clone(), logs];
-    TransactionLogs::validate_against_headers(&transaction_logs, all.as_slice().iter()).unwrap();
+    let transaction_logs = TransactionLogsCollection::new(vec![logs.clone(), logs]).unwrap();
+    transaction_logs.validate_against_headers(all.as_slice().iter()).unwrap();
     assert!(matches!(
         checked_batch(&BlockHeader::mock(0, None, None, &[]), all, transaction_logs),
         Err(ProvenBatchError::DuplicateTransaction(duplicate)) if duplicate == id
@@ -148,16 +164,23 @@ fn block_body_preserves_transaction_logs() {
         batch(headers(vec![private, empty])),
     ]);
     let expected = vec![logs.clone(), logs, TransactionLogs::default()];
-    let (headers, logs) = batches.into_transactions_and_logs();
-    let body =
-        BlockBody::new(vec![], vec![], vec![], headers, logs, BlockCodePatch::default()).unwrap();
-    assert_eq!(body.transaction_logs(), expected);
+    let logs = block_logs(&batches);
+    let body = BlockBody::new(
+        vec![],
+        vec![],
+        vec![],
+        batches.into_transactions(),
+        logs,
+        BlockCodePatch::default(),
+    )
+    .unwrap();
+    assert_eq!(body.transaction_logs().as_slice(), expected);
     assert_eq!(body.transactions().len(), 2);
     assert_eq!(body.transactions()[0].as_slice().len(), 1);
     assert_eq!(body.transactions()[1].as_slice().len(), 2);
 }
 
-const WORD_LIMIT: usize = TransactionLogs::MAX_AGGREGATE_NUM_WORDS;
+const WORD_LIMIT: usize = TransactionLogsCollection::MAX_NUM_WORDS;
 
 fn log_limit_fixture(
     start: u32,
@@ -179,7 +202,7 @@ fn log_limit_fixture(
 fn checked_batch(
     reference: &BlockHeader,
     headers: OrderedTransactionHeaders,
-    transaction_logs: Vec<TransactionLogs>,
+    transaction_logs: TransactionLogsCollection,
 ) -> Result<ProvenBatch, ProvenBatchError> {
     use crate::account::{AccountPatch, AccountUpdateDetails};
     use crate::batch::BatchAccountUpdate;
@@ -211,28 +234,17 @@ fn checked_batch(
 #[case::exact(WORD_LIMIT)]
 #[case::over(WORD_LIMIT + 1)]
 fn transaction_logs_enforce_word_limit(#[case] count: usize) {
-    use crate::errors::BlockBodyError;
-
     let (headers, logs) = log_limit_fixture(1, count);
-    let result = TransactionLogs::validate_against_headers(&logs, headers.as_slice().iter());
-    let batch_result =
-        checked_batch(&BlockHeader::mock(0, None, None, &[]), headers.clone(), logs.clone());
-    let body_result =
-        BlockBody::new(vec![], vec![], vec![], vec![headers], logs, BlockCodePatch::default());
+    let result = TransactionLogsCollection::new(logs);
     if count == WORD_LIMIT {
-        result.unwrap();
-        batch_result.unwrap();
-        body_result.unwrap();
+        let logs = result.unwrap();
+        logs.validate_against_headers(headers.as_slice().iter()).unwrap();
+        checked_batch(&BlockHeader::mock(0, None, None, &[]), headers.clone(), logs.clone())
+            .unwrap();
+        BlockBody::new(vec![], vec![], vec![], vec![headers], logs, BlockCodePatch::default())
+            .unwrap();
     } else {
         assert!(matches!(result, Err(TransactionLogError::AggregateLimitExceeded)));
-        assert!(matches!(
-            batch_result,
-            Err(ProvenBatchError::TransactionLogs(TransactionLogError::AggregateLimitExceeded))
-        ));
-        assert!(matches!(
-            body_result,
-            Err(BlockBodyError::TransactionLogs(TransactionLogError::AggregateLimitExceeded))
-        ));
     }
 }
 
@@ -241,8 +253,8 @@ fn zero_content_records_consume_no_word_budget() {
     let logs =
         TransactionLogs::new(vec![TransactionLog::mock(0); TransactionLogs::MAX_COUNT]).unwrap();
     let all = headers((1..=65).map(|seed| header(seed, true, &logs)).collect());
-    let transaction_logs = vec![logs; 65];
-    TransactionLogs::validate_against_headers(&transaction_logs, all.as_slice().iter()).unwrap();
+    let transaction_logs = TransactionLogsCollection::new(vec![logs; 65]).unwrap();
+    transaction_logs.validate_against_headers(all.as_slice().iter()).unwrap();
 }
 
 #[test]
@@ -254,20 +266,19 @@ fn zero_records_preserve_mixed_header_associations() {
             .collect(),
     );
     let logs = vec![TransactionLogs::default(); 1025];
-    TransactionLogs::validate_against_headers(&logs, all.as_slice().iter()).unwrap();
+    let validate = |logs: Vec<TransactionLogs>| {
+        TransactionLogsCollection::new(logs)
+            .unwrap()
+            .validate_against_headers(all.as_slice().iter())
+    };
+    validate(logs.clone()).unwrap();
 
     let mut missing = logs.clone();
     missing.pop();
-    assert!(matches!(
-        TransactionLogs::validate_against_headers(&missing, all.as_slice().iter()),
-        Err(TransactionLogError::TransactionCountMismatch)
-    ));
+    assert!(matches!(validate(missing), Err(TransactionLogError::TransactionCountMismatch)));
     let mut extra = logs;
     extra.push(TransactionLogs::default());
-    assert!(matches!(
-        TransactionLogs::validate_against_headers(&extra, all.as_slice().iter()),
-        Err(TransactionLogError::TransactionCountMismatch)
-    ));
+    assert!(matches!(validate(extra), Err(TransactionLogError::TransactionCountMismatch)));
 }
 
 #[test]
@@ -285,13 +296,12 @@ fn embedded_logs_preserve_commitments() {
     let first = headers(vec![header(1, true, &logs), header(2, false, &logs)]);
     let second = headers(vec![header(3, true, &TransactionLogs::default())]);
     let batches = OrderedBatches::new(vec![batch(first), batch(second)]);
-    let (transactions, transaction_logs) = batches.clone().into_transactions_and_logs();
     let body = BlockBody::new(
         vec![],
         vec![],
         vec![],
-        transactions,
-        transaction_logs,
+        batches.to_transactions(),
+        block_logs(&batches),
         BlockCodePatch::default(),
     )
     .unwrap();
@@ -382,8 +392,10 @@ fn block_rejects_combined_transaction_logs_over_budget(#[case] count: usize) {
         0,
     );
     let next_seed = first_headers.as_slice().len() as u32 + 1;
+    let first_logs = TransactionLogsCollection::new(first_logs).unwrap();
     let first = checked_batch(&reference, first_headers, first_logs).unwrap();
     let (second_headers, second_logs) = log_limit_fixture(next_seed, count - WORD_LIMIT / 2);
+    let second_logs = TransactionLogsCollection::new(second_logs).unwrap();
     let second = checked_batch(&reference, second_headers, second_logs).unwrap();
     let inputs = BlockInputs::new(
         reference,
@@ -398,16 +410,17 @@ fn block_rejects_combined_transaction_logs_over_budget(#[case] count: usize) {
         let body = BlockBody::from(result.unwrap());
         assert_eq!(
             body.transaction_logs()
+                .as_slice()
                 .iter()
                 .map(TransactionLogs::num_content_words)
                 .sum::<usize>(),
             WORD_LIMIT
         );
-        TransactionLogs::validate_against_headers(
-            body.transaction_logs(),
-            body.transactions().iter().flat_map(OrderedTransactionHeaders::as_slice),
-        )
-        .unwrap();
+        body.transaction_logs()
+            .validate_against_headers(
+                body.transactions().iter().flat_map(OrderedTransactionHeaders::as_slice),
+            )
+            .unwrap();
     } else {
         assert!(
             matches!(
@@ -480,7 +493,7 @@ fn block_rejects_transaction_repeated_across_distinct_batches(#[case] public: bo
             vec![],
             2.into(),
             headers,
-            logs,
+            TransactionLogsCollection::new(logs).unwrap(),
             BatchCodePatch::default(),
             dummy_execution_proof(),
         )

@@ -129,8 +129,6 @@ impl LocalBatchProver {
         proposed_batch: ProposedBatch,
         proof: ExecutionProof,
     ) -> Result<ProvenBatch, ProvenBatchError> {
-        let transaction_logs =
-            proposed_batch.transactions().iter().map(|tx| tx.logs().clone()).collect();
         let tx_headers = proposed_batch.transaction_headers();
         let (
             _transactions,
@@ -142,6 +140,7 @@ impl LocalBatchProver {
             input_notes,
             output_notes,
             batch_expiration_block_num,
+            transaction_logs,
             code_patch,
         ) = proposed_batch.into_parts();
 
@@ -250,9 +249,13 @@ mod tests {
         let batch = LocalBatchProver::build_proven_batch(proposal.clone(), dummy_execution_proof())
             .unwrap();
         assert_eq!(batch.id(), expected_id);
-        assert_eq!(batch.transaction_logs(), expected);
+        assert_eq!(batch.transaction_logs().as_slice(), expected);
         assert_eq!(
-            LocalBatchProver::default().prove_dummy(proposal).unwrap().transaction_logs(),
+            LocalBatchProver::default()
+                .prove_dummy(proposal)
+                .unwrap()
+                .transaction_logs()
+                .as_slice(),
             expected
         );
     }
