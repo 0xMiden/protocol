@@ -1,7 +1,6 @@
-use alloc::vec;
 use alloc::vec::Vec;
 
-use miden_core::mast::MastNode;
+use miden_core::mast::{MastForestError, MastNode};
 pub use miden_core::utils::*;
 pub use miden_crypto::utils::{HexParseError, bytes_to_hex_string, hex_to_bytes};
 pub use miden_utils_sync as sync;
@@ -42,17 +41,25 @@ impl FeltSliceExt for [Felt] {
     }
 }
 
-/// Creates a minimal [MastForest] containing only an external node referencing the given digest.
+/// Returns a [`MastForest`] that contains one external node per digest, each as a procedure root.
 ///
-/// This is useful for creating lightweight references to procedures without copying entire
-/// packages. The external reference will be resolved at runtime, assuming the source package
-/// is loaded into the VM's MastForestStore.
-pub(crate) fn create_external_node_forest(digest: Word) -> (MastForest, MastNodeId) {
+/// Such a forest references procedures without their MAST, so the VM must load the referenced
+/// code from its [`MastForestStore`](miden_processor::MastForestStore) at runtime.
+///
+/// # Errors
+///
+/// Returns an error if the number of digests exceeds the maximum number of nodes in a forest.
+pub(crate) fn create_external_node_forest(
+    digests: impl IntoIterator<Item = Word>,
+) -> Result<MastForest, MastForestError> {
     let mut nodes: IndexVec<MastNodeId, MastNode> = IndexVec::new();
-    let node_id = nodes
-        .push(ExternalNodeBuilder::new(digest).build().into())
-        .expect("adding external node to empty forest should not fail");
-    let mast = MastForest::from_raw_parts(nodes, vec![node_id], AdviceMap::default())
-        .expect("single external node forest should be well-formed");
-    (mast, node_id)
+    let mut roots = Vec::new();
+    for digest in digests {
+        let node_id = nodes
+            .push(ExternalNodeBuilder::new(digest).build().into())
+            .map_err(|_| MastForestError::TooManyNodes)?;
+        roots.push(node_id);
+    }
+
+    MastForest::from_raw_parts(nodes, roots, AdviceMap::default())
 }

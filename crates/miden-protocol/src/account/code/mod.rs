@@ -21,6 +21,7 @@ use super::{
 use crate::Word;
 use crate::account::{AccountCodeInterface, AccountComponent, AccountId};
 use crate::package::{loaded_mast_forest, package_debug_info};
+use crate::utils::create_external_node_forest;
 
 pub mod procedure;
 use procedure::{AccountProcedureRoot, PrintableProcedure};
@@ -131,6 +132,20 @@ impl AccountCode {
             mast,
             package_debug_info: None,
         })
+    }
+
+    /// Returns a copy of this code that references each procedure through an external node
+    /// instead of carrying its MAST.
+    ///
+    /// The commitment does not change, because it binds only the procedure roots. To execute the
+    /// minimal code, the MAST of its procedures must be available elsewhere, e.g. in the code
+    /// registry. The minimal code has no debug information.
+    pub fn to_minimal(&self) -> Self {
+        let mast = create_external_node_forest(self.procedure_roots())
+            .expect("the forest of at most 256 external nodes should be valid");
+
+        Self::from_parts(Arc::new(mast), self.procedures.clone())
+            .expect("the procedures of valid account code should be valid for its minimal forest")
     }
 
     /// Creates a new [`AccountCode`] from the provided components' packages.
@@ -291,7 +306,6 @@ impl AccountCode {
 
 impl PartialEq for AccountCode {
     fn eq(&self, other: &Self) -> bool {
-        // TODO: consider checking equality based only on the set of procedures
         self.mast == other.mast && self.procedures == other.procedures
     }
 }
@@ -528,6 +542,20 @@ mod tests {
         let serialized = code.to_bytes();
         let deserialized = AccountCode::read_from_bytes(&serialized)?;
         assert_eq!(deserialized, code);
+
+        Ok(())
+    }
+
+    /// Minimal code keeps the procedures and the commitment, but carries no MAST of its own.
+    #[test]
+    fn minimal_account_code_references_procedures_only() -> anyhow::Result<()> {
+        let code = AccountCode::mock();
+        let minimal_code = code.to_minimal();
+
+        assert_eq!(minimal_code.procedures(), code.procedures());
+        assert_eq!(minimal_code.commitment(), code.commitment());
+        assert!(code.mast().local_procedure_digests().next().is_some());
+        assert!(minimal_code.mast().local_procedure_digests().next().is_none());
 
         Ok(())
     }

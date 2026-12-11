@@ -544,7 +544,9 @@ async fn rebuild_rejects_a_non_u32_carried_limb() -> Result<()> {
     assert_transaction_executor_error!(
         result,
         matches ProcessorError::Operation(OperationError::U32AssertionFailed { ref err_code, ref err_msg, .. })
-            if *err_code == expected.code() && err_msg.as_deref() == Some(expected.message())
+            if *err_code == expected.code()
+                // The message is absent if the executed code has no debug information.
+                && err_msg.as_deref().is_none_or(|message| message == expected.message())
     );
     Ok(())
 }

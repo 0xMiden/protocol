@@ -7,7 +7,6 @@ use miden_objects::prost::Message;
 use miden_objects::{BuildUnchecked, DecodeMessage, Verify, proto};
 use miden_protocol::account::auth::AuthSecretKey;
 use miden_protocol::block::account_tree::AccountTree;
-use miden_protocol::block::code_tree::CodeTree;
 use miden_protocol::block::nullifier_tree::NullifierTree;
 use miden_protocol::block::{BlockBody, BlockSignatures, Blockchain, ProvenBlock};
 use miden_protocol::code::CodeRegistry;
@@ -137,7 +136,7 @@ impl MockChain {
             .collect::<anyhow::Result<Vec<_>>>()?;
         let nullifier_tree = NullifierTree::with_entries(nullifiers)?;
         let code_registry = CodeRegistry::new(Arc::new(snapshot.code_registry.verify()?));
-        let code_tree = CodeTree::with_entries(code_registry.procedure_roots())?;
+        let code_tree = code_registry.to_code_tree();
         let committed_accounts = snapshot
             .committed_accounts
             .verify()?

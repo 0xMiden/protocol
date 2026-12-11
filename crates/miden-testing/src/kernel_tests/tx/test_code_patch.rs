@@ -351,6 +351,136 @@ async fn new_account_procedures_are_top_level_roots_if_public(
     Ok(())
 }
 
+/// A transaction calls a procedure of a foreign public account with minimal code, which the
+/// executor resolves from the code registry.
+#[tokio::test]
+async fn minimal_foreign_account_is_called_through_code_registry() -> anyhow::Result<()> {
+    let foreign_component = AccountComponent::new(
+        CodeBuilder::default()
+            .compile_component_code("minimal_foreign_account", MINIMAL_FOREIGN_ACCOUNT_CODE)?,
+        Vec::new(),
+        AccountComponentMetadata::mock("minimal_foreign_account"),
+    )?;
+
+    let mut builder = MockChain::builder();
+    let native_account =
+        builder.add_existing_wallet_with_assets(Auth::IncrNonce, [FungibleAsset::mock(10)])?;
+    let foreign_account = builder.add_account_from_builder(
+        Auth::IncrNonce,
+        Account::builder([6; 32])
+            .account_type(AccountType::Public)
+            .with_component(foreign_component.clone()),
+        AccountState::New,
+    )?;
+    let mut mock_chain = builder.build()?;
+
+    let creation_tx =
+        mock_chain.build_transaction(foreign_account.clone()).build()?.execute().await?;
+    mock_chain.add_pending_executed_transaction(&creation_tx)?;
+    mock_chain.prove_next_block()?;
+
+    let retrieved_foreign_code = mock_chain.committed_account(foreign_account.id())?.code();
+    assert_eq!(retrieved_foreign_code, &foreign_account.code().to_minimal());
+    assert!(retrieved_foreign_code.mast().local_procedure_digests().next().is_none());
+
+    let tx_script_code = format!(
+        r#"
+        use miden::core::sys
+        use miden::protocol::account_id
+        use miden::protocol::tx
+
+        @transaction_script
+        pub proc main
+            padw padw padw push.0.0.0
+            # => [pad(15)]
+
+            procref.::minimal_foreign_account::get_id
+            push.{foreign_prefix} push.{foreign_suffix}
+            # => [foreign_account_id_suffix, foreign_account_id_prefix, FOREIGN_PROC_ROOT, pad(15)]
+
+            exec.tx::execute_foreign_procedure
+            # => [account_id_suffix, account_id_prefix, pad(14)]
+
+            push.{foreign_prefix} push.{foreign_suffix}
+            exec.account_id::eq
+            assert.err="foreign procedure should return the ID of the foreign account"
+            # => [pad(14)]
+
+            exec.sys::truncate_stack
+        end
+        "#,
+        foreign_suffix = foreign_account.id().suffix(),
+        foreign_prefix = foreign_account.id().prefix().as_felt(),
+    );
+    let tx_script = CodeBuilder::default()
+        .with_dynamically_linked_package(foreign_component.component_code())?
+        .compile_tx_script(tx_script_code)?;
+
+    mock_chain
+        .build_transaction(native_account.id())
+        .foreign_accounts([mock_chain.get_foreign_account_inputs(foreign_account.id())?])
+        .tx_script(tx_script)
+        .build()?
+        .execute()
+        .await?;
+
+    Ok(())
+}
+
+/// A dynamically executed procedure is resolved from the code registry, so it must be registered.
+#[rstest::rstest]
+#[case::registered(true)]
+#[case::not_registered(false)]
+#[tokio::test]
+async fn dynamically_executed_procedure_must_be_registered(
+    #[case] is_registered: bool,
+) -> anyhow::Result<()> {
+    let mut builder = MockChain::builder();
+    let account = builder.add_existing_wallet(Auth::IncrNonce)?;
+    let mock_chain = builder.build()?;
+
+    let procedure_root = if is_registered {
+        core_lib_procedure_root("miden::core::sys::truncate_stack")?
+    } else {
+        ProcedureRoot::from_raw(Word::from([1u32, 2, 3, 4]))
+    };
+    assert_eq!(mock_chain.code_tree().contains(&procedure_root), is_registered);
+
+    let tx_script = CodeBuilder::default().compile_tx_script(format!(
+        "
+        use miden::core::sys
+
+        const PROCEDURE_ROOT_LOC = 0
+
+        @locals(4)
+        @transaction_script
+        pub proc main
+            push.{procedure_root}
+            loc_storew_le.PROCEDURE_ROOT_LOC dropw
+            locaddr.PROCEDURE_ROOT_LOC dynexec
+
+            exec.sys::truncate_stack
+        end
+        ",
+        procedure_root = procedure_root.as_word(),
+    ))?;
+
+    let result = mock_chain
+        .build_transaction(account.id())
+        .tx_script(tx_script)
+        .build()?
+        .execute()
+        .await;
+
+    if is_registered {
+        result?;
+    } else {
+        assert_transaction_executor_error!(result, matches ProcessorError::ProcedureNotFound { .. });
+    }
+
+    Ok(())
+}
+
 /// A note that the authentication procedure creates needs a witness that proves its script present,
 /// because the lists do not change after the load. The code patch does not change. The recipient of
 /// an expected output note does not add its script to the code patch.
@@ -552,6 +682,19 @@ const P2ID_REFERENCING_SCRIPT: &str = "
     pub proc main
         push.1 drop
         exec.p2id::main
+    end
+";
+
+const MINIMAL_FOREIGN_ACCOUNT_CODE: &str = "
+    use miden::protocol::active_account
+
+    @account_procedure
+    pub proc get_id
+        exec.active_account::get_id
+        # => [account_id_suffix, account_id_prefix, pad(16)]
+
+        movup.2 drop movup.2 drop
+        # => [account_id_suffix, account_id_prefix, pad(14)]
     end
 ";
 

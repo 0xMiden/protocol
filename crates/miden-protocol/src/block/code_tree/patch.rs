@@ -566,9 +566,9 @@ mod tests {
     }
 
     #[test]
-    fn new_rejects_external_procedure_root() {
+    fn new_rejects_external_procedure_root() -> anyhow::Result<()> {
         let external_digest = Word::from([5, 6, 7, 8u32]);
-        let (mast, _) = create_external_node_forest(external_digest);
+        let mast = create_external_node_forest([external_digest])?;
         let external_root = ProcedureRoot::from_raw(external_digest);
 
         let error = CodePatch::new(Arc::new(mast)).unwrap_err();
@@ -576,6 +576,8 @@ mod tests {
             error,
             CodePatchError::DependencyIsCreatedProcedure(root) if root == external_root
         );
+
+        Ok(())
     }
 
     #[test]

@@ -149,7 +149,11 @@ impl MastForestScript {
     /// Returns a new [`MastForestScript`] containing only a reference to the procedure with the
     /// provided `root`.
     pub(crate) fn from_root(root: Word) -> Self {
-        let (mast, entrypoint) = create_external_node_forest(root);
+        let mast = create_external_node_forest([root])
+            .expect("forest with a single external node should be well-formed");
+        let entrypoint = mast
+            .find_procedure_root(root)
+            .expect("external node forest should contain its root");
 
         Self::from_parts(Arc::new(mast), entrypoint)
             .expect("external node forest should contain its entrypoint")
