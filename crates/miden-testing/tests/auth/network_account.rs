@@ -1,6 +1,7 @@
 use core::num::NonZeroU16;
 use std::collections::BTreeSet;
 
+use miden_processor::ProcessorError;
 use miden_protocol::account::{
     Account,
     AccountBuilder,
@@ -14,10 +15,14 @@ use miden_protocol::account::{
 };
 use miden_protocol::asset::{AssetAmount, FungibleAsset};
 use miden_protocol::errors::MasmError;
-use miden_protocol::errors::protocol::ERR_NOTE_TOO_MANY_STORAGE_ITEMS;
 use miden_protocol::note::{Note, NoteScriptRoot, NoteType, PartialNote};
 use miden_protocol::testing::account_id::{ACCOUNT_ID_FEE_FAUCET, ACCOUNT_ID_SENDER};
-use miden_protocol::transaction::{RawOutputNote, TransactionScript, TransactionScriptRoot};
+use miden_protocol::transaction::{
+    ExecutedTransaction,
+    RawOutputNote,
+    TransactionScript,
+    TransactionScriptRoot,
+};
 use miden_protocol::{Felt, Word};
 use miden_standards::account::access::AccessControl;
 use miden_standards::account::auth::AuthNetworkAccount;
@@ -34,8 +39,8 @@ use miden_standards::errors::standards::{
     ERR_NOTE_SCRIPT_ALLOWLIST_NOTE_NOT_ALLOWED,
     ERR_SENDER_NOT_OWNER,
     ERR_TX_SCRIPT_ALLOWLIST_TX_SCRIPT_NOT_ALLOWED,
+    ERR_UPGRADE_NOTE_HEADER_PADDING_NOT_ZERO,
     ERR_UPGRADE_NOTE_IS_NOT_PUBLIC,
-    ERR_UPGRADE_NOTE_MISSING_CODE_ATTACHMENT,
     ERR_UPGRADE_NOTE_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS,
 };
 use miden_standards::note::config::{NetworkAccountConfig, NetworkAccountConfigNote};
@@ -44,6 +49,7 @@ use miden_standards::testing::account_component::MockAccountComponent;
 use miden_standards::testing::note::NoteBuilder;
 use miden_standards::tx_script::{ExpirationTransactionScript, SendWalletNotesTransactionScript};
 use miden_testing::{MockChain, assert_transaction_executor_error};
+use miden_tx::{TransactionExecutorError, TransactionKernelError};
 use rstest::rstest;
 
 use crate::{consume_note, into_private_note};
@@ -1070,9 +1076,9 @@ fn build_upgrade_note(
 /// Consuming an allowlisted upgrade note sent by the owner upgrades the account's code, so that a
 /// later transaction can call procedures that only exist in the new code.
 ///
-/// The transaction does not provide the code upgrade, so the host must take it from the note's
-/// attachments. The upgrade adds the procedures of the [`BasicWallet`], which the default code
-/// registry contains.
+/// The transaction does not provide the code upgrade, so the kernel and the host must take it from
+/// the note's storage. The upgrade adds the procedures of the [`BasicWallet`], which the default
+/// code registry contains.
 #[tokio::test]
 async fn test_auth_network_account_upgrades_code_via_authorized_note() -> anyhow::Result<()> {
     let owner: AccountId = ACCOUNT_ID_SENDER.try_into()?;
@@ -1111,6 +1117,54 @@ async fn test_auth_network_account_upgrades_code_via_authorized_note() -> anyhow
         .build()?
         .execute()
         .await?;
+
+    Ok(())
+}
+
+/// An upgrade note that removes a procedure and replaces the authentication procedure applies both
+/// changes.
+///
+/// The upgrade makes a procedure of the account its authentication procedure and moves the current
+/// authentication procedure among the other procedures, so the current code provides all the code.
+#[tokio::test]
+async fn test_auth_network_account_replaces_auth_procedure_via_note() -> anyhow::Result<()> {
+    let owner: AccountId = ACCOUNT_ID_SENDER.try_into()?;
+    let account =
+        build_upgradeable_network_account(owner, vec![UpgradeNote::script_root().into()])?;
+    let auth_procedure = account.code().procedures()[0];
+    let procedure = account.code().procedures()[1];
+
+    let upgrade_note: Note = UpgradeNote::builder()
+        .sender(owner)
+        .target(account.id())
+        .remove(procedure)
+        .add(auth_procedure)
+        .replace_auth(procedure)
+        .serial_number(Word::from([1u32, 0, 0, 0]))
+        .build()?
+        .into();
+
+    let mut builder = MockChain::builder();
+    builder.add_account(account.clone())?;
+    builder.add_output_note(RawOutputNote::Full(upgrade_note.clone()));
+    let mock_chain = builder.build()?;
+
+    let executed_tx = mock_chain
+        .build_transaction(account.id())
+        .authenticated_input_note(upgrade_note.id())
+        .build()?
+        .execute()
+        .await?;
+
+    // the procedures that follow the new auth procedure are sorted
+    let mut other_procedures = account.code().procedures()[2..].to_vec();
+    other_procedures.push(auth_procedure);
+    other_procedures.sort();
+    let expected_code = AccountCode::from_parts(
+        account.code().mast(),
+        [vec![procedure], other_procedures].concat(),
+    )?;
+    assert_eq!(executed_tx.final_account().code_commitment(), expected_code.commitment());
 
     Ok(())
 }
@@ -1240,27 +1294,27 @@ async fn test_auth_network_account_rejects_private_upgrade_note() -> anyhow::Res
     Ok(())
 }
 
-/// A note carrying the upgrade note script but a storage item count other than
-/// [`UpgradeNote::NUM_STORAGE_ITEMS`] must be rejected. An oversized note is rejected by the bound
-/// the script passes to `get_bounded_storage`; the other counts reach the script's own guard.
-#[rstest]
-#[case::empty(0, ERR_UPGRADE_NOTE_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS)]
-#[case::too_few(
-    UpgradeNote::NUM_STORAGE_ITEMS - 1,
-    ERR_UPGRADE_NOTE_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS
-)]
-#[case::too_many(UpgradeNote::NUM_STORAGE_ITEMS + 1, ERR_NOTE_TOO_MANY_STORAGE_ITEMS)]
-#[tokio::test]
-async fn test_auth_network_account_rejects_upgrade_note_with_wrong_storage_item_count(
-    #[case] num_items: usize,
-    #[case] expected_error: MasmError,
-) -> anyhow::Result<()> {
+/// Returns the storage of an upgrade note with the given header, an empty new auth procedure root
+/// and procedure roots with the given seeds.
+fn upgrade_note_storage(header: [Felt; 4], root_seeds: &[u32]) -> Vec<Felt> {
+    header
+        .into_iter()
+        .chain(Word::empty())
+        .chain(root_seeds.iter().flat_map(|seed| Word::from([*seed, 0, 0, 0])))
+        .collect()
+}
+
+/// Executes a transaction in which an upgradeable network account consumes a note from its owner
+/// that carries the upgrade note script and `storage`.
+async fn consume_upgrade_note_with_storage(
+    storage: Vec<Felt>,
+) -> anyhow::Result<Result<ExecutedTransaction, TransactionExecutorError>> {
     let owner: AccountId = ACCOUNT_ID_SENDER.try_into()?;
     let account =
         build_upgradeable_network_account(owner, vec![UpgradeNote::script_root().into()])?;
     let note = NoteBuilder::new(owner, &mut rand::rng())
         .script(UpgradeNote::script())
-        .note_storage(vec![Felt::from(1u32); num_items])?
+        .note_storage(storage)?
         .attachment(NetworkAccountTarget::new(account.id(), NoteExecutionHint::Always)?)
         .build()?;
 
@@ -1268,46 +1322,71 @@ async fn test_auth_network_account_rejects_upgrade_note_with_wrong_storage_item_
     builder.add_account(account.clone())?;
     let mock_chain = builder.build()?;
 
-    let result = mock_chain
+    Ok(mock_chain
         .build_transaction(account.id())
         .unauthenticated_input_note(note)
         .build()?
         .execute()
-        .await;
+        .await)
+}
+
+/// A note carrying the upgrade note script whose storage header is malformed or whose storage item
+/// count does not match the numbers of procedure roots in its header must be rejected. A negative
+/// number of removed roots passes the count arithmetic, so the u32 guard must reject it.
+#[rstest]
+#[case::empty(vec![], ERR_UPGRADE_NOTE_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS)]
+#[case::missing_root(
+    upgrade_note_storage([Felt::ONE, Felt::ZERO, Felt::ZERO, Felt::ZERO], &[]),
+    ERR_UPGRADE_NOTE_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS,
+)]
+#[case::extra_root(
+    upgrade_note_storage([Felt::ZERO, Felt::ONE, Felt::ZERO, Felt::ZERO], &[1, 2]),
+    ERR_UPGRADE_NOTE_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS,
+)]
+#[case::negative_num_removed(
+    upgrade_note_storage([-Felt::ONE, Felt::from(2u32), Felt::ZERO, Felt::ZERO], &[1]),
+    ERR_UPGRADE_NOTE_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS,
+)]
+#[case::non_zero_header_padding(
+    upgrade_note_storage([Felt::ZERO, Felt::ONE, Felt::ZERO, Felt::ONE], &[1]),
+    ERR_UPGRADE_NOTE_HEADER_PADDING_NOT_ZERO,
+)]
+#[tokio::test]
+async fn test_auth_network_account_rejects_upgrade_note_with_malformed_storage(
+    #[case] storage: Vec<Felt>,
+    #[case] expected_error: MasmError,
+) -> anyhow::Result<()> {
+    let result = consume_upgrade_note_with_storage(storage).await?;
 
     assert_transaction_executor_error!(result, expected_error);
 
     Ok(())
 }
 
-/// An upgrade note that does not carry the code upgrade in an `AccountCodeUpgradeAttachment` must
-/// be rejected by the note script, since it is the only source of the code upgrade.
+/// An upgrade note whose storage holds unsorted or duplicate procedure roots must be rejected.
+#[rstest]
+#[case::unsorted_roots(upgrade_note_storage(
+    [Felt::from(2u32), Felt::ZERO, Felt::ZERO, Felt::ZERO],
+    &[2, 1],
+))]
+#[case::duplicate_roots(upgrade_note_storage(
+    [Felt::ZERO, Felt::from(2u32), Felt::ZERO, Felt::ZERO],
+    &[1, 1],
+))]
 #[tokio::test]
-async fn test_auth_network_account_rejects_upgrade_note_without_code_attachment()
--> anyhow::Result<()> {
-    let owner: AccountId = ACCOUNT_ID_SENDER.try_into()?;
-    let account =
-        build_upgradeable_network_account(owner, vec![UpgradeNote::script_root().into()])?;
-    let code_upgrade =
-        AccountCodeUpgrade::from_code_diff(account.code(), &upgraded_network_account_code(owner)?);
-    let note = NoteBuilder::new(owner, &mut rand::rng())
-        .script(UpgradeNote::script())
-        .note_storage(code_upgrade.commitment().as_elements().to_vec())?
-        .attachment(NetworkAccountTarget::new(account.id(), NoteExecutionHint::Always)?)
-        .build()?;
+async fn test_auth_network_account_rejects_upgrade_note_with_unsorted_roots(
+    #[case] storage: Vec<Felt>,
+) -> anyhow::Result<()> {
+    let result = consume_upgrade_note_with_storage(storage).await?;
 
-    let mut builder = MockChain::builder();
-    builder.add_account(account.clone())?;
-    let mock_chain = builder.build()?;
-
-    let result = mock_chain
-        .build_transaction(account.id())
-        .unauthenticated_input_note(note)
-        .build()?
-        .execute()
-        .await;
-
-    assert_transaction_executor_error!(result, ERR_UPGRADE_NOTE_MISSING_CODE_ATTACHMENT);
+    assert_transaction_executor_error!(
+        result,
+        matches ProcessorError::Event { source: ref event_err, .. }
+            if matches!(
+                event_err.downcast_ref::<TransactionKernelError>(),
+                Some(TransactionKernelError::AccountCodeUpgradeInvalid { .. })
+            )
+    );
 
     Ok(())
 }

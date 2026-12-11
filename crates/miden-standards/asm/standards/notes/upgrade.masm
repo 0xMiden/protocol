@@ -1,7 +1,9 @@
 use {NoteArgs} from miden::protocol::types
 use {WORD_NUM_ELEMENTS} from miden::protocol::constants
+use {MAX_NOTE_STORAGE_ITEMS} from miden::protocol::note
+use miden::core::crypto::hashes::eidos
 use miden::protocol::active_note
-use miden::protocol::note
+use miden::protocol::native_account
 use miden::standards::account_upgrade
 use miden::standards::note::note_target
 
@@ -11,41 +13,44 @@ use miden::standards::note::note_target
 # Memory base at which the note storage is written by `active_note::get_bounded_storage`.
 const STORAGE_PTR = 0
 
-# Memory address of the code upgrades commitment in the Upgrade note storage.
-const CODE_UPGRADES_COMMITMENT_PTR = STORAGE_PTR
+# Memory address of the new authentication procedure root in the Upgrade note storage.
+const NEW_AUTH_ROOT_PTR = STORAGE_PTR + 4
 
-# Expected note storage item count: the code upgrades commitment.
-const NUM_STORAGE_ITEMS = 4
+# Memory address of the removed procedure roots in the Upgrade note storage, which the added
+# procedure roots follow.
+const REMOVED_ROOTS_PTR = STORAGE_PTR + 8
 
-# The attachment scheme of `AccountCodeUpgradeAttachment` chunks.
-const ACCOUNT_CODE_UPGRADE_ATTACHMENT_SCHEME = 7
-
-# Local memory offset of the joined code chunks.
-const CODE_LOC = 0
+# Number of storage items that precede the procedure roots: the header word with the numbers of
+# removed and added procedure roots, and the new authentication procedure root.
+const NUM_HEADER_STORAGE_ITEMS = 8
 
 # ERRORS
 # =================================================================================================
 
-const ERR_UPGRADE_NOTE_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS = "upgrade note storage item count is not the expected count"
+const ERR_UPGRADE_NOTE_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS = "upgrade note storage item count does not match its number of procedure roots"
+
+const ERR_UPGRADE_NOTE_HEADER_PADDING_NOT_ZERO = "upgrade note storage header padding is not zero"
 
 const ERR_UPGRADE_NOTE_IS_NOT_PUBLIC = "upgrade note must be public"
-
-const ERR_UPGRADE_NOTE_MISSING_CODE_ATTACHMENT = "upgrade note does not carry an account code upgrade attachment"
 
 # NOTE SCRIPT
 # =================================================================================================
 
 #! Upgrade script: upgrades the code of the consuming account by calling its `upgrade` procedure.
 #!
-#! The code upgrades commitment is read from the note storage:
-#! - `[CODE_UPGRADES_COMMITMENT]`.
+#! The code upgrade is read from the note storage:
+#! - `[num_removed_roots, num_added_roots, 0, 0, NEW_AUTH_ROOT, [REMOVED_ROOT*], [ADDED_ROOT*]]`,
+#!   where the roots in each list are sorted in ascending order, NEW_AUTH_ROOT is the empty word if
+#!   the upgrade keeps the current authentication procedure, and the two zeros pad the header to a
+#!   word.
+#!
+#! The script computes the code upgrades commitment from the storage and inserts the storage into
+#! the advice map under it, from which the transaction kernel and host load the upgrade. The kernel
+#! verifies the upgrade against the commitment.
 #!
 #! The note is bound to a specific target account by a `NetworkAccountTarget` attachment: this
 #! script asserts the consuming account matches that target before doing anything else, so the note
 #! cannot be consumed by any other account that happens to accept its sender.
-#!
-#! The code upgrade is carried in the note's `AccountCodeUpgradeAttachment` chunks, which the script
-#! provides to the transaction host through the advice map.
 #!
 #! Authorization is enforced by the called `upgrade` procedure via the account-wide `Authority`
 #! component, which resolves the note sender against the configured owner or role.
@@ -62,10 +67,11 @@ const ERR_UPGRADE_NOTE_MISSING_CODE_ATTACHMENT = "upgrade note does not carry an
 #! Panics if:
 #! - the note is not public.
 #! - the consuming account is not the note's target account, or the target attachment is missing.
-#! - the number of storage items is not NUM_STORAGE_ITEMS.
-#! - the note does not carry an `AccountCodeUpgradeAttachment` chunk.
-#! - the advice map already holds a different encoding of the code upgrade, e.g. provided through
-#!   the transaction arguments.
+#! - the header padding is not zero.
+#! - the numbers of removed and added procedure roots are not u32 values or do not match the number
+#!   of storage items.
+#! - the advice map already holds a different value under the code upgrades commitment, e.g.
+#!   provided through the transaction arguments.
 #! - the note sender is not authorized (per the `Authority` component).
 #! - the `upgrade` procedure panics.
 @note_script
@@ -83,19 +89,68 @@ pub proc main(args: NoteArgs)
     # => [pad(16)]
 
     # write the note storage to memory starting at STORAGE_PTR
-    push.NUM_STORAGE_ITEMS push.STORAGE_PTR exec.active_note::get_bounded_storage
+    push.MAX_NOTE_STORAGE_ITEMS push.STORAGE_PTR exec.active_note::get_bounded_storage
     # => [num_storage_items, pad(16)]
 
-    eq.NUM_STORAGE_ITEMS
-    assert.err=ERR_UPGRADE_NOTE_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS
-    # => [pad(16)]
+    # validate the storage item count
+    # ---------------------------------------------------------------------------------------------
+
+    padw mem_loadw_le.STORAGE_PTR
+    # => [num_removed_roots, num_added_roots, 0, 0, num_storage_items, pad(16)]
+
+    movup.2 assertz.err=ERR_UPGRADE_NOTE_HEADER_PADDING_NOT_ZERO
+    movup.2 assertz.err=ERR_UPGRADE_NOTE_HEADER_PADDING_NOT_ZERO
+    # => [num_removed_roots, num_added_roots, num_storage_items, pad(16)]
+
+    u32assert2.err=ERR_UPGRADE_NOTE_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS
+    # => [num_removed_roots, num_added_roots, num_storage_items, pad(16)]
+
+    # the u32 counts cannot make the expected count wrap around the field modulus
+    dup.1 dup.1 add mul.WORD_NUM_ELEMENTS add.NUM_HEADER_STORAGE_ITEMS
+    # => [expected_num_storage_items, num_removed_roots, num_added_roots, num_storage_items,
+    #     pad(16)]
+
+    movup.3 assert_eq.err=ERR_UPGRADE_NOTE_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS
+    # => [num_removed_roots, num_added_roots, pad(16)]
+
+    # compute the code upgrades commitment
+    # ---------------------------------------------------------------------------------------------
+
+    # removed_roots_end_ptr = REMOVED_ROOTS_PTR + num_removed_roots * WORD_NUM_ELEMENTS
+    mul.WORD_NUM_ELEMENTS add.REMOVED_ROOTS_PTR
+    # => [removed_roots_end_ptr, num_added_roots, pad(16)]
+
+    # added_roots_end_ptr = removed_roots_end_ptr + num_added_roots * WORD_NUM_ELEMENTS
+    swap mul.WORD_NUM_ELEMENTS dup.1 add
+    # => [added_roots_end_ptr, removed_roots_end_ptr, pad(16)]
+
+    padw mem_loadw_le.NEW_AUTH_ROOT_PTR
+    # => [NEW_AUTH_ROOT, added_roots_end_ptr, removed_roots_end_ptr, pad(16)]
+
+    # the added roots start where the removed roots end
+    dup.4 dup.6 exec.eidos::hash_words
+    # => [ADDED_ROOTS_COMMITMENT, NEW_AUTH_ROOT, added_roots_end_ptr, removed_roots_end_ptr,
+    #     pad(16)]
+
+    dup.9 push.REMOVED_ROOTS_PTR exec.eidos::hash_words
+    # => [REMOVED_ROOTS_COMMITMENT, ADDED_ROOTS_COMMITMENT, NEW_AUTH_ROOT, added_roots_end_ptr,
+    #     removed_roots_end_ptr, pad(16)]
+
+    exec.native_account::compute_code_upgrades_commitment
+    # => [CODE_UPGRADES_COMMITMENT, added_roots_end_ptr, removed_roots_end_ptr, pad(16)]
+
+    # upgrade the account
+    # ---------------------------------------------------------------------------------------------
+
+    # the storage, which ends where the added roots end, is the advice map value of the upgrade
+    movup.5 drop push.STORAGE_PTR movdn.4
+    # => [CODE_UPGRADES_COMMITMENT, storage_ptr, storage_end_ptr, pad(16)]
+
+    adv.insert_mem movup.4 drop movup.4 drop
+    # => [CODE_UPGRADES_COMMITMENT, pad(16)]
 
     # storage upgrade commitment is set to the empty word to signal no change
-    padw padw padw padw
-    mem_loadw_le.CODE_UPGRADES_COMMITMENT_PTR
-    # => [CODE_UPGRADES_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8), pad(16)]
-
-    dupw exec.insert_code_into_advice_map
+    padw padw padw movupw.3
     # => [CODE_UPGRADES_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8), pad(16)]
 
     call.account_upgrade::upgrade
@@ -104,76 +159,4 @@ pub proc main(args: NoteArgs)
     # truncate the stack
     dropw dropw dropw dropw
     # => [pad(16)]
-end
-
-# HELPER PROCEDURES
-# =================================================================================================
-
-#! Joins the active note's `AccountCodeUpgradeAttachment` chunks and inserts the resulting code
-#! upgrade into the advice map, from which the transaction host provides it to the kernel.
-#!
-#! The code upgrade must be split in the order in which the `AccountCodeUpgradeAttachment`s appear,
-#! but they do not necessarily have to appear contiguously.
-#!
-#! Inputs:  [CODE_UPGRADES_COMMITMENT]
-#! Outputs: []
-#!
-#! Where:
-#! - CODE_UPGRADES_COMMITMENT is the commitment to the code upgrade, under which it is inserted.
-#!
-#! Panics if:
-#! - the note does not carry an `AccountCodeUpgradeAttachment` chunk.
-#! - the advice map already holds a different value under CODE_UPGRADES_COMMITMENT.
-#!
-#! Invocation: exec
-# the locals fit all attachments of a note: MAX_ATTACHMENT_TOTAL_WORDS * WORD_NUM_ELEMENTS
-@locals(2048)
-proc insert_code_into_advice_map(code_upgrades_commitment: word)
-    exec.active_note::get_metadata
-    # => [METADATA, CODE_UPGRADES_COMMITMENT]
-
-    exec.note::metadata_into_attachment_schemes
-    # => [scheme_0, scheme_1, scheme_2, scheme_3, CODE_UPGRADES_COMMITMENT]
-
-    locaddr.CODE_LOC push.0
-    # => [attachment_idx = 0, write_ptr, scheme_0, scheme_1, scheme_2, scheme_3,
-    #     CODE_UPGRADES_COMMITMENT]
-
-    # append the chunks to the local memory region in the order of their attachment slots
-    repeat.4
-        # => [attachment_idx, write_ptr, scheme_n, ...]
-
-        movup.2 eq.ACCOUNT_CODE_UPGRADE_ATTACHMENT_SCHEME
-        # => [is_code_chunk, attachment_idx, write_ptr, scheme_n+1, ...]
-
-        if.true
-            dup dup.2
-            # => [write_ptr, attachment_idx, attachment_idx, write_ptr, scheme_n+1, ...]
-
-            # this fetches all attachment commitments repeatedly, but this is acceptable given
-            # it only happens at most twice and may change again in the future
-            exec.active_note::write_attachment_to_memory
-            # => [num_words, attachment_idx, write_ptr, scheme_n+1, ...]
-
-            mul.WORD_NUM_ELEMENTS movup.2 add swap
-            # => [attachment_idx, write_ptr', scheme_n+1, ...]
-        end
-
-        add.1
-        # => [attachment_idx + 1, write_ptr, scheme_n+1, ...]
-    end
-    # => [attachment_idx, end_ptr, CODE_UPGRADES_COMMITMENT]
-
-    # the end pointer only moved past the start of the region if at least one chunk was written
-    drop dup locaddr.CODE_LOC neq assert.err=ERR_UPGRADE_NOTE_MISSING_CODE_ATTACHMENT
-    # => [end_ptr, CODE_UPGRADES_COMMITMENT]
-
-    movdn.4 locaddr.CODE_LOC movdn.4
-    # => [CODE_UPGRADES_COMMITMENT, start_ptr, end_ptr]
-
-    adv.insert_mem
-    # => [CODE_UPGRADES_COMMITMENT, start_ptr, end_ptr]
-
-    dropw drop drop
-    # => []
 end
