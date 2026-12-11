@@ -1,7 +1,6 @@
 pub use proto::transaction::{
     DecodedLogTopic as LogTopic,
     DecodedTransactionLog as TransactionLog,
-    DecodedTransactionLogDetails as TransactionLogDetails,
     DecodedTransactionLogs as TransactionLogs,
 };
 
@@ -39,18 +38,5 @@ impl Verify for TransactionLogs {
 
     fn verify(self) -> Result<Self::Verified, Self::Error> {
         Ok(Self::Verified::new(self.logs.verify()?)?)
-    }
-}
-
-impl Verify for TransactionLogDetails {
-    type Verified = miden_protocol::transaction::TransactionLogDetails;
-    type Error = VerificationError;
-
-    fn verify(self) -> Result<Self::Verified, Self::Error> {
-        use proto::transaction::transaction_log_details::DecodedVisibility;
-        match self.visibility {
-            DecodedVisibility::Private(commitment) => Ok(Self::Verified::Private(commitment)),
-            DecodedVisibility::Public(logs) => Ok(Self::Verified::Public(logs.verify()?)),
-        }
     }
 }

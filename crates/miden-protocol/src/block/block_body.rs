@@ -17,8 +17,8 @@ use crate::note::Nullifier;
 use crate::transaction::{
     OrderedTransactionHeaders,
     OutputNote,
-    PublicTransactionLogs,
     TransactionHeader,
+    TransactionLogsCollection,
 };
 use crate::{
     MAX_ACCOUNTS_PER_BLOCK,
@@ -45,7 +45,9 @@ pub struct BlockBody {
     /// The transaction headers of each batch, in the order in which the batches appeared in the
     /// proposed block.
     transactions: Vec<OrderedTransactionHeaders>,
-    public_logs: PublicTransactionLogs,
+
+    /// The complete logs of each transaction, in the order of the transactions across batches.
+    transaction_logs: TransactionLogsCollection,
 
     /// The merged code patch of the batches in this block.
     code_patch: BlockCodePatch,
@@ -74,7 +76,7 @@ impl BlockBody {
         output_note_batches: Vec<OutputNoteBatch>,
         created_nullifiers: Vec<Nullifier>,
         transactions: Vec<OrderedTransactionHeaders>,
-        public_logs: PublicTransactionLogs,
+        transaction_logs: TransactionLogsCollection,
         code_patch: BlockCodePatch,
     ) -> Result<Self, BlockBodyError> {
         if transactions.len() > MAX_BATCHES_PER_BLOCK {
@@ -156,14 +158,16 @@ impl BlockBody {
             }
         }
 
-        public_logs.validate(transactions.iter().flat_map(OrderedTransactionHeaders::as_slice))?;
+        transaction_logs.validate_against_headers(
+            transactions.iter().flat_map(OrderedTransactionHeaders::as_slice),
+        )?;
 
         Ok(Self::new_unchecked(
             updated_accounts,
             output_note_batches,
             created_nullifiers,
             transactions,
-            public_logs,
+            transaction_logs,
             code_patch,
         ))
     }
@@ -179,7 +183,7 @@ impl BlockBody {
         output_note_batches: Vec<OutputNoteBatch>,
         created_nullifiers: Vec<Nullifier>,
         transactions: Vec<OrderedTransactionHeaders>,
-        public_logs: PublicTransactionLogs,
+        transaction_logs: TransactionLogsCollection,
         code_patch: BlockCodePatch,
     ) -> Self {
         Self {
@@ -187,7 +191,7 @@ impl BlockBody {
             output_note_batches,
             created_nullifiers,
             transactions,
-            public_logs,
+            transaction_logs,
             code_patch,
         }
     }
@@ -216,9 +220,10 @@ impl BlockBody {
         &self.transactions
     }
 
-    /// Returns complete public logs in transaction order.
-    pub fn public_logs(&self) -> &PublicTransactionLogs {
-        &self.public_logs
+    /// Returns the complete logs of each transaction, including empty collections, in the order
+    /// of the transactions across batches.
+    pub fn transaction_logs(&self) -> &TransactionLogsCollection {
+        &self.transaction_logs
     }
 
     /// Returns the merged code patch of the batches in this block.
@@ -295,7 +300,7 @@ impl BlockBody {
         Vec<OutputNoteBatch>,
         Vec<Nullifier>,
         Vec<OrderedTransactionHeaders>,
-        PublicTransactionLogs,
+        TransactionLogsCollection,
         BlockCodePatch,
     ) {
         (
@@ -303,7 +308,7 @@ impl BlockBody {
             self.output_note_batches,
             self.created_nullifiers,
             self.transactions,
-            self.public_logs,
+            self.transaction_logs,
             self.code_patch,
         )
     }
@@ -316,7 +321,7 @@ impl Default for BlockBody {
             vec![],
             vec![],
             vec![],
-            PublicTransactionLogs::default(),
+            TransactionLogsCollection::default(),
             BlockCodePatch::default(),
         )
     }
@@ -330,6 +335,7 @@ impl From<ProposedBlock> for BlockBody {
             account_updated_witnesses,
             output_note_batches,
             created_nullifiers,
+            transaction_logs,
             code_patch,
             ..,
         ) = block.into_parts();
@@ -351,14 +357,14 @@ impl From<ProposedBlock> for BlockBody {
             })
             .collect();
         let created_nullifiers = created_nullifiers.keys().copied().collect::<Vec<_>>();
-        // Preserve batch grouping while aggregating public logs in transaction order.
-        let (transactions, public_logs) = batches.into_transactions_and_logs();
+        // Keep the verified transactions of each batch.
+        let transactions = batches.into_transactions();
         Self {
             updated_accounts,
             output_note_batches,
             created_nullifiers,
             transactions,
-            public_logs,
+            transaction_logs,
             code_patch,
         }
     }
@@ -388,10 +394,10 @@ mod tests {
         InputNotes,
         OrderedTransactionHeaders,
         OutputNote,
-        PublicTransactionLogs,
         RawOutputNote,
         TransactionCodePatch,
         TransactionHeader,
+        TransactionLogsCollection,
     };
     use crate::{MAX_BATCHES_PER_BLOCK, Word};
 
@@ -490,7 +496,7 @@ mod tests {
 
         {
             let (embedded_headers, embedded_logs) =
-                PublicTransactionLogs::mock_for_block(transactions);
+                TransactionLogsCollection::mock_for_block(transactions);
             BlockBody::new(
                 updated_accounts,
                 vec![],
@@ -514,7 +520,7 @@ mod tests {
 
         let result = {
             let (embedded_headers, embedded_logs) =
-                PublicTransactionLogs::mock_for_block(transactions);
+                TransactionLogsCollection::mock_for_block(transactions);
             BlockBody::new(
                 updated_accounts,
                 vec![],
@@ -570,7 +576,7 @@ mod tests {
 
         {
             let (embedded_headers, embedded_logs) =
-                PublicTransactionLogs::mock_for_block(transactions);
+                TransactionLogsCollection::mock_for_block(transactions);
             BlockBody::new(
                 vec![],
                 vec![],
@@ -610,7 +616,7 @@ mod tests {
 
         {
             let (embedded_headers, embedded_logs) =
-                PublicTransactionLogs::mock_for_block(transactions);
+                TransactionLogsCollection::mock_for_block(transactions);
             BlockBody::new(
                 vec![],
                 output_notes,
@@ -643,7 +649,7 @@ mod tests {
 
         {
             let (embedded_headers, embedded_logs) =
-                PublicTransactionLogs::mock_for_block(transactions);
+                TransactionLogsCollection::mock_for_block(transactions);
             BlockBody::new(
                 vec![],
                 vec![vec![(0, into_output_note(output_note))]],
@@ -664,7 +670,7 @@ mod tests {
 
         let result = {
             let (embedded_headers, embedded_logs) =
-                PublicTransactionLogs::mock_for_block(transactions);
+                TransactionLogsCollection::mock_for_block(transactions);
             BlockBody::new(
                 vec![],
                 vec![],
@@ -689,7 +695,7 @@ mod tests {
 
         let result = {
             let (embedded_headers, embedded_logs) =
-                PublicTransactionLogs::mock_for_block(transactions);
+                TransactionLogsCollection::mock_for_block(transactions);
             BlockBody::new(
                 vec![],
                 vec![vec![(0, output_note.clone()), (1, output_note)]],
@@ -730,7 +736,7 @@ mod tests {
 
         {
             let (embedded_headers, embedded_logs) =
-                PublicTransactionLogs::mock_for_block(transactions);
+                TransactionLogsCollection::mock_for_block(transactions);
             BlockBody::new(
                 vec![],
                 vec![vec![(0, into_output_note(note.clone()))]],
@@ -802,7 +808,7 @@ mod tests {
     }
 
     fn body_with_batches(transactions: Vec<OrderedTransactionHeaders>) -> BlockBody {
-        let (transactions, logs) = PublicTransactionLogs::mock_for_block(transactions);
+        let (transactions, logs) = TransactionLogsCollection::mock_for_block(transactions);
         BlockBody::new(vec![], vec![], vec![], transactions, logs, BlockCodePatch::default())
             .unwrap()
     }

@@ -111,7 +111,7 @@ impl From<&ProvenTransaction> for proto::transaction::ProvenTransaction {
             reference_block_commitment: Some(value.ref_block_commitment().into()),
             expiration_block_num: Some(value.expiration_block_num().into()),
             proof: Some(value.proof().into()),
-            log_details: Some(value.log_details().into()),
+            logs: Some(value.logs().into()),
             code_patch: Some(value.code_patch().into()),
         }
     }

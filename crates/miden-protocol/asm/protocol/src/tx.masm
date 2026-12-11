@@ -476,7 +476,7 @@ end
 #! The advice map must contain the content elements under CONTENT_COMMITMENT. Content must consist
 #! of complete words (multiples of four field elements); hashing does not pad the advice map value.
 #! Applications must encode any partial-word length and pad the content before hashing it.
-#! Visibility follows the native transaction account, including during FPI.
+#! Transaction logs are public, regardless of the type of the native or the emitting account.
 #!
 #! Inputs:  [topic_suffix, topic_prefix, CONTENT_COMMITMENT]
 #! Outputs: []

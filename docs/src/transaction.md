@@ -190,21 +190,16 @@ Emit all transaction logs before constructing the summary that authorizes them.
 
 ### Visibility and privacy
 
-Visibility follows the native account: the account against which the transaction executes. A public
-native account submits complete transaction logs; a private native account submits only their
-commitment. This also applies during FPI, regardless of the emitting account's visibility.
+Transaction logs are public. A proven transaction submits its complete logs regardless of the type
+of the account against which it executes, and they are included in [batch](batch.md) and
+[block](block.md) bodies. This also applies to the logs that foreign accounts emit during FPI and
+that asset callbacks emit, so calling into an account that logs reveals those logs even when the
+native account is private.
 
-Public and private transaction logs use the same deterministic commitment. Keeping log contents
-private does not prevent observers from guessing a predictable complete log list and comparing its
-commitment with the published value. Applications that need protection against guessing can include
-fresh, secret randomness in their log contents, for example by appending a random log before
-constructing the signing summary. That log counts toward the usual limits and must be retained for
-proving. Empty transaction logs commit to zero, so the presence of transaction logs is visible.
-
-Local execution data and standard signing summaries retain complete transaction logs, including in
-debug output. Remote provers and validators that decrypt execution witnesses can access this data.
-
-Public transaction logs are also included in [batch](batch.md) and [block](block.md) bodies.
+An application that needs to keep log content private can log a salted commitment to it instead:
+hash the content together with fresh, secret randomness and emit only the resulting word. Without
+the salt, observers could guess predictable content and compare its hash with the published value.
+The log itself is still public, so its emitter, topic, and presence are visible.
 
 ### Limits
 

@@ -3,7 +3,6 @@ use alloc::boxed::Box;
 use miden_protocol::PROTOCOL_PROOF_HASH;
 use miden_protocol::batch::{ProposedBatch, ProvenBatch};
 use miden_protocol::errors::ProvenBatchError;
-use miden_protocol::transaction::PublicTransactionLogs;
 use miden_prover::{ExecutionProof, Prover};
 
 use crate::ProvableBatch;
@@ -130,7 +129,6 @@ impl LocalBatchProver {
         proposed_batch: ProposedBatch,
         proof: ExecutionProof,
     ) -> Result<ProvenBatch, ProvenBatchError> {
-        let public_logs = PublicTransactionLogs::from_batch(&proposed_batch)?;
         let tx_headers = proposed_batch.transaction_headers();
         let (
             _transactions,
@@ -142,6 +140,7 @@ impl LocalBatchProver {
             input_notes,
             output_notes,
             batch_expiration_block_num,
+            transaction_logs,
             code_patch,
         ) = proposed_batch.into_parts();
 
@@ -154,7 +153,7 @@ impl LocalBatchProver {
             output_notes,
             batch_expiration_block_num,
             tx_headers,
-            public_logs,
+            transaction_logs,
             code_patch,
             proof,
         )
@@ -183,7 +182,6 @@ mod tests {
         PartialBlockchain,
         ProvenTransaction,
         TransactionLog,
-        TransactionLogDetails,
         TransactionLogs,
         TxAccountUpdate,
     };
@@ -191,7 +189,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn proving_preserves_public_logs() {
+    fn proving_preserves_transaction_logs() {
         let mut mmr = Mmr::default();
         for number in 0..3 {
             mmr.add(BlockHeader::mock(number, None, None, &[]).commitment()).unwrap();
@@ -201,10 +199,10 @@ mod tests {
         let log = TransactionLog::mock(1);
         let logs = TransactionLogs::new(vec![log.clone(), log]).unwrap();
         let mut txs = Vec::new();
-        for (private, initial, final_state, log_details) in [
-            (false, 1u32, 2u32, TransactionLogDetails::Public(logs.clone())),
-            (true, 4, 5, TransactionLogDetails::Private(Word::from([99u32; 4]))),
-            (false, 2, 3, TransactionLogDetails::Public(TransactionLogs::default())),
+        for (private, initial, final_state, tx_logs) in [
+            (false, 1u32, 2u32, logs.clone()),
+            (true, 4, 5, logs.clone()),
+            (false, 2, 3, TransactionLogs::default()),
         ] {
             let id: AccountId = if private {
                 ACCOUNT_ID_PRIVATE_SENDER
@@ -237,13 +235,13 @@ mod tests {
                     reference.commitment(),
                     reference.block_num() + 1,
                     dummy_execution_proof(),
-                    log_details,
+                    tx_logs,
                     Default::default(),
                 )
                 .unwrap(),
             ));
         }
-        let expected = vec![(txs[0].id(), logs), (txs[2].id(), TransactionLogs::default())];
+        let expected = vec![logs.clone(), logs, TransactionLogs::default()];
         let proposal =
             ProposedBatch::new_unverified(txs, reference, chain, BTreeMap::new()).unwrap();
         let expected_id = proposal.id();
@@ -251,13 +249,13 @@ mod tests {
         let batch = LocalBatchProver::build_proven_batch(proposal.clone(), dummy_execution_proof())
             .unwrap();
         assert_eq!(batch.id(), expected_id);
-        assert_eq!(batch.public_logs().entries(), expected);
+        assert_eq!(batch.transaction_logs().as_slice(), expected);
         assert_eq!(
             LocalBatchProver::default()
                 .prove_dummy(proposal)
                 .unwrap()
-                .public_logs()
-                .entries(),
+                .transaction_logs()
+                .as_slice(),
             expected
         );
     }

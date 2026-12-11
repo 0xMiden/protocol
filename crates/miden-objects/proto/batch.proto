@@ -32,7 +32,7 @@ message ProvenBatch {
   blockchain.BlockNumber expiration_block_num = 6;
   repeated TransactionHeader transactions = 7;
   primitives.ExecutionProof proof = 8;
-  PublicTransactionLogs public_logs = 9;
+  repeated TransactionLogs transaction_logs = 9;
   BatchCodePatch code_patch = 10;
 }
 

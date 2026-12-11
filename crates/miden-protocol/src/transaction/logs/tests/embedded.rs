@@ -1,4 +1,5 @@
-use super::*;
+use alloc::vec::Vec;
+
 use crate::Word;
 use crate::batch::{BatchCodePatch, BatchId, OrderedBatches, ProvenBatch};
 use crate::block::{BlockBody, BlockCodePatch, BlockHeader};
@@ -14,6 +15,9 @@ use crate::transaction::{
     TransactionCodePatch,
     TransactionHeader,
     TransactionLog,
+    TransactionLogError,
+    TransactionLogs,
+    TransactionLogsCollection,
 };
 
 fn header(seed: u32, public: bool, logs: &TransactionLogs) -> TransactionHeader {
@@ -40,20 +44,19 @@ fn headers(values: Vec<TransactionHeader>) -> OrderedTransactionHeaders {
 }
 
 fn batch(headers: OrderedTransactionHeaders) -> ProvenBatch {
-    let entries = headers
+    let logs = headers
         .as_slice()
         .iter()
-        .filter(|tx| tx.account_id().is_public())
         .map(|tx| {
-            let logs = if tx.logs_commitment() == Word::empty() {
+            if tx.logs_commitment() == Word::empty() {
                 TransactionLogs::default()
             } else {
                 TransactionLogs::new(vec![TransactionLog::mock(1)]).unwrap()
-            };
-            (tx.id(), logs)
+            }
         })
         .collect();
-    let logs = PublicTransactionLogs::new(entries, headers.as_slice().iter()).unwrap();
+    let logs = TransactionLogsCollection::new(logs).unwrap();
+    logs.validate_against_headers(headers.as_slice().iter()).unwrap();
     ProvenBatch::new_unchecked(
         BatchId::from_ids(headers.as_slice().iter().map(|tx| (tx.id(), tx.account_id()))),
         Word::empty(),
@@ -70,52 +73,69 @@ fn batch(headers: OrderedTransactionHeaders) -> ProvenBatch {
     .unwrap()
 }
 
+/// Returns the logs of the transactions of all batches, in the order of the batches.
+fn block_logs(batches: &OrderedBatches) -> TransactionLogsCollection {
+    TransactionLogsCollection::new(
+        batches
+            .as_slice()
+            .iter()
+            .flat_map(|batch| batch.transaction_logs().as_slice())
+            .cloned()
+            .collect(),
+    )
+    .unwrap()
+}
+
 #[test]
-fn public_logs_match_native_public_headers() {
+fn transaction_logs_match_headers_of_public_and_private_accounts() {
     let log = TransactionLog::mock(1);
     let logs = TransactionLogs::new(vec![log.clone(), log]).unwrap();
     let public = header(1, true, &logs);
     let private = header(2, false, &logs);
     let empty = header(3, true, &TransactionLogs::default());
-    let entries = vec![(public.id(), logs), (empty.id(), TransactionLogs::default())];
     let all = headers(vec![public, private, empty]);
-    let public_logs = PublicTransactionLogs::new(entries.clone(), all.as_slice().iter()).unwrap();
-    assert_eq!(public_logs.entries(), entries);
-    public_logs.validate(all.as_slice().iter()).unwrap();
+    let transaction_logs =
+        TransactionLogsCollection::new(vec![logs.clone(), logs, TransactionLogs::default()])
+            .unwrap();
+    transaction_logs.validate_against_headers(all.as_slice().iter()).unwrap();
 }
 
 #[rstest::rstest]
 #[case::missing(0)]
 #[case::missing_empty(1)]
 #[case::reordered(2)]
-#[case::duplicate_entry(3)]
-#[case::private_entry(4)]
-#[case::extra_header(5)]
-#[case::hash_mismatch(6)]
-fn rejects_invalid_public_logs(#[case] mutation: u8) {
+#[case::missing_private_account_entry(3)]
+#[case::extra_header(4)]
+#[case::hash_mismatch(5)]
+fn rejects_invalid_transaction_logs(#[case] mutation: u8) {
     let logs = TransactionLogs::new(vec![TransactionLog::mock(1)]).unwrap();
     let public = header(1, true, &logs);
     let private = header(2, false, &logs);
     let empty = header(3, true, &TransactionLogs::default());
-    let mut entries = vec![(public.id(), logs.clone()), (empty.id(), TransactionLogs::default())];
-    let mut all = vec![public.clone(), private.clone(), empty];
+    let mut transaction_logs = vec![logs.clone(), logs, TransactionLogs::default()];
+    let mut all = vec![public.clone(), private, empty];
     match mutation {
-        0 => entries.clear(),
+        0 => transaction_logs.clear(),
         1 => {
-            entries.pop();
+            transaction_logs.pop();
         },
-        2 => entries.swap(0, 1),
-        3 => entries[1] = entries[0].clone(),
-        4 => entries.insert(1, (private.id(), logs)),
-        5 => all.push(public),
-        6 => entries[0].1 = TransactionLogs::default(),
+        // Logs are associated with headers by position, so reordering is caught by the commitments.
+        2 => transaction_logs.swap(0, 2),
+        3 => {
+            transaction_logs.remove(1);
+        },
+        4 => all.push(public),
+        5 => transaction_logs[0] = TransactionLogs::default(),
         _ => unreachable!(),
     }
-    let error = PublicTransactionLogs::new(entries, headers(all).as_slice().iter()).unwrap_err();
-    if mutation == 6 {
-        assert!(matches!(error, TransactionLogError::PublicLogsCommitmentMismatch));
+    let error = TransactionLogsCollection::new(transaction_logs)
+        .unwrap()
+        .validate_against_headers(headers(all).as_slice().iter())
+        .unwrap_err();
+    if matches!(mutation, 2 | 5) {
+        assert!(matches!(error, TransactionLogError::CommitmentMismatch));
     } else {
-        assert!(matches!(error, TransactionLogError::PublicLogsAssociationMismatch));
+        assert!(matches!(error, TransactionLogError::TransactionCountMismatch));
     }
 }
 
@@ -125,58 +145,64 @@ fn transaction_uniqueness_is_enforced_by_the_owner() {
     let tx = header(1, true, &logs);
     let id = tx.id();
     let all = headers(vec![tx.clone(), tx]);
-    let public_logs =
-        PublicTransactionLogs::new(vec![(id, logs.clone()), (id, logs)], all.as_slice().iter())
-            .unwrap();
+    let transaction_logs = TransactionLogsCollection::new(vec![logs.clone(), logs]).unwrap();
+    transaction_logs.validate_against_headers(all.as_slice().iter()).unwrap();
     assert!(matches!(
-        checked_batch(&BlockHeader::mock(0, None, None, &[]), all, public_logs),
+        checked_batch(&BlockHeader::mock(0, None, None, &[]), all, transaction_logs),
         Err(ProvenBatchError::DuplicateTransaction(duplicate)) if duplicate == id
     ));
 }
 
 #[test]
-fn block_body_preserves_public_logs() {
+fn block_body_preserves_transaction_logs() {
     let logs = TransactionLogs::new(vec![TransactionLog::mock(1)]).unwrap();
     let public = header(1, true, &logs);
+    let private = header(2, false, &logs);
     let empty = header(3, true, &TransactionLogs::default());
     let batches = OrderedBatches::new(vec![
-        batch(headers(vec![public.clone()])),
-        batch(headers(vec![header(2, false, &logs), empty.clone()])),
+        batch(headers(vec![public])),
+        batch(headers(vec![private, empty])),
     ]);
-    let expected = vec![(public.id(), logs), (empty.id(), TransactionLogs::default())];
-    let (headers, logs) = batches.into_transactions_and_logs();
-    let body =
-        BlockBody::new(vec![], vec![], vec![], headers, logs, BlockCodePatch::default()).unwrap();
-    assert_eq!(body.public_logs().entries(), expected);
+    let expected = vec![logs.clone(), logs, TransactionLogs::default()];
+    let logs = block_logs(&batches);
+    let body = BlockBody::new(
+        vec![],
+        vec![],
+        vec![],
+        batches.into_transactions(),
+        logs,
+        BlockCodePatch::default(),
+    )
+    .unwrap();
+    assert_eq!(body.transaction_logs().as_slice(), expected);
     assert_eq!(body.transactions().len(), 2);
     assert_eq!(body.transactions()[0].as_slice().len(), 1);
     assert_eq!(body.transactions()[1].as_slice().len(), 2);
 }
 
-const PUBLIC_WORD_LIMIT: usize = PublicTransactionLogs::MAX_NUM_WORDS;
+const WORD_LIMIT: usize = TransactionLogsCollection::MAX_NUM_WORDS;
 
 fn log_limit_fixture(
     start: u32,
     count: usize,
-) -> (OrderedTransactionHeaders, Vec<(TransactionId, TransactionLogs)>) {
+) -> (OrderedTransactionHeaders, Vec<TransactionLogs>) {
     let mut transactions = Vec::new();
-    let mut entries = Vec::new();
+    let mut transaction_logs = Vec::new();
     let mut remaining = count;
     while remaining != 0 {
         let records = remaining.min(TransactionLogs::MAX_NUM_WORDS);
         let logs = TransactionLogs::new(vec![TransactionLog::mock(records)]).unwrap();
-        let tx = header(start + transactions.len() as u32, true, &logs);
-        entries.push((tx.id(), logs));
-        transactions.push(tx);
+        transactions.push(header(start + transactions.len() as u32, true, &logs));
+        transaction_logs.push(logs);
         remaining -= records;
     }
-    (headers(transactions), entries)
+    (headers(transactions), transaction_logs)
 }
 
 fn checked_batch(
     reference: &BlockHeader,
     headers: OrderedTransactionHeaders,
-    public_logs: PublicTransactionLogs,
+    transaction_logs: TransactionLogsCollection,
 ) -> Result<ProvenBatch, ProvenBatchError> {
     use crate::account::{AccountPatch, AccountUpdateDetails};
     use crate::batch::BatchAccountUpdate;
@@ -198,40 +224,27 @@ fn checked_batch(
         vec![],
         reference.block_num() + 2,
         headers,
-        public_logs,
+        transaction_logs,
         BatchCodePatch::default(),
         dummy_execution_proof(),
     )
 }
 
 #[rstest::rstest]
-#[case::exact(PUBLIC_WORD_LIMIT)]
-#[case::over(PUBLIC_WORD_LIMIT + 1)]
-fn public_logs_enforce_word_limit(#[case] count: usize) {
-    use crate::errors::BlockBodyError;
-
-    let (headers, entries) = log_limit_fixture(1, count);
-    let result = PublicTransactionLogs::new(entries.clone(), headers.as_slice().iter());
-    // Bypass collection construction to exercise the checked owners' revalidation too.
-    let logs = PublicTransactionLogs { entries };
-    let batch_result =
-        checked_batch(&BlockHeader::mock(0, None, None, &[]), headers.clone(), logs.clone());
-    let body_result =
-        BlockBody::new(vec![], vec![], vec![], vec![headers], logs, BlockCodePatch::default());
-    if count == PUBLIC_WORD_LIMIT {
-        result.unwrap();
-        batch_result.unwrap();
-        body_result.unwrap();
+#[case::exact(WORD_LIMIT)]
+#[case::over(WORD_LIMIT + 1)]
+fn transaction_logs_enforce_word_limit(#[case] count: usize) {
+    let (headers, logs) = log_limit_fixture(1, count);
+    let result = TransactionLogsCollection::new(logs);
+    if count == WORD_LIMIT {
+        let logs = result.unwrap();
+        logs.validate_against_headers(headers.as_slice().iter()).unwrap();
+        checked_batch(&BlockHeader::mock(0, None, None, &[]), headers.clone(), logs.clone())
+            .unwrap();
+        BlockBody::new(vec![], vec![], vec![], vec![headers], logs, BlockCodePatch::default())
+            .unwrap();
     } else {
-        assert!(matches!(result, Err(TransactionLogError::PublicLogsLimitExceeded)));
-        assert!(matches!(
-            batch_result,
-            Err(ProvenBatchError::TransactionLogs(TransactionLogError::PublicLogsLimitExceeded))
-        ));
-        assert!(matches!(
-            body_result,
-            Err(BlockBodyError::TransactionLogs(TransactionLogError::PublicLogsLimitExceeded))
-        ));
+        assert!(matches!(result, Err(TransactionLogError::AggregateLimitExceeded)));
     }
 }
 
@@ -240,8 +253,8 @@ fn zero_content_records_consume_no_word_budget() {
     let logs =
         TransactionLogs::new(vec![TransactionLog::mock(0); TransactionLogs::MAX_COUNT]).unwrap();
     let all = headers((1..=65).map(|seed| header(seed, true, &logs)).collect());
-    let entries = all.as_slice().iter().map(|tx| (tx.id(), logs.clone())).collect();
-    PublicTransactionLogs::new(entries, all.as_slice().iter()).unwrap();
+    let transaction_logs = TransactionLogsCollection::new(vec![logs; 65]).unwrap();
+    transaction_logs.validate_against_headers(all.as_slice().iter()).unwrap();
 }
 
 #[test]
@@ -252,28 +265,20 @@ fn zero_records_preserve_mixed_header_associations() {
             .map(|seed| header(seed, seed % 2 == 1, &TransactionLogs::default()))
             .collect(),
     );
-    let entries: Vec<_> = all
-        .as_slice()
-        .iter()
-        .filter(|tx| tx.account_id().is_public())
-        .map(|tx| (tx.id(), TransactionLogs::default()))
-        .collect();
-    let logs = PublicTransactionLogs::new(entries.clone(), all.as_slice().iter()).unwrap();
-    assert_eq!(logs.entries(), entries);
-    logs.validate(all.as_slice().iter()).unwrap();
+    let logs = vec![TransactionLogs::default(); 1025];
+    let validate = |logs: Vec<TransactionLogs>| {
+        TransactionLogsCollection::new(logs)
+            .unwrap()
+            .validate_against_headers(all.as_slice().iter())
+    };
+    validate(logs.clone()).unwrap();
 
-    let mut missing = entries.clone();
+    let mut missing = logs.clone();
     missing.pop();
-    assert!(matches!(
-        PublicTransactionLogs::new(missing, all.as_slice().iter()),
-        Err(TransactionLogError::PublicLogsAssociationMismatch)
-    ));
-    let mut private = entries;
-    private.insert(1, (all.as_slice()[1].id(), TransactionLogs::default()));
-    assert!(matches!(
-        PublicTransactionLogs::new(private, all.as_slice().iter()),
-        Err(TransactionLogError::PublicLogsAssociationMismatch)
-    ));
+    assert!(matches!(validate(missing), Err(TransactionLogError::TransactionCountMismatch)));
+    let mut extra = logs;
+    extra.push(TransactionLogs::default());
+    assert!(matches!(validate(extra), Err(TransactionLogError::TransactionCountMismatch)));
 }
 
 #[test]
@@ -291,13 +296,12 @@ fn embedded_logs_preserve_commitments() {
     let first = headers(vec![header(1, true, &logs), header(2, false, &logs)]);
     let second = headers(vec![header(3, true, &TransactionLogs::default())]);
     let batches = OrderedBatches::new(vec![batch(first), batch(second)]);
-    let (transactions, public_logs) = batches.clone().into_transactions_and_logs();
     let body = BlockBody::new(
         vec![],
         vec![],
         vec![],
-        transactions,
-        public_logs,
+        batches.to_transactions(),
+        block_logs(&batches),
         BlockCodePatch::default(),
     )
     .unwrap();
@@ -351,9 +355,9 @@ fn embedded_logs_preserve_commitments() {
 }
 
 #[rstest::rstest]
-#[case::exact(PUBLIC_WORD_LIMIT)]
-#[case::over(PUBLIC_WORD_LIMIT + 1)]
-fn block_rejects_combined_public_logs_over_budget(#[case] count: usize) {
+#[case::exact(WORD_LIMIT)]
+#[case::over(WORD_LIMIT + 1)]
+fn block_rejects_combined_transaction_logs_over_budget(#[case] count: usize) {
     use crate::block::account_tree::{AccountIdKey, AccountTree};
     use crate::block::{BlockInputs, ProposedBlock};
     use crate::crypto::merkle::mmr::{Mmr, PartialMmr};
@@ -363,7 +367,7 @@ fn block_rejects_combined_public_logs_over_budget(#[case] count: usize) {
 
     let chain =
         PartialBlockchain::new(PartialMmr::from_peaks(Mmr::default().peaks()), vec![]).unwrap();
-    let (first_headers, first_entries) = log_limit_fixture(1, PUBLIC_WORD_LIMIT / 2);
+    let (first_headers, first_logs) = log_limit_fixture(1, WORD_LIMIT / 2);
     let initial = &first_headers.as_slice()[0];
     let id = initial.account_id();
     let tree = AccountTree::new(
@@ -387,14 +391,11 @@ fn block_rejects_combined_public_logs_over_budget(#[case] count: usize) {
         None,
         0,
     );
-    let first_logs =
-        PublicTransactionLogs::new(first_entries, first_headers.as_slice().iter()).unwrap();
     let next_seed = first_headers.as_slice().len() as u32 + 1;
+    let first_logs = TransactionLogsCollection::new(first_logs).unwrap();
     let first = checked_batch(&reference, first_headers, first_logs).unwrap();
-    let (second_headers, second_entries) =
-        log_limit_fixture(next_seed, count - PUBLIC_WORD_LIMIT / 2);
-    let second_logs =
-        PublicTransactionLogs::new(second_entries, second_headers.as_slice().iter()).unwrap();
+    let (second_headers, second_logs) = log_limit_fixture(next_seed, count - WORD_LIMIT / 2);
+    let second_logs = TransactionLogsCollection::new(second_logs).unwrap();
     let second = checked_batch(&reference, second_headers, second_logs).unwrap();
     let inputs = BlockInputs::new(
         reference,
@@ -405,25 +406,27 @@ fn block_rejects_combined_public_logs_over_budget(#[case] count: usize) {
         Default::default(),
     );
     let result = ProposedBlock::new_at(inputs, vec![first, second], 1);
-    if count == PUBLIC_WORD_LIMIT {
+    if count == WORD_LIMIT {
         let body = BlockBody::from(result.unwrap());
         assert_eq!(
-            body.public_logs()
-                .entries()
+            body.transaction_logs()
+                .as_slice()
                 .iter()
-                .map(|(_, logs)| logs.num_content_words())
+                .map(TransactionLogs::num_content_words)
                 .sum::<usize>(),
-            PUBLIC_WORD_LIMIT
+            WORD_LIMIT
         );
-        body.public_logs()
-            .validate(body.transactions().iter().flat_map(OrderedTransactionHeaders::as_slice))
+        body.transaction_logs()
+            .validate_against_headers(
+                body.transactions().iter().flat_map(OrderedTransactionHeaders::as_slice),
+            )
             .unwrap();
     } else {
         assert!(
             matches!(
                 result,
                 Err(ProposedBlockError::TransactionLogs(
-                    TransactionLogError::PublicLogsLimitExceeded
+                    TransactionLogError::AggregateLimitExceeded
                 ))
             ),
             "{result:?}"
@@ -470,13 +473,8 @@ fn block_rejects_transaction_repeated_across_distinct_batches(#[case] public: bo
     };
     let a = tx(&a_logs);
     let b = tx(&b_logs);
-    let make_batch = |transactions: Vec<TransactionHeader>, entries| {
+    let make_batch = |transactions: Vec<TransactionHeader>, logs| {
         let headers = headers(transactions);
-        let logs = PublicTransactionLogs::new(
-            if public { entries } else { vec![] },
-            headers.as_slice().iter(),
-        )
-        .unwrap();
         ProvenBatch::new(
             reference.commitment(),
             reference.block_num(),
@@ -495,15 +493,15 @@ fn block_rejects_transaction_repeated_across_distinct_batches(#[case] public: bo
             vec![],
             2.into(),
             headers,
-            logs,
+            TransactionLogsCollection::new(logs).unwrap(),
             BatchCodePatch::default(),
             dummy_execution_proof(),
         )
         .unwrap()
     };
     // Both batches pass their checked constructor and have different IDs, but share A.
-    let first = make_batch(vec![a.clone()], vec![(a.id(), a_logs.clone())]);
-    let second = make_batch(vec![a.clone(), b.clone()], vec![(a.id(), a_logs), (b.id(), b_logs)]);
+    let first = make_batch(vec![a.clone()], vec![a_logs.clone()]);
+    let second = make_batch(vec![a.clone(), b], vec![a_logs, b_logs]);
     assert_ne!(first.id(), second.id());
     let inputs = BlockInputs::new(
         reference,

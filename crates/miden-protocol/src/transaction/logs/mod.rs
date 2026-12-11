@@ -1,4 +1,4 @@
-//! Transaction logs, submitted data, and their ordered commitment.
+//! Transaction logs and their ordered commitment.
 //!
 //! Individual transaction logs and ordered collections use distinct hash domains,
 //! defined by [`TRANSACTION_LOG_COMMITMENT_DOMAIN`] and
@@ -16,18 +16,13 @@ use crate::domain_registry::{
 mod topic;
 pub use topic::LogTopic;
 
-mod details;
-pub use details::TransactionLogDetails;
-
-mod public_logs;
-pub use public_logs::PublicTransactionLogs;
-
 mod errors;
 pub use errors::TransactionLogError;
 
 #[cfg(test)]
 mod tests;
 
+use super::TransactionHeader;
 use crate::{Felt, Hasher, Word};
 
 // TRANSACTION LOG
@@ -162,9 +157,12 @@ impl SequentialCommit for TransactionLog {
 /// An empty collection has commitment [`Word::empty`]. The collection hash binds transaction log
 /// order and duplicate occurrences. The content hash binds content and length.
 ///
-/// These commitments do not hide predictable private transaction logs. Applications that need
-/// protection against guessing should include fresh, secret randomness in the log contents,
-/// for example by appending a random log before constructing the signing summary.
+/// # Visibility
+///
+/// Transaction logs are public. A [`ProvenTransaction`](super::ProvenTransaction) carries its
+/// complete logs regardless of the native account's type, including the logs that foreign accounts
+/// emit during FPI. An application that needs to keep log content private can log a salted
+/// commitment to it instead.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct TransactionLogs {
     logs: Vec<TransactionLog>,
@@ -253,3 +251,73 @@ impl SequentialCommit for TransactionLogs {
 }
 
 const _: () = assert!(TransactionLogs::MAX_NUM_WORDS >= TransactionLog::MAX_NUM_WORDS);
+
+// TRANSACTION LOGS COLLECTION
+// ================================================================================================
+
+/// The logs of the transactions in a batch or block, in transaction order.
+///
+/// Contains one [`TransactionLogs`] per transaction, including empty ones. The transaction headers
+/// of the batch or block commit to these logs, so the collection has no commitment of its own.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct TransactionLogsCollection(Vec<TransactionLogs>);
+
+impl TransactionLogsCollection {
+    /// The maximum combined content size, in words (1 MiB), of the logs of all transactions in a
+    /// batch or block, excluding log metadata.
+    pub const MAX_NUM_WORDS: usize = 512 * TransactionLogs::MAX_NUM_WORDS;
+
+    /// Creates a collection from the logs of each transaction, in transaction order.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the logs contain more than [`Self::MAX_NUM_WORDS`] content words.
+    pub fn new(logs: Vec<TransactionLogs>) -> Result<Self, TransactionLogError> {
+        let mut num_content_words = 0usize;
+        for logs in &logs {
+            num_content_words = num_content_words
+                .checked_add(logs.num_content_words())
+                .ok_or(TransactionLogError::AggregateLimitExceeded)?;
+            if num_content_words > Self::MAX_NUM_WORDS {
+                return Err(TransactionLogError::AggregateLimitExceeded);
+            }
+        }
+        Ok(Self(logs))
+    }
+
+    /// Returns the logs of each transaction, in transaction order.
+    pub fn as_slice(&self) -> &[TransactionLogs] {
+        &self.0
+    }
+
+    /// Consumes this collection and returns the logs of each transaction, in transaction order.
+    pub fn into_vec(self) -> Vec<TransactionLogs> {
+        self.0
+    }
+
+    /// Checks the collection against the transaction headers of its batch or block.
+    ///
+    /// The headers commit to the logs, so this checks that the collection is consistent with
+    /// `headers`, not that the headers are authentic.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if:
+    /// - the collection does not contain exactly one [`TransactionLogs`] per header.
+    /// - the logs of a transaction do not match the logs commitment of the header at the same
+    ///   position.
+    pub(crate) fn validate_against_headers<'a>(
+        &self,
+        headers: impl Iterator<Item = &'a TransactionHeader> + Clone,
+    ) -> Result<(), TransactionLogError> {
+        if headers.clone().count() != self.0.len() {
+            return Err(TransactionLogError::TransactionCountMismatch);
+        }
+        for (logs, header) in self.0.iter().zip(headers) {
+            if logs.commitment() != header.logs_commitment() {
+                return Err(TransactionLogError::CommitmentMismatch);
+            }
+        }
+        Ok(())
+    }
+}

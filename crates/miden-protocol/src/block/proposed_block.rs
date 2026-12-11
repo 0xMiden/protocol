@@ -27,9 +27,8 @@ use crate::protocol_config::NextProtocolConfig;
 use crate::transaction::{
     OutputNote,
     PartialBlockchain,
-    PublicTransactionLogs,
     TransactionHeader,
-    TransactionLogError,
+    TransactionLogsCollection,
 };
 use crate::{EMPTY_WORD, MAX_BATCHES_PER_BLOCK, Word};
 
@@ -62,6 +61,8 @@ pub struct ProposedBlock {
     /// These are the nullifiers of all input notes after note erasure has been done, so these are
     /// the nullifiers of all _authenticated_ notes consumed in the block.
     created_nullifiers: BTreeMap<Nullifier, NullifierWitness>,
+    /// The logs of each transaction, in the order of the transactions across `batches`.
+    transaction_logs: TransactionLogsCollection,
     /// The merged code patch of the batches in this block.
     code_patch: BlockCodePatch,
     /// The code tree at the state of the previous block header with the witnesses of the created
@@ -176,7 +177,6 @@ impl ProposedBlock {
 
         check_duplicate_batches(&batches)?;
         check_duplicate_transactions(&batches)?;
-        check_public_logs(&batches)?;
 
         // Check timestamp increases monotonically.
         // --------------------------------------------------------------------------------------------
@@ -264,6 +264,17 @@ impl ProposedBlock {
 
         let output_note_batches = compute_block_output_notes(&batches, block_output_notes);
 
+        // Collect the transaction logs of the batches.
+        // --------------------------------------------------------------------------------------------
+
+        let transaction_logs = TransactionLogsCollection::new(
+            batches
+                .iter()
+                .flat_map(|batch| batch.transaction_logs().as_slice())
+                .cloned()
+                .collect(),
+        )?;
+
         // Merge the code patches of the batches.
         // --------------------------------------------------------------------------------------------
 
@@ -282,6 +293,7 @@ impl ProposedBlock {
             account_updated_witnesses,
             output_note_batches,
             created_nullifiers,
+            transaction_logs,
             code_patch,
             partial_code_tree,
             partial_blockchain,
@@ -402,6 +414,12 @@ impl ProposedBlock {
     /// Returns the protocol upgrade scheduled by this block, if any.
     pub fn next_protocol_config(&self) -> Option<&NextProtocolConfig> {
         self.next_protocol_config.as_ref()
+    }
+
+    /// Returns the logs of each transaction, including empty ones, in the order of
+    /// [`Self::transactions`].
+    pub fn transaction_logs(&self) -> &TransactionLogsCollection {
+        &self.transaction_logs
     }
 
     /// Returns the merged code patch of the batches in this block.
@@ -664,6 +682,7 @@ impl ProposedBlock {
         Vec<(AccountId, AccountUpdateWitness)>,
         Vec<OutputNoteBatch>,
         BTreeMap<Nullifier, NullifierWitness>,
+        TransactionLogsCollection,
         BlockCodePatch,
         PartialCodeTree,
         PartialBlockchain,
@@ -674,6 +693,7 @@ impl ProposedBlock {
             self.account_updated_witnesses,
             self.output_note_batches,
             self.created_nullifiers,
+            self.transaction_logs,
             self.code_patch,
             self.partial_code_tree,
             self.partial_blockchain,
@@ -705,14 +725,6 @@ fn check_duplicate_transactions(batches: &[ProvenBatch]) -> Result<(), ProposedB
         }
     }
     Ok(())
-}
-
-fn check_public_logs(batches: &[ProvenBatch]) -> Result<(), TransactionLogError> {
-    PublicTransactionLogs::check_num_content_words(
-        batches
-            .iter()
-            .flat_map(|batch| batch.public_logs().entries().iter().map(|(_, logs)| logs)),
-    )
 }
 
 fn check_timestamp_increases_monotonically(

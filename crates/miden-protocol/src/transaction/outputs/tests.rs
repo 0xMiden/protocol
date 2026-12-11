@@ -36,7 +36,6 @@ use crate::transaction::{
     LogTopic,
     TransactionCodePatch,
     TransactionLog,
-    TransactionLogDetails,
     TransactionLogs,
     TransactionOutputs,
 };
@@ -46,7 +45,7 @@ use crate::{Felt, Word};
 #[rstest]
 #[case::private(ACCOUNT_ID_PRIVATE_SENDER)]
 #[case::public(ACCOUNT_ID_REGULAR_PUBLIC_ACCOUNT_IMMUTABLE_CODE)]
-fn transaction_outputs_preserve_logs_and_apply_submission_visibility(#[case] account_id: u128) {
+fn transaction_outputs_preserve_logs(#[case] account_id: u128) {
     let account_id = account_id.try_into().unwrap();
     let account =
         AccountHeader::new(account_id, Felt::ONE, Word::empty(), Word::empty(), Word::empty());
@@ -68,12 +67,10 @@ fn transaction_outputs_preserve_logs_and_apply_submission_visibility(#[case] acc
         );
         assert_eq!(outputs.logs(), &logs);
         assert_eq!(outputs.logs_commitment(), logs.commitment());
-        let expected = TransactionLogDetails::new(account_id, logs);
         let (final_account, output_notes, output_logs, _) = outputs.into_parts();
-        let actual = TransactionLogDetails::new(account_id, output_logs);
         assert_eq!(final_account, account);
         assert!(output_notes.is_empty());
-        assert_eq!(actual, expected);
+        assert_eq!(output_logs, logs);
     }
 }
 

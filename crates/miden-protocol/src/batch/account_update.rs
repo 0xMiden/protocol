@@ -222,7 +222,6 @@ mod tests {
         OutputNote,
         ProvenTransaction,
         TransactionCodePatch,
-        TransactionLogDetails,
         TransactionLogs,
         TxAccountUpdate,
     };
@@ -274,7 +273,7 @@ mod tests {
             Word::empty(),
             BlockNumber::from(2),
             dummy_execution_proof(),
-            TransactionLogDetails::Public(TransactionLogs::default()),
+            TransactionLogs::default(),
             TransactionCodePatch::default(),
         )
         .unwrap()

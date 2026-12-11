@@ -28,7 +28,6 @@ use miden_protocol::transaction::{
     TransactionCodePatch,
     TransactionHeader,
     TransactionLog,
-    TransactionLogDetails,
     TransactionLogs,
     TxAccountUpdate,
 };
@@ -151,11 +150,6 @@ fn submitted_transaction_logs_and_headers_roundtrip(#[case] account_type: Accoun
         .unwrap(),
     ])
     .unwrap();
-    let data = if account_type.is_public() {
-        TransactionLogDetails::Public(logs.clone())
-    } else {
-        TransactionLogDetails::Private(logs.commitment())
-    };
     let update =
         TxAccountUpdate::new(account, dummy_word(1), dummy_word(2), patch_commitment, details)
             .unwrap();
@@ -167,12 +161,16 @@ fn submitted_transaction_logs_and_headers_roundtrip(#[case] account_type: Accoun
         dummy_word(3),
         3u32.into(),
         dummy_execution_proof(),
-        data,
+        logs,
         TransactionCodePatch::default(),
     )
     .unwrap();
     let bytes = proto::transaction::ProvenTransaction::from(&tx).encode_to_vec();
     let message = proto::transaction::ProvenTransaction::decode(bytes.as_slice()).unwrap();
+    // The logs are required for every account type and cannot be omitted.
+    let mut without_logs = message.clone();
+    without_logs.logs = None;
+    assert!(without_logs.decode_fields().is_err());
     assert_eq!(message.decode_fields().unwrap().build_unchecked().unwrap(), tx);
     let header = TransactionHeader::from(&tx);
     let header_bytes = proto::transaction::TransactionHeader::from(&header).encode_to_vec();
