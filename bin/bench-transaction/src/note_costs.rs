@@ -185,10 +185,9 @@ impl PricedNote {
             PricedNote::Usdcx(UsdcxNote::XUSDC_BURN) => {
                 &[ExecutionBenchmark::ConsumeXUsdcBurnNetwork]
             },
-            PricedNote::Usdcx(UsdcxNote::XRESERVE_SET_ATTESTER) => &[
-                ExecutionBenchmark::ConsumeXReserveSetAttesterEnableNetwork,
-                ExecutionBenchmark::ConsumeXReserveSetAttesterDisableNetwork,
-            ],
+            PricedNote::Usdcx(UsdcxNote::XRESERVE_SET_ATTESTER) => {
+                &[ExecutionBenchmark::ConsumeXReserveSetAttesterNetwork]
+            },
         }
     }
 
@@ -288,8 +287,6 @@ fn path_label(bench: ExecutionBenchmark) -> &'static str {
         ExecutionBenchmark::ConsumeB2AggPopulatedWithFee => "2^31-1 leaves",
         ExecutionBenchmark::ConsumeXUsdcMintNetwork => "empty hook data",
         ExecutionBenchmark::ConsumeXUsdcMintMaxHookDataNetwork => "max hook data",
-        ExecutionBenchmark::ConsumeXReserveSetAttesterEnableNetwork => "enable",
-        ExecutionBenchmark::ConsumeXReserveSetAttesterDisableNetwork => "disable",
         _ => unreachable!("only scenarios of multi-path priced notes have path labels"),
     }
 }

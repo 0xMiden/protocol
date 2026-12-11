@@ -56,8 +56,7 @@ pub enum ExecutionBenchmark {
     ConsumeXUsdcMintNetwork,
     ConsumeXUsdcMintMaxHookDataNetwork,
     ConsumeXUsdcBurnNetwork,
-    ConsumeXReserveSetAttesterEnableNetwork,
-    ConsumeXReserveSetAttesterDisableNetwork,
+    ConsumeXReserveSetAttesterNetwork,
 }
 
 impl ExecutionBenchmark {
@@ -114,8 +113,7 @@ impl ExecutionBenchmark {
             ExecutionBenchmark::ConsumeXUsdcMintNetwork,
             ExecutionBenchmark::ConsumeXUsdcMintMaxHookDataNetwork,
             ExecutionBenchmark::ConsumeXUsdcBurnNetwork,
-            ExecutionBenchmark::ConsumeXReserveSetAttesterEnableNetwork,
-            ExecutionBenchmark::ConsumeXReserveSetAttesterDisableNetwork,
+            ExecutionBenchmark::ConsumeXReserveSetAttesterNetwork,
         ]
     }
 }
@@ -273,11 +271,8 @@ impl fmt::Display for ExecutionBenchmark {
             ExecutionBenchmark::ConsumeXUsdcBurnNetwork => {
                 write!(f, "consume xUSDC BURN note (network account)")
             },
-            ExecutionBenchmark::ConsumeXReserveSetAttesterEnableNetwork => {
-                write!(f, "consume XRESERVE_SET_ATTESTER note (enable, network account)")
-            },
-            ExecutionBenchmark::ConsumeXReserveSetAttesterDisableNetwork => {
-                write!(f, "consume XRESERVE_SET_ATTESTER note (disable, network account)")
+            ExecutionBenchmark::ConsumeXReserveSetAttesterNetwork => {
+                write!(f, "consume XRESERVE_SET_ATTESTER note (network account)")
             },
         }
     }

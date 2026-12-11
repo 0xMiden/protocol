@@ -259,11 +259,8 @@ pub async fn build_benchmark_context(bench: ExecutionBenchmark) -> Result<MockTr
             usdcx_faucet::tx_consume_xusdc_mint_note(HookData::MAX_LEN)
         },
         ExecutionBenchmark::ConsumeXUsdcBurnNetwork => usdcx_faucet::tx_consume_xusdc_burn_note(),
-        ExecutionBenchmark::ConsumeXReserveSetAttesterEnableNetwork => {
-            usdcx_faucet::tx_consume_xreserve_set_attester_note(true)
-        },
-        ExecutionBenchmark::ConsumeXReserveSetAttesterDisableNetwork => {
-            usdcx_faucet::tx_consume_xreserve_set_attester_note(false)
+        ExecutionBenchmark::ConsumeXReserveSetAttesterNetwork => {
+            usdcx_faucet::tx_consume_xreserve_set_attester_note()
         },
     }
 }
