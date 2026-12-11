@@ -12,48 +12,7 @@ use miden_protocol::transaction::TransactionKernel;
 use miden_protocol::utils::serde::Serializable;
 use miden_protocol::{CoreLibrary, MastForest, ProtocolLib};
 use miden_standards::StandardsLib;
-use miden_standards::account::access::{
-    Authority,
-    Ownable2Step,
-    Pausable,
-    PausableManager,
-    RoleBasedAccessControl,
-};
-use miden_standards::account::auth::{
-    AuthGuardedMultisig,
-    AuthHotColdGuardian,
-    AuthMultisig,
-    AuthMultisigSmart,
-    AuthNetworkAccount,
-    AuthSingleSig,
-    AuthTxFeeCollector,
-    NoAuth,
-};
-use miden_standards::account::faucets::{FungibleFaucet, NonFungibleFaucet};
-use miden_standards::account::fees::{BasicConstantFeePolicy, ConstantFeeManager};
-use miden_standards::account::inspection::{AccountSchemaCommitment, CodeInspection};
-use miden_standards::account::note_creator::NoteCreator;
-use miden_standards::account::oracle::PriceOracle;
-use miden_standards::account::policies::{
-    AllowlistManager,
-    BasicAllowlist,
-    BasicBlocklist,
-    BlocklistManager,
-    BurnAllowAll,
-    BurnOwnerOnly,
-    EncryptedAssetsSendPolicy,
-    MinBurnAmount,
-    MintAllowAll,
-    MintNoteScriptOnly,
-    MintOwnerOnly,
-    SupplyRestrictionManager,
-    SupplyRestrictionPolicy,
-    TokenPolicyManager,
-    TransferAllowAll,
-};
-use miden_standards::account::upgrade::UpgradeManager;
-use miden_standards::account::wallets::BasicWallet;
-use miden_standards::note::EncryptedAssetsIssuerKey;
+use miden_standards::account::components::StandardAccountComponent;
 use miden_usdcx::account::XReserveFaucetExtension;
 use miden_usdcx::account::xreserve::XReserveStablecoinBuilder;
 use miden_usdcx::note::xreserve_admin::XReserveSetAttesterNote;
@@ -179,57 +138,7 @@ fn genesis_code() -> [(&'static str, Vec<Arc<MastForest>>); 7] {
 
 /// Returns the code of every account component in the standards crate.
 fn standard_components() -> Vec<Arc<MastForest>> {
-    [
-        // access
-        Authority::code(),
-        Ownable2Step::code(),
-        Pausable::code(),
-        PausableManager::code(),
-        RoleBasedAccessControl::code(),
-        // auth
-        AuthGuardedMultisig::code(),
-        AuthHotColdGuardian::code(),
-        AuthMultisig::code(),
-        AuthMultisigSmart::code(),
-        AuthNetworkAccount::code(),
-        AuthSingleSig::code(),
-        AuthTxFeeCollector::code(),
-        NoAuth::code(),
-        // faucets
-        FungibleFaucet::code(),
-        NonFungibleFaucet::code(),
-        // fees
-        BasicConstantFeePolicy::code(),
-        ConstantFeeManager::code(),
-        // inspection
-        AccountSchemaCommitment::code(),
-        CodeInspection::code(),
-        // policies
-        BurnAllowAll::code(),
-        BurnOwnerOnly::code(),
-        MinBurnAmount::code(),
-        MintAllowAll::code(),
-        MintNoteScriptOnly::code(),
-        MintOwnerOnly::code(),
-        TokenPolicyManager::code(),
-        AllowlistManager::code(),
-        BasicAllowlist::code(),
-        BasicBlocklist::code(),
-        BlocklistManager::code(),
-        EncryptedAssetsSendPolicy::code(),
-        SupplyRestrictionManager::code(),
-        SupplyRestrictionPolicy::code(),
-        TransferAllowAll::code(),
-        // other
-        EncryptedAssetsIssuerKey::code(),
-        NoteCreator::code(),
-        PriceOracle::code(),
-        UpgradeManager::code(),
-        BasicWallet::code(),
-    ]
-    .into_iter()
-    .map(component_forest)
-    .collect()
+    StandardAccountComponent::all_codes().iter().map(component_forest).collect()
 }
 
 /// Returns the [`MastForest`] of an account component.

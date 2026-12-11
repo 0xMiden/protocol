@@ -1,6 +1,8 @@
-use std::env;
+use std::fmt::Write;
 use std::path::Path;
 use std::process::Command;
+use std::sync::Arc;
+use std::{env, fs};
 
 use miden_assembly::ProjectTargetSelector;
 use miden_assembly::diagnostics::{IntoDiagnostic, Result, WrapErr};
@@ -10,6 +12,7 @@ use miden_protocol::ProtocolLib;
 use miden_protocol::account::component::AccountComponentMetadata;
 use miden_protocol::transaction::TransactionKernel;
 use miden_protocol::utils::serde::Serializable;
+use miden_protocol::vm::Package;
 use miden_protocol_build_utils::{
     ErrorModule,
     PROJECT_MANIFEST,
@@ -28,6 +31,7 @@ const ASM_STANDARDS_DIR: &str = "standards";
 const ASM_COMPONENTS_DIR: &str = "components";
 
 const STANDARDS_ERRORS_RS_FILE: &str = "standards_errors.rs";
+const COMPONENT_PACKAGES_RS_FILE: &str = "component_packages.rs";
 const STANDARDS_ERRORS_ARRAY_NAME: &str = "STANDARDS_ERRORS";
 
 // PRE-PROCESSING
@@ -96,17 +100,43 @@ fn main() -> Result<()> {
     // compile account components (each member of the components workspace becomes its own package)
     // and embed each component's manifest metadata into its package. Parsing the metadata here
     // makes a malformed schema fail the build instead of the first instantiation.
-    assemble_workspace(
+    let components = assemble_workspace(
         source_dir.join(ASM_COMPONENTS_DIR).join(PROJECT_MANIFEST),
         &mut registry,
         &target_dir.join(ASM_COMPONENTS_DIR),
         skip_assembly,
         |metadata| Ok(AccountComponentMetadata::from_toml(metadata).into_diagnostic()?.to_bytes()),
     )?;
+    generate_component_packages_file(&components, &build_dir)?;
 
     generate_error_constants(&source_dir, &build_dir)?;
 
     Ok(())
+}
+
+// COMPONENT PACKAGES FILE GENERATION
+// ================================================================================================
+
+/// Generates a Rust file that embeds the package of every account component in `components`, so
+/// the crate can expose all of its components without listing them by hand.
+///
+/// The generated file is written to `build_dir` (i.e. `OUT_DIR`) and included via `include!`
+/// in the source.
+fn generate_component_packages_file(components: &[Arc<Package>], build_dir: &str) -> Result<()> {
+    let mut entries = String::new();
+    for package in components {
+        let name: &str = &package.name;
+        let relative_path =
+            format!("/{ASSETS_DIR}/{ASM_COMPONENTS_DIR}/{name}.{}", Package::EXTENSION);
+        writeln!(entries, "    include_bytes!(concat!(env!(\"OUT_DIR\"), {relative_path:?})),")
+            .into_diagnostic()?;
+    }
+
+    let content = format!(
+        "/// The packages of all account components compiled by the build script.\n\
+         const COMPONENT_PACKAGES: &[&[u8]] = &[\n{entries}];\n"
+    );
+    fs::write(Path::new(build_dir).join(COMPONENT_PACKAGES_RS_FILE), content).into_diagnostic()
 }
 
 // ERROR CONSTANTS FILE GENERATION
