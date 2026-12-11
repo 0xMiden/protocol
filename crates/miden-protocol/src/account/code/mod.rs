@@ -323,13 +323,9 @@ impl Serializable for AccountCode {
     }
 
     fn get_size_hint(&self) -> usize {
-        // TODO: Replace with proper calculation.
-        let mut mast_forest_target = Vec::new();
-        self.mast.write_hashless(&mut mast_forest_target);
-
         // Size of the serialized procedures length.
         let u8_size = 0u8.get_size_hint();
-        let mut size = u8_size + mast_forest_target.len();
+        let mut size = u8_size + self.mast.hashless_size_hint();
 
         for procedure in self.procedures() {
             size += procedure.get_size_hint();

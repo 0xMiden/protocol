@@ -255,6 +255,7 @@ mod tests {
     use super::{Felt, NoteScript};
     use crate::testing::assembler::assemble_test_package;
     use crate::testing::note::DEFAULT_NOTE_SCRIPT;
+    use crate::utils::serde::Serializable;
 
     #[test]
     fn test_note_script_to_from_mast_elements() -> anyhow::Result<()> {
@@ -268,6 +269,20 @@ mod tests {
         let encoded = note_script.to_elements();
         let decoded = NoteScript::try_from_elements(&encoded)?;
         assert_eq!(note_script, decoded);
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_note_script_size_hint() -> anyhow::Result<()> {
+        let package = assemble_test_package(
+            "test-note-script-size-hint",
+            "test::note_size_hint",
+            DEFAULT_NOTE_SCRIPT,
+        );
+        let note_script = NoteScript::from_package(&package)?;
+
+        assert_eq!(note_script.to_bytes().len(), note_script.get_size_hint());
 
         Ok(())
     }

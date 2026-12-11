@@ -1,7 +1,6 @@
 use alloc::collections::BTreeSet;
 use alloc::sync::Arc;
 use alloc::vec;
-use alloc::vec::Vec;
 use core::marker::PhantomData;
 
 use miden_core::mast::MastNodeExt;
@@ -95,15 +94,9 @@ impl<Kind: CodePatchKind> CodePatch<Kind> {
             return Err(CodePatchError::AdviceMapNotEmpty);
         }
 
-        // TODO: replace the temporary serialization with a size-hint API on MastForest once it
-        // becomes available.
-        let mut serialized_mast = Vec::new();
-        mast.write_hashless(&mut serialized_mast);
-        if serialized_mast.len() > Kind::MAX_SIZE as usize {
-            return Err(CodePatchError::SizeLimitExceeded {
-                size: serialized_mast.len(),
-                max_size: Kind::MAX_SIZE,
-            });
+        let size = mast.hashless_size_hint();
+        if size > Kind::MAX_SIZE as usize {
+            return Err(CodePatchError::SizeLimitExceeded { size, max_size: Kind::MAX_SIZE });
         }
 
         Ok(Self::new_unchecked(mast))
@@ -246,6 +239,7 @@ fn find_unreachable_node(mast: &MastForest) -> Option<Word> {
 #[cfg(test)]
 mod tests {
     use alloc::vec;
+    use alloc::vec::Vec;
 
     use assert_matches::assert_matches;
     use miden_core::mast::{BasicBlockNodeBuilder, ExternalNodeBuilder, MastNode};
