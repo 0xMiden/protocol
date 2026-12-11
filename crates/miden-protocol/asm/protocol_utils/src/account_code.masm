@@ -1,0 +1,52 @@
+use {AccountProcedureRoot} from miden::protocol_utils::types
+use miden::core::crypto::hashes::eidos
+
+# CONSTANTS
+# =================================================================================================
+
+# Eidos domain tag of the account code upgrades commitment, see the Rust `ProtocolDomainRegistry`.
+const ACCOUNT_CODE_UPGRADES_COMMITMENT_DOMAIN = 0x02000901
+
+# The number of elements the account code upgrades commitment hashes: the removed and added
+# procedures commitments and the new authentication procedure root.
+const CODE_UPGRADES_COMMITMENT_NUM_ELEMENTS = 12
+
+# PUBLIC PROCEDURES
+# =================================================================================================
+
+#! Computes the commitment to an account code upgrade, which `native_account::upgrade` takes as its
+#! CODE_UPGRADES_COMMITMENT.
+#!
+#! Inputs:  [REMOVED_ROOTS_COMMITMENT, ADDED_ROOTS_COMMITMENT, NEW_AUTH_ROOT]
+#! Outputs: [CODE_UPGRADES_COMMITMENT]
+#!
+#! Where:
+#! - REMOVED_ROOTS_COMMITMENT is the sequential hash of the removed procedure roots, sorted in
+#!   ascending order.
+#! - ADDED_ROOTS_COMMITMENT is the sequential hash of the added procedure roots, sorted in
+#!   ascending order.
+#! - NEW_AUTH_ROOT is the root of the new authentication procedure, or the empty word if the
+#!   upgrade keeps the current one.
+#! - CODE_UPGRADES_COMMITMENT is the hash of the inputs in the account code upgrades commitment
+#!   domain.
+#!
+#! Invocation: exec
+pub proc compute_code_upgrades_commitment(
+    removed_roots_commitment: word,
+    added_roots_commitment: word,
+    new_auth_root: AccountProcedureRoot
+) -> word
+    push.CODE_UPGRADES_COMMITMENT_NUM_ELEMENTS push.ACCOUNT_CODE_UPGRADES_COMMITMENT_DOMAIN
+    exec.eidos::init_chaining_word_in_domain
+    # => [CHAINING_WORD, REMOVED_ROOTS_COMMITMENT, ADDED_ROOTS_COMMITMENT, NEW_AUTH_ROOT]
+
+    movdnw.2 exec.eidos::compress
+    # => [BLOCK_LO, BLOCK_HI, CHAINING_WORD', NEW_AUTH_ROOT]
+
+    # the final block consists of NEW_AUTH_ROOT and zero padding
+    dropw dropw swapw padw swapw
+    # => [NEW_AUTH_ROOT, EMPTY_WORD, CHAINING_WORD']
+
+    exec.eidos::compress exec.eidos::digest
+    # => [CODE_UPGRADES_COMMITMENT]
+end

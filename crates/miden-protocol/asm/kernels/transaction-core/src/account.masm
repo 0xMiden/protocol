@@ -10,6 +10,7 @@ use {
 } from miden::protocol_utils::types
 use {AccountData, Commitment, StorageSlot} from miden::tx_kernel_core::types
 use miden::tx_kernel_core::account_update
+use miden::protocol_utils::account_code
 use miden::protocol_utils::account_id
 use miden::tx_kernel_core::asset_vault
 use miden::tx_kernel_core::callbacks
@@ -149,13 +150,6 @@ const MAX_NUM_PROCEDURES = 256
 # maximum number of procedures following the authentication procedure.
 const MAX_NUM_UPGRADE_PROCEDURE_ROOTS = MAX_NUM_PROCEDURES - 1
 
-# Eidos domain tag of the account code upgrades commitment, see the Rust `ProtocolDomainRegistry`.
-const ACCOUNT_CODE_UPGRADES_COMMITMENT_DOMAIN = 0x02000901
-
-# The number of elements the account code upgrades commitment hashes: the removed and added
-# procedures commitments and the new authentication procedure root.
-const CODE_UPGRADES_COMMITMENT_NUM_ELEMENTS = 12
-
 # The local memory offset at which account::upgrade loads the removed procedure roots.
 const UPGRADE_REMOVED_ROOTS_LOC = 0
 
@@ -253,7 +247,7 @@ const ACCOUNT_AFTER_INCREMENT_NONCE_EVENT = event("miden::protocol::account::aft
 const ACCOUNT_PUSH_PROCEDURE_INDEX_EVENT = event("miden::protocol::account::push_procedure_index")
 
 # Event emitted before the procedure roots of an account code upgrade are loaded from the advice
-# inputs.
+# map, so that the host can record the upgraded code.
 const ACCOUNT_BEFORE_CODE_UPGRADE_EVENT = event("miden::protocol::account::before_code_upgrade")
 
 # CONSTANT ACCESSORS
@@ -977,9 +971,9 @@ end
 #! native account in memory do not change, so the current authentication procedure authenticates
 #! the upgrade.
 #!
-#! The host provides the procedure roots of the upgrade in the advice map in response to the event
-#! emitted before they are loaded. The added procedure roots and the new authentication procedure
-#! root are kept in the code upgrade section of the kernel memory.
+#! The procedure roots of the upgrade are loaded from the advice map, which the host also reads in
+#! response to the event emitted before they are loaded. The added procedure roots and the new
+#! authentication procedure root are kept in the code upgrade section of the kernel memory.
 #!
 #! An empty CODE_UPGRADES_COMMITMENT is a no-op, and so is an upgrade that results in the current
 #! code.
@@ -1046,7 +1040,7 @@ pub proc upgrade(code_upgrades_commitment: Commitment, storage_upgrade_commitmen
     # => [has_code_upgrades, CODE_UPGRADES_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
 
     if.true
-        # let the host provide the procedure roots of the upgrade in the advice map
+        # let the host record the upgraded code
         emit.ACCOUNT_BEFORE_CODE_UPGRADE_EVENT
         # => [CODE_UPGRADES_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
 
@@ -2506,7 +2500,7 @@ proc load_code_upgrade(
     #        removed_roots_end_ptr, CODE_UPGRADES_COMMITMENT]
     # AS => []
 
-    swapw.2 exec.hash_code_upgrade
+    swapw.2 exec.account_code::compute_code_upgrades_commitment
     # => [COMPUTED_CODE_UPGRADES_COMMITMENT, removed_roots_end_ptr, CODE_UPGRADES_COMMITMENT]
 
     movup.4 movdn.8
@@ -2547,37 +2541,6 @@ proc pipe_upgrade_procedure_roots(
 
     exec.protocol_mem::pipe_strictly_sorted_words_to_memory
     # => [ROOTS_COMMITMENT, end_ptr]
-end
-
-#! Computes the commitment to an account code upgrade.
-#!
-#! Inputs:  [REMOVED_ROOTS_COMMITMENT, ADDED_ROOTS_COMMITMENT, NEW_AUTH_ROOT]
-#! Outputs: [CODE_UPGRADES_COMMITMENT]
-#!
-#! Where:
-#! - REMOVED_ROOTS_COMMITMENT is the commitment to the removed procedure roots.
-#! - ADDED_ROOTS_COMMITMENT is the commitment to the added procedure roots.
-#! - NEW_AUTH_ROOT is the root of the new authentication procedure, or the empty word.
-#! - CODE_UPGRADES_COMMITMENT is the hash of the inputs in the account code upgrades commitment
-#!   domain.
-proc hash_code_upgrade(
-    removed_roots_commitment: Commitment,
-    added_roots_commitment: Commitment,
-    new_auth_root: AccountProcedureRoot
-) -> Commitment
-    push.CODE_UPGRADES_COMMITMENT_NUM_ELEMENTS push.ACCOUNT_CODE_UPGRADES_COMMITMENT_DOMAIN
-    exec.eidos::init_chaining_word_in_domain
-    # => [CHAINING_WORD, REMOVED_ROOTS_COMMITMENT, ADDED_ROOTS_COMMITMENT, NEW_AUTH_ROOT]
-
-    movdnw.2 exec.eidos::compress
-    # => [BLOCK_LO, BLOCK_HI, CHAINING_WORD', NEW_AUTH_ROOT]
-
-    # the final block consists of NEW_AUTH_ROOT and zero padding
-    dropw dropw swapw padw swapw
-    # => [NEW_AUTH_ROOT, EMPTY_WORD, CHAINING_WORD']
-
-    exec.eidos::compress exec.eidos::digest
-    # => [CODE_UPGRADES_COMMITMENT]
 end
 
 #! Computes the procedures of the native account code after the loaded code upgrade and returns
