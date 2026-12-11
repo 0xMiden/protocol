@@ -39,7 +39,8 @@ impl TransactionLogsCollection {
     /// Callers must use the returned headers.
     ///
     /// # Panics
-    /// Panics if the templates contain invalid note associations.
+    /// Panics if the templates contain invalid note associations or the mock logs exceed
+    /// [`Self::MAX_NUM_WORDS`].
     pub fn mock_for_batch(headers: OrderedTransactionHeaders) -> (OrderedTransactionHeaders, Self) {
         let (mut batches, logs) = Self::mock_for_block(vec![headers]);
         (batches.remove(0), logs)
@@ -52,7 +53,8 @@ impl TransactionLogsCollection {
     /// header in the same order.
     ///
     /// # Panics
-    /// Panics if the templates contain invalid note associations.
+    /// Panics if the templates contain invalid note associations or the mock logs exceed
+    /// [`Self::MAX_NUM_WORDS`].
     pub fn mock_for_block(
         batches: Vec<OrderedTransactionHeaders>,
     ) -> (Vec<OrderedTransactionHeaders>, Self) {

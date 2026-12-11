@@ -650,8 +650,8 @@ pub enum BlockAccountUpdateError {
 
 #[derive(Debug, Error)]
 pub enum BlockBodyError {
-    /// Public log contents or aggregate limits are invalid.
-    #[error("invalid public transaction logs")]
+    /// Transaction logs do not match the block's transaction headers.
+    #[error("invalid transaction logs")]
     TransactionLogs(#[from] TransactionLogError),
     #[error("block has {0} account updates but at most {MAX_ACCOUNTS_PER_BLOCK} are allowed")]
     TooManyAccountUpdates(usize),
@@ -1356,8 +1356,8 @@ impl From<NewPublicAccountValidationError> for BlockAccountUpdateError {
 
 #[derive(Debug, Error)]
 pub enum ProposedBatchError {
-    /// Public log contents or aggregate limits are invalid.
-    #[error("invalid public transaction logs")]
+    /// Transaction logs exceed the aggregate content word limit.
+    #[error("invalid transaction logs")]
     TransactionLogs(#[from] TransactionLogError),
     #[error("failed to merge the code patches of the transactions")]
     CodePatchMerge(#[source] CodePatchError),
@@ -1482,7 +1482,7 @@ pub enum ProposedBatchError {
 
 #[derive(Debug, Error)]
 pub enum ProvenBatchError {
-    #[error("invalid public transaction logs")]
+    #[error("invalid transaction logs")]
     TransactionLogs(#[from] TransactionLogError),
     #[error("transaction batch must contain at least one transaction")]
     EmptyTransactionBatch,
@@ -1583,7 +1583,7 @@ pub enum BlockOutputError {
 
 #[derive(Debug, Error)]
 pub enum ProposedBlockError {
-    #[error("invalid public transaction logs")]
+    #[error("invalid transaction logs")]
     TransactionLogs(#[from] TransactionLogError),
     #[error("block must contain at least one transaction batch")]
     EmptyBlock,
