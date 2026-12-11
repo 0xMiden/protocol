@@ -1,6 +1,6 @@
 //! Tests for the [`miden_standards::account::policies::TokenRestrictionManager`] component, the
 //! `TOKEN_RESTRICTION_CONFIG` standard note that dispatches its admin procedures, and the
-//! [`miden_standards::account::policies::TokenRestrictionPolicy`] send and burn policies.
+//! [`miden_standards::account::policies::TokenRestrictionPolicy`] send policy.
 //!
 //! The tests of the component and the policies run against both ways a faucet's authority can
 //! change restrictions (see [`Restrictor`]).
@@ -33,7 +33,6 @@ use miden_standards::errors::standards::{
     ERR_TOKEN_RESTRICTION_CONFIG_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS,
     ERR_TOKEN_RESTRICTION_CONFIG_UNKNOWN_VARIANT,
     ERR_TOKEN_RESTRICTION_FREEZE_TOKEN_IS_RESTRICTED,
-    ERR_TOKEN_RESTRICTION_POLICY_BURNED_TOKEN_IS_RESTRICTED,
     ERR_TOKEN_RESTRICTION_POLICY_SENT_TOKEN_IS_RESTRICTED,
     ERR_TOKEN_RESTRICTION_UNFREEZE_TOKEN_IS_NOT_FROZEN,
 };
@@ -106,7 +105,7 @@ impl Setup {
 }
 
 /// A non-fungible faucet carrying the [`TokenRestrictionManager`] component, gated as given by
-/// its [`Restrictor`], and the token restriction send and burn policies, on a mock chain with a
+/// its [`Restrictor`], and the token restriction send policy, on a mock chain with a
 /// holder of its tokens.
 struct TestFaucet {
     mock_chain: MockChain,
@@ -119,7 +118,7 @@ struct TestFaucet {
 }
 
 impl TestFaucet {
-    /// Builds the faucet with the token restriction send and burn policies, and issues a token for
+    /// Builds the faucet with the token restriction send policy, and issues a token for
     /// each of the given seeds. The holder holds the issued tokens and [`foreign_asset`].
     ///
     /// The `setup` for the tokens and the holder ID is committed to the chain, so the faucet and
@@ -153,7 +152,7 @@ impl TestFaucet {
             .with_components(
                 TokenPolicyManager::builder()
                     .active_mint_policy(MintPolicy::allow_all())
-                    .active_burn_policy(BurnPolicy::token_restriction())
+                    .active_burn_policy(BurnPolicy::allow_all())
                     .active_send_policy(SendPolicy::token_restriction())
                     .active_receive_policy(ReceivePolicy::allow_all())
                     .build(),
@@ -751,33 +750,6 @@ async fn frozen_token_can_be_received(
     faucet.restrict_and_commit(freeze(token)).await?;
 
     faucet.receive(receive_note).await?;
-
-    Ok(())
-}
-
-/// A frozen token cannot be burned.
-#[rstest]
-#[tokio::test]
-async fn frozen_token_cannot_be_burned(
-    #[values(Restrictor::OwnerNotes, Restrictor::SignedCalls)] restrictor: Restrictor,
-) -> anyhow::Result<()> {
-    let (mut faucet, [token], setup_notes) = TestFaucet::new(restrictor, [1], |[token], _| {
-        Ok(Setup {
-            notes: vec![burn_note(*token)?],
-            restrictions: vec![freeze(*token)],
-        })
-    })
-    .await?;
-    let [burn_note] = setup_notes.try_into().expect("one setup note");
-    faucet.restrict_and_commit(freeze(token)).await?;
-
-    let result = faucet.consume(burn_note).await?;
-
-    assert_transaction_executor_error!(
-        result,
-        ERR_TOKEN_RESTRICTION_POLICY_BURNED_TOKEN_IS_RESTRICTED
-    );
-    assert_eq!(faucet.restriction(token)?, TokenRestriction::Frozen);
 
     Ok(())
 }

@@ -1,11 +1,11 @@
 # miden::standards::faucets::policies::transfer::token_restriction_policy
 #
-# Token restriction send and burn policies: reject output notes holding restricted tokens of the
-# issuing faucet, and reject burning a restricted token.
+# Token restriction send policy: rejects output notes holding restricted tokens of the issuing
+# faucet.
 #
-# Receiving tokens is never restricted.
+# Receiving and burning tokens are never restricted.
 
-use {Asset, NoteAttachmentCount, NoteAttachmentListCommitment, OutputNoteIndex}
+use {NoteAttachmentCount, NoteAttachmentListCommitment, OutputNoteIndex}
     from miden::protocol::types
 use miden::protocol::account_id
 use miden::protocol::active_account
@@ -26,8 +26,6 @@ const NOTE_ASSETS_LOC = 0
 # ================================================================================================
 
 const ERR_TOKEN_RESTRICTION_POLICY_SENT_TOKEN_IS_RESTRICTED = "output note holds a restricted token"
-
-const ERR_TOKEN_RESTRICTION_POLICY_BURNED_TOKEN_IS_RESTRICTED = "token to burn is restricted"
 
 # POLICY PROCEDURES
 # ================================================================================================
@@ -50,33 +48,6 @@ const ERR_TOKEN_RESTRICTION_POLICY_BURNED_TOKEN_IS_RESTRICTED = "token to burn i
 @account_procedure
 pub proc check_send_policy(note_idx: OutputNoteIndex) -> (NoteAttachmentCount, NoteAttachmentListCommitment)
     exec.check_output_note
-    # => [pad(16)]
-end
-
-#! Burn policy that rejects burning a restricted token.
-#!
-#! Inputs:  [ASSET_ID, ASSET_VALUE, pad(8)]
-#! Outputs: [pad(16)]
-#!
-#! Where:
-#! - ASSET_ID and ASSET_VALUE are the ID and value of the token being burned.
-#!
-#! Panics if:
-#! - the token is restricted.
-#!
-#! Invocation: call
-@account_procedure
-pub proc check_burn_policy(asset: Asset)
-    exec.asset::id_into_asset_class
-    # => [token_id_suffix, token_id_prefix, ASSET_VALUE, pad(10)]
-
-    exec.token_restriction::is_restricted
-    # => [is_restricted, ASSET_VALUE, pad(11)]
-
-    assertz.err=ERR_TOKEN_RESTRICTION_POLICY_BURNED_TOKEN_IS_RESTRICTED
-    # => [ASSET_VALUE, pad(12)]
-
-    dropw
     # => [pad(16)]
 end
 

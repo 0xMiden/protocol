@@ -25,26 +25,19 @@ procedure_root!(
     TokenRestrictionPolicy::code()
 );
 
-procedure_root!(
-    TOKEN_RESTRICTION_POLICY_BURN_ROOT,
-    TOKEN_RESTRICTION_POLICY_LIBRARY_PATH,
-    TokenRestrictionPolicy::BURN_PROC_NAME,
-    TokenRestrictionPolicy::code()
-);
-
 // TOKEN RESTRICTION POLICY
 // ================================================================================================
 
 /// The token restriction policy account component of a non-fungible faucet.
 ///
-/// Installs the [`TokenRestrictionStorage`] plus the `check_send_policy` and `check_burn_policy`
-/// predicate procedures. Pair with a [`crate::account::policies::TokenPolicyManager`] whose send
-/// policy map includes [`TokenRestrictionPolicy::send_root`] and whose burn policy map includes
-/// [`TokenRestrictionPolicy::burn_root`], and with a
+/// Installs the [`TokenRestrictionStorage`] plus the `check_send_policy` predicate procedure. Pair
+/// with a [`crate::account::policies::TokenPolicyManager`] whose send policy map includes
+/// [`TokenRestrictionPolicy::send_root`], and with a
 /// [`crate::account::policies::TokenRestrictionManager`] to freeze and unfreeze tokens.
 ///
-/// When active, an output note holding a restricted token of the faucet cannot be created, and a
-/// restricted token cannot be burned. Receiving tokens is never restricted.
+/// When active, an output note holding a restricted token of the faucet cannot be created.
+/// Receiving and burning tokens are never restricted: burning takes a token out of circulation,
+/// which is what restricting it aims at.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TokenRestrictionPolicy;
 
@@ -54,7 +47,6 @@ impl TokenRestrictionPolicy {
         "miden::standards::faucets::policies::transfer::token_restriction_policy";
 
     const SEND_PROC_NAME: &'static str = "check_send_policy";
-    const BURN_PROC_NAME: &'static str = "check_burn_policy";
 
     /// Returns the [`AccountComponentCode`] of this component.
     pub fn code() -> &'static AccountComponentCode {
@@ -64,11 +56,6 @@ impl TokenRestrictionPolicy {
     /// Returns the procedure root of the send policy procedure.
     pub fn send_root() -> AccountProcedureRoot {
         *TOKEN_RESTRICTION_POLICY_SEND_ROOT
-    }
-
-    /// Returns the procedure root of the burn policy procedure.
-    pub fn burn_root() -> AccountProcedureRoot {
-        *TOKEN_RESTRICTION_POLICY_BURN_ROOT
     }
 
     /// Returns the [`AccountComponentMetadata`] for this component.

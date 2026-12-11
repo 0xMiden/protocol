@@ -13,7 +13,7 @@ miden-protocol.workspace  = true
 miden-standards.workspace = true
 
 [package.metadata.account-component]
-description = "Send and burn policies rejecting restricted non-fungible tokens"
+description = "Send policy rejecting restricted non-fungible tokens"
 name        = "miden::standards::faucets::policies::transfer::token_restriction_policy"
 version     = "1.0.0"
 

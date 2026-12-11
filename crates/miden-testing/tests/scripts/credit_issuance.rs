@@ -1375,9 +1375,9 @@ fn fee_asset(amount: u64) -> anyhow::Result<Asset> {
 /// Creates a new public non-fungible faucet authenticated by a signature, and returns it with the
 /// authenticator holding its key.
 ///
-/// The faucet mints only through `MINT_ON_PAYMENT` notes, and anyone can burn a bond that is not
-/// frozen. The originator can freeze and unfreeze bonds through the token restriction manager. The
-/// faucet is also a basic wallet, through whose vault the `ESCROW` note pays the principal.
+/// The faucet mints only through `MINT_ON_PAYMENT` notes, and anyone can burn. The originator can
+/// freeze and unfreeze bonds through the token restriction manager. The faucet is also a basic
+/// wallet, through whose vault the `ESCROW` note pays the principal.
 fn create_nft_faucet(
     init_seed: [u8; 32],
     send_policy: Option<SendPolicy>,
@@ -1394,7 +1394,7 @@ fn create_nft_faucet(
 
     let token_policy_manager = TokenPolicyManager::builder()
         .active_mint_policy(MintPolicy::note_script_only(MintOnPaymentNote::script_root()))
-        .active_burn_policy(BurnPolicy::token_restriction())
+        .active_burn_policy(BurnPolicy::allow_all())
         .maybe_active_send_policy(send_policy)
         .build();
 

@@ -7,8 +7,6 @@ use miden_protocol::account::{AccountComponent, AccountProcedureRoot};
 use miden_protocol::asset::AssetAmount;
 use thiserror::Error;
 
-use super::TokenRestrictionPolicy;
-
 mod allow_all;
 mod min_burn_amount;
 mod owner_only;
@@ -62,24 +60,6 @@ impl BurnPolicy {
         Self {
             root: BurnOwnerOnly::root(),
             components: vec![BurnOwnerOnly.into()],
-        }
-    }
-
-    /// Returns a burn policy that rejects burning a frozen token of a non-fungible faucet.
-    ///
-    /// Resolves to [`TokenRestrictionPolicy::burn_root`] and ships the [`TokenRestrictionPolicy`]
-    /// component, which also provides
-    /// [`SendPolicy::token_restriction`](super::SendPolicy::token_restriction).
-    ///
-    /// It must be paired with the
-    /// [`SendPolicy::token_restriction`](super::SendPolicy::token_restriction) send policy: a
-    /// faucet without a send or receive policy has the asset callback flag disabled in its ID,
-    /// so its tokens are sent without any send policy check and freezing a token only
-    /// blocks burning it.
-    pub fn token_restriction() -> Self {
-        Self {
-            root: TokenRestrictionPolicy::burn_root(),
-            components: vec![TokenRestrictionPolicy.into()],
         }
     }
 
