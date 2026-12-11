@@ -2861,6 +2861,7 @@ dependencies = [
  "miden-protocol",
  "miden-prover",
  "miden-standards",
+ "miden-usdcx",
  "rand_chacha 0.10.0",
  "thiserror",
 ]

@@ -92,7 +92,6 @@ use miden_usdcx::account::xreserve::{
     XReserveStablecoinBuilder,
     XReserveStablecoinBuilderError,
 };
-use miden_usdcx::errors;
 use miden_usdcx::note::xreserve_admin::{XReserveMinBurnAmountNote, XReserveSetAttesterNote};
 use miden_usdcx::note::xreserve_burn::XReserveBurnNote;
 use miden_usdcx::note::xreserve_mint::{DepositAttestation, XUsdcMintNote};
@@ -102,7 +101,7 @@ use miden_usdcx::xreserve::encoding::{
     ForeignChainAddress,
     XReserveBurnItems,
 };
-use miden_usdcx::xreserve_lib::XReserveLibrary;
+use miden_usdcx::{UsdcxLibrary, errors};
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 use sha3::{Digest, Keccak256};
@@ -477,7 +476,7 @@ fn build_network_faucet_account_with_auth(
 /// Assembly moved to build time, so there is nothing left here that can fail; the `Result` is kept
 /// because this fixture has many callers and none of them care.
 pub fn assemble_xreserve_lib() -> Result<Package> {
-    Ok(XReserveLibrary::default().into())
+    Ok(UsdcxLibrary::default().into())
 }
 
 /// Where the attestation mint policy answers inside the LIBRARY, as opposed to

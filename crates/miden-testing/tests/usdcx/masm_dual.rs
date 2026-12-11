@@ -32,9 +32,9 @@ use miden_protocol::{Felt, Word};
 use miden_standards::code_builder::CodeBuilder;
 use miden_testing::{Auth, MockChain};
 use miden_tx::TransactionExecutorError;
+use miden_usdcx::UsdcxLibrary;
 use miden_usdcx::vectors::{load, word_from_hex};
 use miden_usdcx::xreserve::encoding::EncodingError;
-use miden_usdcx::xreserve_lib::XReserveLibrary;
 use serde::Deserialize;
 use sha3::{Digest, Keccak256};
 
@@ -54,7 +54,7 @@ struct Harness {
 /// Builds the MockChain account that carries the encoding library (registering its MAST
 /// forest with the executor, which is what makes its procedures available to run).
 fn setup() -> Result<Harness> {
-    let library = Package::from(XReserveLibrary::default());
+    let library = Package::from(UsdcxLibrary::default());
     let component = AccountComponent::new(
         library.clone(),
         vec![],

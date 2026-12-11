@@ -19,13 +19,10 @@ pub mod account;
 #[cfg(any(feature = "testing", test))]
 pub mod errors;
 pub mod note;
+mod usdcx_lib;
 #[cfg(any(test, all(feature = "testing", feature = "std")))]
 pub mod vectors;
 pub mod xreserve;
-
-/// Harness-only surface, behind the `testing` feature: the shipped MASM library as a link target.
-#[cfg(feature = "testing")]
-pub mod xreserve_lib;
 
 /// The crate-root faucet-account constructor: the single entry that turns deploy parameters
 /// into the deployable, attestation-gated xUSDC faucet
@@ -33,6 +30,7 @@ pub mod xreserve_lib;
 /// library root so account construction is traceable from the top. Beside it, the genesis-only
 /// mutation that records consumed deposit nonces on a built faucet.
 pub use account::xreserve::{build_faucet_account, record_used_nonces};
+pub use usdcx_lib::UsdcxLibrary;
 
 /// Path of the one canonical golden-vector artifact, loaded by reference from both the Rust
 /// unit tests and the MASM execution tests.
