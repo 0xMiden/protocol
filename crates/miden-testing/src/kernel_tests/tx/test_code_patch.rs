@@ -364,9 +364,10 @@ async fn new_account_procedures_are_top_level_roots_if_public(
     Ok(())
 }
 
-/// The procedures that a code upgrade of a public account adds are top-level roots: an absent
-/// procedure is created, and the kernel verifies the witness of a present procedure. The
-/// procedures that a code upgrade of a private account adds are not top-level roots.
+/// The procedures that a code upgrade of a public account adds, including its new authentication
+/// procedure, are top-level roots: an absent procedure is created, and the kernel verifies the
+/// witness of a present procedure. The procedures that a code upgrade of a private account adds
+/// are not top-level roots.
 #[rstest::rstest]
 #[case::public_absent(AccountType::Public, false, true)]
 #[case::public_present(AccountType::Public, true, false)]
@@ -383,17 +384,17 @@ async fn upgrade_procedures_are_top_level_roots_if_public(
         .with_component(MockAccountComponent::with_empty_slots())
         .build_existing()?;
     let upgraded_code = AccountCode::from_components(&[
-        IncrNonceAuthComponent.into(),
+        absent_auth_component()?,
         MockAccountComponent::with_empty_slots().into(),
         AddComponent.into(),
     ])?;
     let code_upgrade = AccountCodeUpgrade::from_code_diff(account.code(), &upgraded_code);
+    assert!(code_upgrade.new_auth_procedure().is_some());
     let added_procedures = code_upgrade
-        .added_procedures()
-        .iter()
-        .map(|procedure| ProcedureRoot::from_raw((*procedure).into()))
+        .new_procedures()
+        .map(|procedure| ProcedureRoot::from_raw(procedure.into()))
         .collect::<BTreeSet<_>>();
-    assert!(!added_procedures.is_empty());
+    assert_eq!(added_procedures.len(), 2);
 
     let mut builder = MockChain::builder();
     builder.add_account(account.clone())?;
@@ -403,7 +404,7 @@ async fn upgrade_procedures_are_top_level_roots_if_public(
     let mock_chain = builder.build()?;
 
     // The data store provides the upgraded code only for execution, so the code patch takes the
-    // code of the absent procedure from the upgraded code.
+    // code of the absent procedures from the upgraded code.
     let executed_tx = mock_chain
         .build_transaction(account.clone())
         .tx_script(upgrade_tx_script(code_upgrade.commitment())?)
@@ -717,6 +718,25 @@ const MOCK_PROCEDURE_REFERENCING_SCRIPT: &str = "
         call.::mock::account::get_nonce dropw dropw dropw dropw
     end
 ";
+
+/// Returns an auth component whose procedure is absent from the genesis code tree.
+fn absent_auth_component() -> anyhow::Result<AccountComponent> {
+    let auth_code = CodeBuilder::default().compile_component_code(
+        "mock::absent_auth",
+        "
+        @auth_script
+        pub proc auth
+            push.4006 drop
+        end
+        ",
+    )?;
+
+    Ok(AccountComponent::new(
+        auth_code,
+        vec![],
+        AccountComponentMetadata::mock("mock::absent_auth"),
+    )?)
+}
 
 /// Returns a procedure root that is absent from the genesis code tree.
 fn absent_procedure_root() -> Word {
