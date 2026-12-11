@@ -1,13 +1,13 @@
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec;
 use alloc::vec::Vec;
 
 use miden_protocol::account::{
-    AccountCode,
     AccountCodeUpgrade,
     AccountId,
     AccountIdVersion,
     AccountPatch,
+    AccountProcedureRoot,
     AccountType,
     AccountUpdateDetails,
     AssetCallbackFlag,
@@ -89,7 +89,14 @@ fn account_update_roundtrips_through_protobuf_bytes() {
 
 #[rstest]
 #[case::without_code_upgrade(None)]
-#[case::with_code_upgrade(Some(AccountCodeUpgrade::new(AccountCode::mock())))]
+#[case::with_code_upgrade(Some(
+    AccountCodeUpgrade::new(
+        BTreeSet::from([AccountProcedureRoot::from_raw(dummy_word(11))]),
+        BTreeSet::from([AccountProcedureRoot::from_raw(dummy_word(12))]),
+        Some(AccountProcedureRoot::from_raw(dummy_word(13))),
+    )
+    .unwrap()
+))]
 fn transaction_args_roundtrip_normalizes_note_args_order(
     #[case] account_code_upgrade: Option<AccountCodeUpgrade>,
 ) -> anyhow::Result<()> {

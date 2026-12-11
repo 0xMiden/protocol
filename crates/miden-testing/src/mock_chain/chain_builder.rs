@@ -132,6 +132,7 @@ pub struct MockChainBuilder {
     notes: Vec<RawOutputNote>,
     rng: EidosRandomCoin,
     validator_signing_keys: Option<Vec<SigningKey>>,
+    registered_code: Vec<Arc<MastForest>>,
     // Fee parameters.
     fee_faucet_id: AccountId,
     verification_base_fee: u32,
@@ -159,6 +160,7 @@ impl MockChainBuilder {
             notes: Vec::new(),
             rng: EidosRandomCoin::new(Default::default()),
             validator_signing_keys: None,
+            registered_code: Vec::new(),
             fee_faucet_id,
             verification_base_fee: 0,
         }
@@ -222,6 +224,7 @@ impl MockChainBuilder {
                 .values()
                 .filter(|account| account.id().is_public())
                 .map(Account::code),
+            &self.registered_code,
         )?;
         let code_tree = code_registry.to_code_tree();
 
@@ -796,6 +799,15 @@ impl MockChainBuilder {
         Ok(())
     }
 
+    // CODE ADD METHODS
+    // ----------------------------------------------------------------------------------------
+
+    /// Adds `mast_forest` to the code that the initial chain state registers, in addition to the
+    /// default libraries.
+    pub fn add_registered_code(&mut self, mast_forest: Arc<MastForest>) {
+        self.registered_code.push(mast_forest);
+    }
+
     // NOTE ADD METHODS
     // ----------------------------------------------------------------------------------------
 
@@ -1010,26 +1022,29 @@ static DEFAULT_CODE_REGISTRY: LazyLock<Result<CodeRegistry, MastForestError>> =
         Ok(CodeRegistry::new(Arc::new(mast)))
     });
 
-/// Returns the genesis code registry: the default libraries and the code of the public genesis
-/// accounts.
+/// Returns the genesis code registry: the default libraries, the code of the public genesis
+/// accounts and `registered_code`.
 ///
 /// The genesis block creates the public accounts, so it carries only their
 /// [minimal](AccountCode::to_minimal) code, and the registry is the only source of their code.
 fn genesis_code_registry<'code>(
     public_account_codes: impl Iterator<Item = &'code AccountCode>,
+    registered_code: &[Arc<MastForest>],
 ) -> anyhow::Result<CodeRegistry> {
     let default_registry = default_code_registry()?;
-    let account_forests: Vec<_> = public_account_codes.map(AccountCode::mast).collect();
+    let forests: Vec<_> = public_account_codes
+        .map(AccountCode::mast)
+        .chain(registered_code.iter().cloned())
+        .collect();
     // Merging rebuilds the large forest of the default libraries, so skip it if possible.
-    if account_forests.is_empty() {
+    if forests.is_empty() {
         return Ok(default_registry);
     }
 
     let (mast, _) = MastForest::merge(
-        core::iter::once(default_registry.mast().as_ref())
-            .chain(account_forests.iter().map(Arc::as_ref)),
+        core::iter::once(default_registry.mast().as_ref()).chain(forests.iter().map(Arc::as_ref)),
     )
-    .context("failed to merge the code of the genesis accounts into the code registry")?;
+    .context("failed to merge the genesis code into the code registry")?;
 
     Ok(CodeRegistry::new(Arc::new(mast)))
 }

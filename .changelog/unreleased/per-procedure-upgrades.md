@@ -1,0 +1,1 @@
+[BREAKING] `AccountCodeUpgrade` now removes, adds and replaces individual procedures by their roots instead of carrying the full new code, and the host resolves the code of added procedures through `DataStore::get_mast_forest`.

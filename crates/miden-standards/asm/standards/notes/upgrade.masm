@@ -12,20 +12,20 @@ use miden::standards::note::note_target
 # Memory base at which the note storage is written by `active_note::get_bounded_storage`.
 const STORAGE_PTR = 0
 
-# Memory address of the new code commitment in the Upgrade note storage.
-const NEW_CODE_COMMITMENT_PTR = STORAGE_PTR
+# Memory address of the code upgrades commitment in the Upgrade note storage.
+const CODE_UPGRADES_COMMITMENT_PTR = STORAGE_PTR
 
-# Expected note storage item count: the new code commitment.
+# Expected note storage item count: the code upgrades commitment.
 const NUM_STORAGE_ITEMS = 4
 
 # The attachment scheme of `AccountCodeUpgradeAttachment` chunks.
 const ACCOUNT_CODE_UPGRADE_ATTACHMENT_SCHEME = 7
 
-# Domain of the advice map key under which the host looks up the new code, see the Rust
+# Domain of the advice map key under which the host looks up the code upgrade, see the Rust
 # `ProtocolDomainRegistry`.
 const CODE_UPGRADE_ADVICE_MAP_KEY_DOMAIN = 0x02000201
 
-# Number of elements hashed into the advice map key: the new code commitment.
+# Number of elements hashed into the advice map key: the code upgrades commitment.
 const CODE_UPGRADE_ADVICE_MAP_KEY_NUM_ELEMENTS = 4
 
 # Local memory offset of the joined code chunks.
@@ -45,14 +45,14 @@ const ERR_UPGRADE_NOTE_MISSING_CODE_ATTACHMENT = "upgrade note does not carry an
 
 #! Upgrade script: upgrades the code of the consuming account by calling its `upgrade` procedure.
 #!
-#! The new code commitment is read from the note storage:
-#! - `[NEW_CODE_COMMITMENT]`.
+#! The code upgrades commitment is read from the note storage:
+#! - `[CODE_UPGRADES_COMMITMENT]`.
 #!
 #! The note is bound to a specific target account by a `NetworkAccountTarget` attachment: this
 #! script asserts the consuming account matches that target before doing anything else, so the note
 #! cannot be consumed by any other account that happens to accept its sender.
 #!
-#! The new code is carried in the note's `AccountCodeUpgradeAttachment` chunks, which the script
+#! The code upgrade is carried in the note's `AccountCodeUpgradeAttachment` chunks, which the script
 #! provides to the transaction host through the advice map.
 #!
 #! Authorization is enforced by the called `upgrade` procedure via the account-wide `Authority`
@@ -72,8 +72,8 @@ const ERR_UPGRADE_NOTE_MISSING_CODE_ATTACHMENT = "upgrade note does not carry an
 #! - the consuming account is not the note's target account, or the target attachment is missing.
 #! - the number of storage items is not NUM_STORAGE_ITEMS.
 #! - the note does not carry an `AccountCodeUpgradeAttachment` chunk.
-#! - the advice map already holds a different encoding of the new code, e.g. provided through the
-#!   transaction arguments.
+#! - the advice map already holds a different encoding of the code upgrade, e.g. provided through
+#!   the transaction arguments.
 #! - the note sender is not authorized (per the `Authority` component).
 #! - the `upgrade` procedure panics.
 @note_script
@@ -100,11 +100,11 @@ pub proc main(args: NoteArgs)
 
     # storage upgrade commitment is set to the empty word to signal no change
     padw padw padw padw
-    mem_loadw_le.NEW_CODE_COMMITMENT_PTR
-    # => [NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8), pad(16)]
+    mem_loadw_le.CODE_UPGRADES_COMMITMENT_PTR
+    # => [CODE_UPGRADES_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8), pad(16)]
 
     dupw exec.insert_code_into_advice_map
-    # => [NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8), pad(16)]
+    # => [CODE_UPGRADES_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8), pad(16)]
 
     call.account_upgrade::upgrade
     # => [pad(16), pad(16)]
@@ -117,18 +117,18 @@ end
 # HELPER PROCEDURES
 # =================================================================================================
 
-#! Joins the active note's `AccountCodeUpgradeAttachment` chunks and inserts the resulting code into
-#! the advice map, from which the transaction host provides it to the kernel.
+#! Joins the active note's `AccountCodeUpgradeAttachment` chunks and inserts the resulting code
+#! upgrade into the advice map, from which the transaction host provides it to the kernel.
 #!
-#! The code must be split in the order in which the `AccountCodeUpgradeAttachment`s appear, but
-#! they do not necessarily have to appear contiguously.
+#! The code upgrade must be split in the order in which the `AccountCodeUpgradeAttachment`s appear,
+#! but they do not necessarily have to appear contiguously.
 #!
-#! Inputs:  [NEW_CODE_COMMITMENT]
+#! Inputs:  [CODE_UPGRADES_COMMITMENT]
 #! Outputs: []
 #!
 #! Where:
-#! - NEW_CODE_COMMITMENT is the commitment to the new code, which the advice map key is derived
-#!   from.
+#! - CODE_UPGRADES_COMMITMENT is the commitment to the code upgrade, which the advice map key is
+#!   derived from.
 #!
 #! Panics if:
 #! - the note does not carry an `AccountCodeUpgradeAttachment` chunk.
@@ -137,15 +137,16 @@ end
 #! Invocation: exec
 # the locals fit all attachments of a note: MAX_ATTACHMENT_TOTAL_WORDS * WORD_NUM_ELEMENTS
 @locals(2048)
-proc insert_code_into_advice_map(new_code_commitment: word)
+proc insert_code_into_advice_map(code_upgrades_commitment: word)
     exec.active_note::get_metadata
-    # => [METADATA, NEW_CODE_COMMITMENT]
+    # => [METADATA, CODE_UPGRADES_COMMITMENT]
 
     exec.note::metadata_into_attachment_schemes
-    # => [scheme_0, scheme_1, scheme_2, scheme_3, NEW_CODE_COMMITMENT]
+    # => [scheme_0, scheme_1, scheme_2, scheme_3, CODE_UPGRADES_COMMITMENT]
 
     locaddr.CODE_LOC push.0
-    # => [attachment_idx = 0, write_ptr, scheme_0, scheme_1, scheme_2, scheme_3, NEW_CODE_COMMITMENT]
+    # => [attachment_idx = 0, write_ptr, scheme_0, scheme_1, scheme_2, scheme_3,
+    #     CODE_UPGRADES_COMMITMENT]
 
     # append the chunks to the local memory region in the order of their attachment slots
     repeat.4
@@ -170,22 +171,22 @@ proc insert_code_into_advice_map(new_code_commitment: word)
         add.1
         # => [attachment_idx + 1, write_ptr, scheme_n+1, ...]
     end
-    # => [attachment_idx, end_ptr, NEW_CODE_COMMITMENT]
+    # => [attachment_idx, end_ptr, CODE_UPGRADES_COMMITMENT]
 
     # the end pointer only moved past the start of the region if at least one chunk was written
     drop dup locaddr.CODE_LOC neq assert.err=ERR_UPGRADE_NOTE_MISSING_CODE_ATTACHMENT
-    # => [end_ptr, NEW_CODE_COMMITMENT]
+    # => [end_ptr, CODE_UPGRADES_COMMITMENT]
 
     movdn.4
-    # => [NEW_CODE_COMMITMENT, end_ptr]
+    # => [CODE_UPGRADES_COMMITMENT, end_ptr]
 
     # compute the domain-separated advice map key over the four elements of the commitment
     push.CODE_UPGRADE_ADVICE_MAP_KEY_NUM_ELEMENTS.CODE_UPGRADE_ADVICE_MAP_KEY_DOMAIN
     exec.eidos::init_chaining_word_in_domain
-    # => [CHAINING_WORD, NEW_CODE_COMMITMENT, end_ptr]
+    # => [CHAINING_WORD, CODE_UPGRADES_COMMITMENT, end_ptr]
 
     padw movupw.2
-    # => [NEW_CODE_COMMITMENT, EMPTY_WORD, CHAINING_WORD, end_ptr]
+    # => [CODE_UPGRADES_COMMITMENT, EMPTY_WORD, CHAINING_WORD, end_ptr]
 
     exec.eidos::compress exec.eidos::digest
     # => [KEY, end_ptr]
