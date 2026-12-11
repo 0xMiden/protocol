@@ -987,6 +987,36 @@
       }
     }
   },
+  "consume TOKEN_RESTRICTION_CONFIG note (network account)": {
+    "provenance": "producer_measured",
+    "prologue": 5975,
+    "total_cycles": 29728,
+    "notes_processing": 3841,
+    "note_execution": [
+      {
+        "note": "TOKEN_RESTRICTION_CONFIG",
+        "cycles": 3799
+      }
+    ],
+    "tx_script_processing": 41,
+    "epilogue": {
+      "total": 19871,
+      "auth_procedure": 11419
+    },
+    "trace": {
+      "core_rows": 29774,
+      "chiplets_rows": 6680,
+      "eidos_compression_rows": 60352,
+      "byte_pair_lookup_rows": 65536,
+      "chiplets_shape": {
+        "hasher_rows": 4664,
+        "bitwise_rows": 105,
+        "memory_rows": 1909,
+        "kernel_rom_rows": 1,
+        "ace_rows": 0
+      }
+    }
+  },
   "consume AUTHORITY_CONFIG note (network account)": {
     "provenance": "producer_measured",
     "prologue": 3908,

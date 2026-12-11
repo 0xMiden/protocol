@@ -216,6 +216,9 @@ pub async fn build_benchmark_context(bench: ExecutionBenchmark) -> Result<MockTr
         ExecutionBenchmark::ConsumeSupplyRestrictionConfigNetwork => {
             network_config::tx_consume_supply_restriction_config_note_network()
         },
+        ExecutionBenchmark::ConsumeTokenRestrictionConfigNetwork => {
+            network_config::tx_consume_token_restriction_config_note_network()
+        },
         ExecutionBenchmark::ConsumeAuthorityConfigNetwork => {
             network_config::tx_consume_authority_config_note_network()
         },

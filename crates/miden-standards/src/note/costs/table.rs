@@ -53,6 +53,9 @@ pub const RBAC_CONFIG_CONSUMPTION_CYCLES: u32 = 26571;
 /// Cycles of consuming a SUPPLY_RESTRICTION_CONFIG note (single benchmarked path).
 pub const SUPPLY_RESTRICTION_CONFIG_CONSUMPTION_CYCLES: u32 = 30026;
 
+/// Cycles of consuming a TOKEN_RESTRICTION_CONFIG note (single benchmarked path).
+pub const TOKEN_RESTRICTION_CONFIG_CONSUMPTION_CYCLES: u32 = 29728;
+
 /// Cycles of consuming an AUTHORITY_CONFIG note (single benchmarked path).
 pub const AUTHORITY_CONFIG_CONSUMPTION_CYCLES: u32 = 23027;
 
