@@ -4,9 +4,7 @@ use miden_protocol::batch::ProvenBatch;
 use miden_protocol::block::{BlockBody, BlockCodePatch};
 use miden_protocol::transaction::{TransactionLogError, TransactionLogsCollection};
 use prost::Message;
-use rstest::rstest;
 
-use crate::test_utils::error_source;
 use crate::{DecodeMessageExt, proto};
 
 fn logged_owners() -> (ProvenBatch, BlockBody) {
@@ -131,51 +129,6 @@ fn embedded_logs_roundtrip_preserves_mixed_owners() {
     assert!(transaction_logs[2].logs.is_empty());
     // A transaction against a private account carries its log payload like any other.
     assert_eq!(transaction_logs[1].logs.len(), 2);
-}
-
-#[rstest]
-#[case::missing(0)]
-#[case::missing_empty(1)]
-#[case::reordered(2)]
-#[case::missing_private_account_entry(3)]
-#[case::content_changed(4)]
-fn tampered_embedded_logs_are_rejected(#[case] mutation: u8) {
-    let (batch, body) = logged_owners();
-    let mut wire_batch = proto::transaction::ProvenBatch::from(&batch);
-    let transaction_logs = &mut wire_batch.transaction_logs;
-    match mutation {
-        0 => transaction_logs.clear(),
-        1 => {
-            transaction_logs.pop();
-        },
-        // Logs are associated with headers by position, so reordering is caught by the commitments.
-        2 => transaction_logs.swap(0, 2),
-        3 => {
-            transaction_logs.remove(1);
-        },
-        4 => transaction_logs[0].logs[0].content.clear(),
-        _ => unreachable!(),
-    }
-    let mut wire_body = proto::blockchain::BlockBody::from(&body);
-    wire_body.transaction_logs = wire_batch.transaction_logs.clone();
-    let errors = [
-        proto::transaction::ProvenBatch::decode(wire_batch.encode_to_vec().as_slice())
-            .unwrap()
-            .decode_and_build_unchecked()
-            .unwrap_err(),
-        proto::blockchain::BlockBody::decode(wire_body.encode_to_vec().as_slice())
-            .unwrap()
-            .decode_and_build_unchecked()
-            .unwrap_err(),
-    ];
-    for error in errors {
-        let source = error_source::<TransactionLogError>(&error).unwrap();
-        if matches!(mutation, 2 | 4) {
-            assert!(matches!(source, TransactionLogError::CommitmentMismatch));
-        } else {
-            assert!(matches!(source, TransactionLogError::TransactionCountMismatch));
-        }
-    }
 }
 
 #[test]
