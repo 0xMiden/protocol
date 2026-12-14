@@ -1600,15 +1600,15 @@ async fn borrower_repays_after_confiscation() -> anyhow::Result<()> {
     // STEP 4: the borrower reclaims the repayment note once its reclaim height is reached
     // --------------------------------------------------------------------------------------------
 
-    // The borrower sees on the faucet that the bond was confiscated, and which token replaces it.
-    // The originator shares the replacement bond with the borrower off-chain, since its asset value
-    // depends on the salt, and the borrower checks it against the faucet's record.
-    assert_eq!(
-        setup.bond_restriction(&mock_chain, bond)?,
-        TokenRestriction::Confiscated {
-            replacement: replacement_bond.id().asset_class()
-        }
-    );
+    // The borrower sees on the faucet that the bond was confiscated, and rebuilds the replacement
+    // bond from the faucet's record.
+    let TokenRestriction::Confiscated { replacement_value } =
+        setup.bond_restriction(&mock_chain, bond)?
+    else {
+        anyhow::bail!("the bond must be confiscated");
+    };
+    let borrower_replacement_bond = NonFungibleAsset::from_parts(nft_faucet_id, replacement_value);
+    assert_eq!(borrower_replacement_bond, replacement_bond);
 
     let reclaim_height = BlockNumber::from(REPAYMENT_RECLAIM_HEIGHT);
     if mock_chain.latest_block_header().block_num() < reclaim_height {
@@ -1624,7 +1624,7 @@ async fn borrower_repays_after_confiscation() -> anyhow::Result<()> {
     let replacement_repayment_note = send_note(
         &mut mock_chain,
         &mut setup.borrower,
-        setup.loan.repayment_note(replacement_bond)?,
+        setup.loan.repayment_note(borrower_replacement_bond)?,
         [],
     )
     .await?;
