@@ -37,9 +37,9 @@ pub enum BurnPolicyError {
 /// Binds the procedure root the manager dispatches to (via `dyncall`) with any companion
 /// [`AccountComponent`]s that must be installed for the procedure to work.
 ///
-/// Construct via [`Self::allow_all`], [`Self::owner_only`], [`Self::token_restriction`],
-/// [`Self::min_burn_amount`], or [`Self::custom`]. Pass to the [`super::TokenPolicyManager`]
-/// builder via `active_burn_policy` or `allowed_burn_policy`.
+/// Construct via [`Self::allow_all`], [`Self::owner_only`], [`Self::min_burn_amount`], or
+/// [`Self::custom`]. Pass to the [`super::TokenPolicyManager`] builder via `active_burn_policy`
+/// or `allowed_burn_policy`.
 #[derive(Debug, Clone)]
 pub struct BurnPolicy {
     root: AccountProcedureRoot,
