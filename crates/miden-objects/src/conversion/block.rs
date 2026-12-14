@@ -1,15 +1,17 @@
 use miden_protocol::block::{
     BlockAccountUpdate,
     BlockBody,
+    BlockCodePatch,
     BlockHeader,
     BlockNumber,
     FeeParameters,
     OutputNoteBatch,
     SignedBlock,
     ValidatorConfig,
+    ValidatorSignature,
 };
 use miden_protocol::protocol_config::NextProtocolConfig;
-use miden_protocol::transaction::{OutputNote, PartialBlockchain};
+use miden_protocol::transaction::{OrderedTransactionHeaders, OutputNote, PartialBlockchain};
 
 use crate::proto;
 
@@ -50,8 +52,9 @@ impl From<&BlockHeader> for proto::blockchain::BlockHeader {
             chain_commitment: Some(header.chain_commitment().into()),
             account_root: Some(header.account_root().into()),
             nullifier_root: Some(header.nullifier_root().into()),
+            code_tree_root: Some(header.code_tree_root().as_word().into()),
             note_root: Some(header.note_root().into()),
-            tx_commitment: Some(header.tx_commitment().into()),
+            tx_commitment: Some(header.transactions_commitment().into()),
             validator_config: Some(header.validator_config().into()),
             fee_parameters: Some(header.fee_parameters().into()),
             protocol_config_commitment: Some(header.protocol_config_commitment().into()),
@@ -79,7 +82,9 @@ impl From<&BlockBody> for proto::blockchain::BlockBody {
                 .iter()
                 .map(|nullifier| nullifier.as_word().into())
                 .collect(),
-            transactions: body.transactions().as_slice().iter().map(Into::into).collect(),
+            transactions: body.transactions().iter().map(Into::into).collect(),
+            public_logs: Some(body.public_logs().into()),
+            code_patch: Some(body.code_patch().into()),
         }
     }
 }
@@ -92,6 +97,12 @@ impl From<BlockBody> for proto::blockchain::BlockBody {
 
 // BLOCK BODY COMPONENTS
 // ================================================================================================
+
+impl From<&BlockCodePatch> for proto::blockchain::BlockCodePatch {
+    fn from(value: &BlockCodePatch) -> Self {
+        Self { mast: Some(value.mast().as_ref().into()) }
+    }
+}
 
 impl From<&BlockAccountUpdate> for proto::blockchain::BlockAccountUpdate {
     fn from(update: &BlockAccountUpdate) -> Self {
@@ -121,15 +132,32 @@ impl From<&OutputNoteBatch> for proto::blockchain::OutputNoteBatch {
     }
 }
 
+impl From<&OrderedTransactionHeaders> for proto::blockchain::BatchTransactions {
+    fn from(batch: &OrderedTransactionHeaders) -> Self {
+        Self {
+            transactions: batch.as_slice().iter().map(Into::into).collect(),
+        }
+    }
+}
+
 // SIGNED BLOCK
 // ================================================================================================
+
+impl From<&ValidatorSignature> for proto::blockchain::ValidatorSignature {
+    fn from(value: &ValidatorSignature) -> Self {
+        Self {
+            public_key: Some(value.public_key().into()),
+            signature: Some(value.signature().into()),
+        }
+    }
+}
 
 impl From<&SignedBlock> for proto::blockchain::SignedBlock {
     fn from(block: &SignedBlock) -> Self {
         Self {
             header: Some(block.header().into()),
             body: Some(block.body().into()),
-            signatures: block.signatures().as_signatures().iter().map(Into::into).collect(),
+            signatures: block.signatures().as_slice().iter().map(Into::into).collect(),
         }
     }
 }

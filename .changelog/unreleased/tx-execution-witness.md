@@ -1,0 +1,1 @@
+[BREAKING] Added `TransactionExecutor::execute_provable_transaction`, which records the execution witness into a `ProvableTransaction`, and changed `TransactionWitness` to hold the transaction effects and the execution witness, so that `LocalTransactionProver::prove` no longer re-executes the transaction and `TransactionProverHost` and the prover's execution options were removed.

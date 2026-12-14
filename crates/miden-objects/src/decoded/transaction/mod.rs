@@ -6,6 +6,7 @@ pub(crate) mod test_utils;
 mod core;
 pub use core::{
     ProvenTransaction,
+    TransactionCodePatch,
     TransactionHeader,
     TransactionHeaderBuildError,
     TransactionId,
@@ -15,8 +16,17 @@ pub use core::{
 mod effects;
 pub use effects::{TransactionEffects, TransactionEffectsV1};
 
+mod summary;
+pub use summary::{TransactionSummary, TransactionSummaryV1};
+
 mod args;
-pub use args::{NoteArgument, TransactionArgs, TransactionArgsError, TransactionScript};
+pub use args::{
+    IesSealSeed,
+    NoteArgument,
+    TransactionArgs,
+    TransactionArgsError,
+    TransactionScript,
+};
 
 mod notes;
 pub use notes::{
@@ -47,6 +57,7 @@ pub use witness::{TransactionWitness, TransactionWitnessV1};
 mod batch;
 pub use batch::{
     BatchAccountUpdate,
+    BatchCodePatch,
     ProposedBatch,
     ProposedBatchError,
     ProvenBatch,
@@ -55,3 +66,6 @@ pub use batch::{
 
 mod logs;
 pub use logs::{LogTopic, TransactionLog, TransactionLogDetails, TransactionLogs};
+
+mod public_logs;
+pub use public_logs::PublicTransactionLogs;

@@ -35,6 +35,7 @@ use miden_standards::note::{
     SwapNote,
 };
 use miden_testing::{Auth, MockTransaction};
+use rand::RngExt;
 
 /// The number of assets carried by the asset-count-heavy benchmark scenarios: the per-note
 /// asset cap ([`miden_protocol::MAX_ASSETS_PER_NOTE`]).
@@ -256,7 +257,7 @@ pub fn tx_consume_pswap_note_network(
     let pswap = PswapNote::builder()
         .sender(creator_account.id())
         .storage(storage)
-        .serial_number(builder.rng_mut().draw_word())
+        .serial_number(builder.rng_mut().random())
         .note_type(NoteType::Public)
         .offered_asset(offered_asset)
         .build()?;

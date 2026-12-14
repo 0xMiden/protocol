@@ -1,16 +1,19 @@
 use alloc::boxed::Box;
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::{BTreeMap, BTreeSet, btree_map};
 use alloc::vec::Vec;
+use core::cmp::Ordering;
 
 use crate::account::{AccountId, AccountUpdateDetails};
 use crate::batch::note_tracker::{NoteTracker, TrackerOutput};
 use crate::batch::{BatchAccountUpdate, BatchId, OrderedBatches, ProvenBatch};
 use crate::block::account_tree::{AccountWitness, PartialAccountTree};
 use crate::block::block_inputs::BlockInputs;
+use crate::block::code_tree::{CodeTreeRoot, PartialCodeTree};
 use crate::block::nullifier_tree::{NullifierWitness, PartialNullifierTree};
 use crate::block::{
     AccountUpdateWitness,
     BlockBody,
+    BlockCodePatch,
     BlockHeader,
     BlockNoteIndex,
     BlockNoteTree,
@@ -21,7 +24,13 @@ use crate::block::{
 use crate::errors::ProposedBlockError;
 use crate::note::{NoteId, Nullifier};
 use crate::protocol_config::NextProtocolConfig;
-use crate::transaction::{InputNoteCommitment, OutputNote, PartialBlockchain, TransactionHeader};
+use crate::transaction::{
+    OutputNote,
+    PartialBlockchain,
+    PublicTransactionLogs,
+    TransactionHeader,
+    TransactionLogError,
+};
 use crate::{EMPTY_WORD, MAX_BATCHES_PER_BLOCK, Word};
 
 // PROPOSED BLOCK
@@ -53,6 +62,11 @@ pub struct ProposedBlock {
     /// These are the nullifiers of all input notes after note erasure has been done, so these are
     /// the nullifiers of all _authenticated_ notes consumed in the block.
     created_nullifiers: BTreeMap<Nullifier, NullifierWitness>,
+    /// The merged code patch of the batches in this block.
+    code_patch: BlockCodePatch,
+    /// The code tree at the state of the previous block header with the witnesses of the created
+    /// procedures of the code patch.
+    partial_code_tree: PartialCodeTree,
     /// The [`PartialBlockchain`] at the state of the previous block header. It is used to:
     /// - authenticate unauthenticated notes whose note inclusion proof references a block.
     /// - authenticate all reference blocks of the batches in this block.
@@ -93,6 +107,7 @@ impl ProposedBlock {
     ///
     /// - The number of batches exceeds [`MAX_BATCHES_PER_BLOCK`].
     /// - There are duplicate batches, i.e. they have the same [`BatchId`].
+    /// - A transaction appears in more than one batch.
     /// - The expiration block number of any batch is less than the block number of the currently
     ///   proposed block.
     ///
@@ -102,6 +117,8 @@ impl ProposedBlock {
     ///   block header in the block inputs.
     /// - The [`PartialBlockchain`]'s chain commitment is not equal to the
     ///   [`BlockHeader::chain_commitment`] of the previous block header.
+    /// - A batch's reference block commitment does not match the canonical block commitment at its
+    ///   reference block number.
     ///
     /// ## Notes
     ///
@@ -117,6 +134,8 @@ impl ProposedBlock {
     /// - The note inclusion proof for an unauthenticated is invalid.
     /// - There are any unauthenticated notes for which no note inclusion proof is provided.
     /// - A [`NullifierWitness`] is missing for an authenticated note.
+    /// - A [`NullifierWitness`] is provided for a note that is neither consumed nor erased in the
+    ///   block.
     /// - If the [`NullifierWitness`] for an authenticated note proves that the note was already
     ///   consumed.
     ///
@@ -135,6 +154,10 @@ impl ProposedBlock {
     /// - Account updates cannot be merged, i.e. if [`AccountUpdateDetails::merge`] fails on the
     ///   updates from two batches.
     ///
+    /// ## Code
+    ///
+    /// - The code patches of the batches cannot be merged (see [`BlockCodePatch::merge`]).
+    ///
     /// ## Time
     ///
     /// - The given `timestamp` does not increase monotonically compared to the previous block
@@ -152,6 +175,8 @@ impl ProposedBlock {
         }
 
         check_duplicate_batches(&batches)?;
+        check_duplicate_transactions(&batches)?;
+        check_public_logs(&batches)?;
 
         // Check timestamp increases monotonically.
         // --------------------------------------------------------------------------------------------
@@ -171,7 +196,8 @@ impl ProposedBlock {
             block_inputs.prev_block_header(),
         )?;
 
-        // Check every block referenced by a batch is in the partial blockchain.
+        // Check that each batch's reference commitment matches the previous block header or an
+        // authenticated historical header.
         // --------------------------------------------------------------------------------------------
 
         check_batch_reference_blocks(
@@ -201,8 +227,8 @@ impl ProposedBlock {
 
         // All unauthenticated notes must be erased or authenticated by now.
         if let Some(nullifier) = block_input_notes
-            .iter()
-            .find_map(|note| (!note.is_authenticated()).then_some(note.nullifier()))
+            .values()
+            .find_map(|(_, note)| (!note.is_authenticated()).then_some(note.nullifier()))
         {
             return Err(ProposedBlockError::UnauthenticatedNoteConsumed { nullifier });
         }
@@ -210,8 +236,14 @@ impl ProposedBlock {
         // Check for nullifiers proofs and unspent nullifiers.
         // --------------------------------------------------------------------------------------------
 
-        let (prev_block_header, partial_blockchain, account_witnesses, mut nullifier_witnesses, _) =
-            block_inputs.into_parts();
+        let (
+            prev_block_header,
+            partial_blockchain,
+            account_witnesses,
+            mut nullifier_witnesses,
+            _,
+            partial_code_tree,
+        ) = block_inputs.into_parts();
 
         // Remove nullifiers of erased notes, so we only add the nullifiers of actual input notes to
         // the proposed block.
@@ -219,10 +251,7 @@ impl ProposedBlock {
 
         // Check against computed block_input_notes which also contain unauthenticated notes that
         // have been authenticated.
-        check_nullifiers(
-            &nullifier_witnesses,
-            block_input_notes.iter().map(InputNoteCommitment::nullifier),
-        )?;
+        let created_nullifiers = check_nullifiers(nullifier_witnesses, block_input_notes.keys())?;
 
         // Aggregate account updates across batches.
         // --------------------------------------------------------------------------------------------
@@ -235,6 +264,12 @@ impl ProposedBlock {
 
         let output_note_batches = compute_block_output_notes(&batches, block_output_notes);
 
+        // Merge the code patches of the batches.
+        // --------------------------------------------------------------------------------------------
+
+        let code_patch = BlockCodePatch::merge(batches.iter().map(ProvenBatch::code_patch))
+            .map_err(ProposedBlockError::CodePatchMerge)?;
+
         // Build proposed blocks from parts.
         // --------------------------------------------------------------------------------------------
 
@@ -246,7 +281,9 @@ impl ProposedBlock {
             timestamp,
             account_updated_witnesses,
             output_note_batches,
-            created_nullifiers: nullifier_witnesses,
+            created_nullifiers,
+            code_patch,
+            partial_code_tree,
             partial_blockchain,
             prev_block_header,
             next_validator_config,
@@ -257,8 +294,8 @@ impl ProposedBlock {
     /// Creates a new proposed block from the provided [`BlockInputs`] and transaction batches.
     ///
     /// Equivalent to [`ProposedBlock::new_at`] except that the timestamp of the proposed block is
-    /// set to the current system time or the previous block header's timestamp + 1, whichever
-    /// is greater. This guarantees that the timestamp increases monotonically.
+    /// set to the current system time, or to one second after the previous block header's
+    /// timestamp if the system time is not later than it.
     ///
     /// See the [`ProposedBlock::new_at`] for details on errors and other constraints.
     #[cfg(feature = "std")]
@@ -273,7 +310,8 @@ impl ProposedBlock {
             .try_into()
             .expect("timestamp should fit in a u32 before the year 2106");
 
-        let timestamp = timestamp_now.max(block_inputs.prev_block_header().timestamp() + 1);
+        let previous_timestamp = block_inputs.prev_block_header().timestamp();
+        let timestamp = select_block_timestamp(timestamp_now, previous_timestamp)?;
 
         Self::new_at(block_inputs, batches, timestamp)
     }
@@ -366,6 +404,11 @@ impl ProposedBlock {
         self.next_protocol_config.as_ref()
     }
 
+    /// Returns the merged code patch of the batches in this block.
+    pub fn code_patch(&self) -> &BlockCodePatch {
+        &self.code_patch
+    }
+
     // COMMITMENT COMPUTATIONS
     // --------------------------------------------------------------------------------------------
 
@@ -450,6 +493,36 @@ impl ProposedBlock {
         Ok(partial_nullifier_tree.root())
     }
 
+    /// Computes the new code tree root by inserting the created procedures of the code patch into
+    /// the partial code tree.
+    ///
+    /// A created procedure that is already present stays unchanged, because a transaction can prove
+    /// its absence against an older code tree root.
+    pub fn compute_code_tree_root(&self) -> Result<CodeTreeRoot, ProposedBlockError> {
+        let prev_block_code_tree_root = self.prev_block_header.code_tree_root();
+
+        // If no procedures were created, the code tree root is unchanged.
+        if self.code_patch.is_empty() {
+            return Ok(prev_block_code_tree_root);
+        }
+
+        if prev_block_code_tree_root != self.partial_code_tree.root() {
+            return Err(ProposedBlockError::StaleCodeTreeRoot {
+                prev_block_code_tree_root,
+                stale_code_tree_root: self.partial_code_tree.root(),
+            });
+        }
+
+        let mut partial_code_tree = self.partial_code_tree.clone();
+        for procedure_root in self.code_patch.created_procedures() {
+            partial_code_tree
+                .insert(procedure_root)
+                .map_err(ProposedBlockError::CodeTreeUpdate)?;
+        }
+
+        Ok(partial_code_tree.root())
+    }
+
     /// Compute the block note tree from the output note batches.
     pub fn compute_block_note_tree(&self) -> BlockNoteTree {
         let output_notes_iter =
@@ -492,6 +565,7 @@ impl ProposedBlock {
     /// updates encapsulated by the provided [`ProposedBlock`]:
     /// - the account root;
     /// - the nullifier root;
+    /// - the code tree root;
     /// - the note root;
     /// - the transaction commitment; and
     /// - the chain commitment.
@@ -515,6 +589,12 @@ impl ProposedBlock {
     ///   mismatch between witnesses).
     /// - The nullifier root in the previous block header does not match the root of the
     ///   reconstructed partial nullifier tree (stale nullifier tree root).
+    ///
+    /// ## Code Tree
+    ///
+    /// - The code tree root in the previous block header does not match the root of the partial
+    ///   code tree (stale code tree root).
+    /// - The partial code tree does not track a created procedure.
     pub fn into_header_and_body(self) -> Result<(BlockHeader, BlockBody), ProposedBlockError> {
         // Get fields from the proposed block before it is consumed.
         let block_num = self.block_num();
@@ -530,6 +610,9 @@ impl ProposedBlock {
         // Insert the created nullifiers into the nullifier tree to compute its new root.
         let new_nullifier_root = self.compute_nullifier_root()?;
 
+        // Insert the created procedures into the code tree to compute its new root.
+        let new_code_tree_root = self.compute_code_tree_root()?;
+
         // Compute the root of the block note tree.
         let note_tree = self.compute_block_note_tree();
         let note_root = note_tree.root();
@@ -544,7 +627,7 @@ impl ProposedBlock {
         let body = BlockBody::from(self);
 
         // Construct the header.
-        let tx_commitment = body.transaction_commitment();
+        let tx_commitment = body.compute_transactions_commitment();
         let prev_block_commitment = prev_block_header.commitment();
 
         // For now we copy the parameters of the previous header, which means the parameters set on
@@ -559,6 +642,7 @@ impl ProposedBlock {
             new_chain_commitment,
             new_account_root,
             new_nullifier_root,
+            new_code_tree_root,
             note_root,
             tx_commitment,
             next_validator_config,
@@ -580,6 +664,8 @@ impl ProposedBlock {
         Vec<(AccountId, AccountUpdateWitness)>,
         Vec<OutputNoteBatch>,
         BTreeMap<Nullifier, NullifierWitness>,
+        BlockCodePatch,
+        PartialCodeTree,
         PartialBlockchain,
         BlockHeader,
     ) {
@@ -588,6 +674,8 @@ impl ProposedBlock {
             self.account_updated_witnesses,
             self.output_note_batches,
             self.created_nullifiers,
+            self.code_patch,
+            self.partial_code_tree,
             self.partial_blockchain,
             self.prev_block_header,
         )
@@ -609,6 +697,24 @@ fn check_duplicate_batches(batches: &[ProvenBatch]) -> Result<(), ProposedBlockE
     Ok(())
 }
 
+fn check_duplicate_transactions(batches: &[ProvenBatch]) -> Result<(), ProposedBlockError> {
+    let mut transaction_ids = BTreeSet::new();
+    for transaction in batches.iter().flat_map(|batch| batch.transactions().as_slice()) {
+        if !transaction_ids.insert(transaction.id()) {
+            return Err(ProposedBlockError::DuplicateTransaction(transaction.id()));
+        }
+    }
+    Ok(())
+}
+
+fn check_public_logs(batches: &[ProvenBatch]) -> Result<(), TransactionLogError> {
+    PublicTransactionLogs::check_num_content_words(
+        batches
+            .iter()
+            .flat_map(|batch| batch.public_logs().entries().iter().map(|(_, logs)| logs)),
+    )
+}
+
 fn check_timestamp_increases_monotonically(
     provided_timestamp: u32,
     prev_block_header: &BlockHeader,
@@ -621,6 +727,21 @@ fn check_timestamp_increases_monotonically(
     } else {
         Ok(())
     }
+}
+
+#[cfg(feature = "std")]
+fn select_block_timestamp(
+    timestamp_now: u32,
+    previous_timestamp: u32,
+) -> Result<u32, ProposedBlockError> {
+    let min_timestamp = previous_timestamp.checked_add(1).ok_or(
+        ProposedBlockError::TimestampDoesNotIncreaseMonotonically {
+            provided_timestamp: previous_timestamp,
+            previous_timestamp,
+        },
+    )?;
+
+    Ok(timestamp_now.max(min_timestamp))
 }
 
 /// Checks whether any of the batches is expired and can no longer be included in this block.
@@ -646,29 +767,44 @@ fn check_batch_expiration(
     Ok(())
 }
 
-/// Check that each nullifier in the block has a proof provided and that the nullifier is
-/// unspent. The proofs are required to update the nullifier tree.
-fn check_nullifiers(
-    nullifier_witnesses: &BTreeMap<Nullifier, NullifierWitness>,
-    block_input_notes: impl Iterator<Item = Nullifier>,
-) -> Result<(), ProposedBlockError> {
-    for block_input_note in block_input_notes {
-        match nullifier_witnesses
-            .get(&block_input_note)
-            .and_then(|x| x.proof().get(&block_input_note.as_word()))
-        {
+/// Checks that the witnesses match exactly the block's input nullifiers and prove they are unspent.
+/// Returns the validated witnesses used to update the nullifier tree.
+///
+/// The map keys in `block_input_notes` guarantee strictly ascending nullifiers.
+fn check_nullifiers<T>(
+    nullifier_witnesses: BTreeMap<Nullifier, NullifierWitness>,
+    block_input_notes: btree_map::Keys<'_, Nullifier, T>,
+) -> Result<BTreeMap<Nullifier, NullifierWitness>, ProposedBlockError> {
+    let mut witnesses = nullifier_witnesses.iter();
+    for &block_input_note in block_input_notes {
+        let (nullifier, witness) = witnesses
+            .next()
+            .ok_or(ProposedBlockError::NullifierProofMissing(block_input_note))?;
+        match nullifier.cmp(&block_input_note) {
+            Ordering::Less => {
+                return Err(ProposedBlockError::UnexpectedNullifierWitness(*nullifier));
+            },
+            Ordering::Greater => {
+                return Err(ProposedBlockError::NullifierProofMissing(block_input_note));
+            },
+            Ordering::Equal => {},
+        }
+        match witness.proof().get(&block_input_note.as_word()) {
             Some(nullifier_value) => {
                 if nullifier_value != EMPTY_WORD {
                     return Err(ProposedBlockError::NullifierSpent(block_input_note));
                 }
             },
-            // If the nullifier witnesses did not contain a proof for this nullifier or the provided
-            // proof was not for this nullifier, then it's an error.
+            // The provided proof must be for this nullifier.
             None => return Err(ProposedBlockError::NullifierProofMissing(block_input_note)),
         }
     }
 
-    Ok(())
+    if let Some((nullifier, _)) = witnesses.next() {
+        return Err(ProposedBlockError::UnexpectedNullifierWitness(*nullifier));
+    }
+
+    Ok(nullifier_witnesses)
 }
 
 /// Removes the nullifiers from the nullifier witnesses that were erased (i.e. created and consumed
@@ -718,8 +854,8 @@ fn check_reference_block_partial_blockchain_consistency(
     Ok(())
 }
 
-/// Check that each block referenced by a batch in the block has an entry in the partial blockchain,
-/// except if the referenced block is the same as the previous block, referenced by the block.
+/// Check that each block referenced by a batch matches the canonical block commitment from either
+/// the previous block header or the partial blockchain.
 fn check_batch_reference_blocks(
     partial_blockchain: &PartialBlockchain,
     prev_block_header: &BlockHeader,
@@ -727,12 +863,26 @@ fn check_batch_reference_blocks(
 ) -> Result<(), ProposedBlockError> {
     for batch in batches {
         let batch_reference_block_num = batch.reference_block_num();
-        if batch_reference_block_num != prev_block_header.block_num()
-            && !partial_blockchain.contains_block(batch.reference_block_num())
-        {
-            return Err(ProposedBlockError::BatchReferenceBlockMissingFromChain {
-                reference_block_num: batch.reference_block_num(),
+
+        let expected_block_commitment =
+            if batch_reference_block_num == prev_block_header.block_num() {
+                prev_block_header.commitment()
+            } else {
+                partial_blockchain
+                    .get_block(batch_reference_block_num)
+                    .ok_or(ProposedBlockError::BatchReferenceBlockMissingFromChain {
+                        reference_block_num: batch_reference_block_num,
+                        batch_id: batch.id(),
+                    })?
+                    .commitment()
+            };
+
+        if batch.reference_block_commitment() != expected_block_commitment {
+            return Err(ProposedBlockError::BatchReferenceBlockCommitmentMismatch {
+                reference_block_num: batch_reference_block_num,
                 batch_id: batch.id(),
+                actual_block_commitment: batch.reference_block_commitment(),
+                expected_block_commitment,
             });
         }
     }
@@ -939,5 +1089,91 @@ impl AccountUpdateAggregator {
             initial_state_proof,
             details.expect("details should be Some as updates is guaranteed to not be empty"),
         ))
+    }
+}
+
+// TESTS
+// ================================================================================================
+
+#[cfg(test)]
+mod tests {
+    use assert_matches::assert_matches;
+    use rstest::rstest;
+
+    use super::*;
+    use crate::block::nullifier_tree::NullifierTree;
+
+    #[cfg(feature = "std")]
+    #[rstest]
+    #[case::before_previous_timestamp(50, 100, 101)]
+    #[case::equal_to_previous_timestamp(100, 100, 101)]
+    #[case::after_previous_timestamp(150, 100, 150)]
+    #[case::long_after_previous_timestamp(100 + 365 * 24 * 60 * 60, 100, 100 + 365 * 24 * 60 * 60)]
+    #[case::near_u32_max(u32::MAX, u32::MAX - 100, u32::MAX)]
+    fn block_timestamp_is_at_least_one_after_previous_timestamp(
+        #[case] timestamp_now: u32,
+        #[case] previous_timestamp: u32,
+        #[case] expected_timestamp: u32,
+    ) {
+        assert_eq!(
+            select_block_timestamp(timestamp_now, previous_timestamp).unwrap(),
+            expected_timestamp
+        );
+    }
+
+    #[cfg(feature = "std")]
+    #[test]
+    fn block_timestamp_is_rejected_when_no_later_timestamp_exists() {
+        let error = select_block_timestamp(u32::MAX, u32::MAX).unwrap_err();
+
+        assert_matches!(
+            error,
+            ProposedBlockError::TimestampDoesNotIncreaseMonotonically {
+                provided_timestamp: u32::MAX,
+                previous_timestamp: u32::MAX,
+            }
+        );
+    }
+
+    #[rstest]
+    #[case::before_inputs(1)]
+    #[case::between_inputs(2)]
+    #[case::after_inputs(3)]
+    fn check_nullifiers_rejects_surplus_witness(#[case] surplus: u64) {
+        let tree: NullifierTree = NullifierTree::default();
+        let nullifiers = [1, 2, 3].map(Nullifier::dummy);
+        let surplus = Nullifier::dummy(surplus);
+        let witnesses = nullifiers
+            .into_iter()
+            .map(|nullifier| (nullifier, tree.open(&nullifier)))
+            .collect();
+        let inputs: BTreeMap<_, _> = nullifiers
+            .into_iter()
+            .filter(|nullifier| *nullifier != surplus)
+            .map(|nullifier| (nullifier, ()))
+            .collect();
+
+        let error = check_nullifiers(witnesses, inputs.keys()).unwrap_err();
+        assert_matches!(error, ProposedBlockError::UnexpectedNullifierWitness(nullifier) if nullifier == surplus);
+    }
+
+    #[rstest]
+    #[case::before_witnesses(1)]
+    #[case::between_witnesses(2)]
+    #[case::after_witnesses(3)]
+    fn check_nullifiers_rejects_missing_witness(#[case] missing: u64) {
+        let tree: NullifierTree = NullifierTree::default();
+        let nullifiers = [1, 2, 3].map(Nullifier::dummy);
+        let missing = Nullifier::dummy(missing);
+        let witnesses = nullifiers
+            .into_iter()
+            .filter(|nullifier| *nullifier != missing)
+            .map(|nullifier| (nullifier, tree.open(&nullifier)))
+            .collect();
+
+        let inputs: BTreeMap<_, _> =
+            nullifiers.into_iter().map(|nullifier| (nullifier, ())).collect();
+        let error = check_nullifiers(witnesses, inputs.keys()).unwrap_err();
+        assert_matches!(error, ProposedBlockError::NullifierProofMissing(nullifier) if nullifier == missing);
     }
 }

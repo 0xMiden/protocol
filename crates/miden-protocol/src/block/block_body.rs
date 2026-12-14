@@ -3,8 +3,10 @@ use alloc::vec::Vec;
 
 use miden_core::Word;
 
+use crate::batch::{BatchId, BatchesCommitment};
 use crate::block::{
     BlockAccountUpdate,
+    BlockCodePatch,
     BlockNoteIndex,
     BlockNoteTree,
     OutputNoteBatch,
@@ -12,7 +14,12 @@ use crate::block::{
 };
 use crate::errors::BlockBodyError;
 use crate::note::Nullifier;
-use crate::transaction::{OrderedTransactionHeaders, OutputNote};
+use crate::transaction::{
+    OrderedTransactionHeaders,
+    OutputNote,
+    PublicTransactionLogs,
+    TransactionHeader,
+};
 use crate::{
     MAX_ACCOUNTS_PER_BLOCK,
     MAX_BATCHES_PER_BLOCK,
@@ -35,9 +42,13 @@ pub struct BlockBody {
     /// Nullifiers created by the transactions in this block through the consumption of notes.
     created_nullifiers: Vec<Nullifier>,
 
-    /// The aggregated and flattened transaction headers of all batches in the order in which they
-    /// appeared in the proposed block.
-    transactions: OrderedTransactionHeaders,
+    /// The transaction headers of each batch, in the order in which the batches appeared in the
+    /// proposed block.
+    transactions: Vec<OrderedTransactionHeaders>,
+    public_logs: PublicTransactionLogs,
+
+    /// The merged code patch of the batches in this block.
+    code_patch: BlockCodePatch,
 }
 
 impl BlockBody {
@@ -49,8 +60,9 @@ impl BlockBody {
     /// This constructor does not verify that the created nullifiers and output notes correspond to
     /// the ordered transaction headers. It also does not authenticate input notes, verify note
     /// inclusion proofs, or verify that the account updates represent the transactions' state
-    /// transitions. Those checks must be performed while constructing the proposed block or by a
-    /// block verifier.
+    /// transitions. It also does not verify that the code patch is the merge of the transaction
+    /// patches, because the transaction headers contain only the patch commitments. Those checks
+    /// must be performed while constructing the proposed block or by a block verifier.
     ///
     /// # Errors
     ///
@@ -61,8 +73,17 @@ impl BlockBody {
         updated_accounts: Vec<BlockAccountUpdate>,
         output_note_batches: Vec<OutputNoteBatch>,
         created_nullifiers: Vec<Nullifier>,
-        transactions: OrderedTransactionHeaders,
+        transactions: Vec<OrderedTransactionHeaders>,
+        public_logs: PublicTransactionLogs,
+        code_patch: BlockCodePatch,
     ) -> Result<Self, BlockBodyError> {
+        if transactions.len() > MAX_BATCHES_PER_BLOCK {
+            return Err(BlockBodyError::TooManyTransactionBatches(transactions.len()));
+        }
+        if let Some(batch_index) = transactions.iter().position(|batch| batch.as_slice().is_empty())
+        {
+            return Err(BlockBodyError::EmptyTransactionBatch { batch_index });
+        }
         if output_note_batches.len() > MAX_BATCHES_PER_BLOCK {
             return Err(BlockBodyError::TooManyOutputNoteBatches(output_note_batches.len()));
         }
@@ -73,7 +94,10 @@ impl BlockBody {
             return Err(BlockBodyError::TooManyNullifiers(created_nullifiers.len()));
         }
 
-        let new_account_ids: BTreeSet<_> = transactions.created_account_ids().collect();
+        let new_account_ids: BTreeSet<_> = transactions
+            .iter()
+            .flat_map(OrderedTransactionHeaders::created_account_ids)
+            .collect();
 
         let mut account_ids = BTreeSet::new();
         for update in &updated_accounts {
@@ -126,17 +150,21 @@ impl BlockBody {
         }
 
         let mut transaction_ids = BTreeSet::new();
-        for transaction in transactions.as_slice() {
+        for transaction in transactions.iter().flat_map(OrderedTransactionHeaders::as_slice) {
             if !transaction_ids.insert(transaction.id()) {
                 return Err(BlockBodyError::DuplicateTransaction(transaction.id()));
             }
         }
+
+        public_logs.validate(transactions.iter().flat_map(OrderedTransactionHeaders::as_slice))?;
 
         Ok(Self::new_unchecked(
             updated_accounts,
             output_note_batches,
             created_nullifiers,
             transactions,
+            public_logs,
+            code_patch,
         ))
     }
 
@@ -150,13 +178,17 @@ impl BlockBody {
         updated_accounts: Vec<BlockAccountUpdate>,
         output_note_batches: Vec<OutputNoteBatch>,
         created_nullifiers: Vec<Nullifier>,
-        transactions: OrderedTransactionHeaders,
+        transactions: Vec<OrderedTransactionHeaders>,
+        public_logs: PublicTransactionLogs,
+        code_patch: BlockCodePatch,
     ) -> Self {
         Self {
             updated_accounts,
             output_note_batches,
             created_nullifiers,
             transactions,
+            public_logs,
+            code_patch,
         }
     }
 
@@ -178,14 +210,47 @@ impl BlockBody {
         &self.created_nullifiers
     }
 
-    /// Returns the [`OrderedTransactionHeaders`] of all transactions included in this block.
-    pub fn transactions(&self) -> &OrderedTransactionHeaders {
+    /// Returns the [`OrderedTransactionHeaders`] of each batch included in this block, in the
+    /// order in which the batches appear in the block.
+    pub fn transactions(&self) -> &[OrderedTransactionHeaders] {
         &self.transactions
     }
 
-    /// Returns the commitment of all transactions included in this block.
-    pub fn transaction_commitment(&self) -> Word {
-        self.transactions.commitment()
+    /// Returns complete public logs in transaction order.
+    pub fn public_logs(&self) -> &PublicTransactionLogs {
+        &self.public_logs
+    }
+
+    /// Returns the merged code patch of the batches in this block.
+    pub fn code_patch(&self) -> &BlockCodePatch {
+        &self.code_patch
+    }
+
+    /// Returns an iterator over the transaction headers of all batches in this block, in block
+    /// order.
+    fn transaction_headers(&self) -> impl Iterator<Item = &TransactionHeader> {
+        self.transactions.iter().flat_map(OrderedTransactionHeaders::as_slice)
+    }
+
+    /// Computes the commitment of all transactions included in this block.
+    ///
+    /// This is a sequential hash over the tx ID and account ID of all transactions in block order.
+    pub fn compute_transactions_commitment(&self) -> Word {
+        OrderedTransactionHeaders::compute_commitment(
+            self.transaction_headers().map(|tx| (tx.id(), tx.account_id())),
+        )
+    }
+
+    /// Returns an iterator over the [`BatchId`]s of the batches in this block, in block order.
+    pub fn batch_ids(&self) -> impl Iterator<Item = BatchId> + '_ {
+        self.transactions.iter().map(|batch| {
+            BatchId::from_ids(batch.as_slice().iter().map(|tx| (tx.id(), tx.account_id())))
+        })
+    }
+
+    /// Computes the [`BatchesCommitment`] of this block, i.e. the commitment to its batch IDs.
+    pub fn compute_batches_commitment(&self) -> BatchesCommitment {
+        BatchesCommitment::new(self.batch_ids())
     }
 
     /// Returns an iterator over all [`OutputNote`]s created in this block.
@@ -229,13 +294,30 @@ impl BlockBody {
         Vec<BlockAccountUpdate>,
         Vec<OutputNoteBatch>,
         Vec<Nullifier>,
-        OrderedTransactionHeaders,
+        Vec<OrderedTransactionHeaders>,
+        PublicTransactionLogs,
+        BlockCodePatch,
     ) {
         (
             self.updated_accounts,
             self.output_note_batches,
             self.created_nullifiers,
             self.transactions,
+            self.public_logs,
+            self.code_patch,
+        )
+    }
+}
+
+impl Default for BlockBody {
+    fn default() -> Self {
+        BlockBody::new_unchecked(
+            vec![],
+            vec![],
+            vec![],
+            vec![],
+            PublicTransactionLogs::default(),
+            BlockCodePatch::default(),
         )
     }
 }
@@ -243,8 +325,14 @@ impl BlockBody {
 impl From<ProposedBlock> for BlockBody {
     fn from(block: ProposedBlock) -> Self {
         // Split the proposed block into its constituent parts.
-        let (batches, account_updated_witnesses, output_note_batches, created_nullifiers, ..) =
-            block.into_parts();
+        let (
+            batches,
+            account_updated_witnesses,
+            output_note_batches,
+            created_nullifiers,
+            code_patch,
+            ..,
+        ) = block.into_parts();
 
         // Transform the account update witnesses into block account updates.
         let updated_accounts = account_updated_witnesses
@@ -263,13 +351,15 @@ impl From<ProposedBlock> for BlockBody {
             })
             .collect();
         let created_nullifiers = created_nullifiers.keys().copied().collect::<Vec<_>>();
-        // Aggregate the verified transactions of all batches.
-        let transactions = batches.into_transactions();
+        // Preserve batch grouping while aggregating public logs in transaction order.
+        let (transactions, public_logs) = batches.into_transactions_and_logs();
         Self {
             updated_accounts,
             output_note_batches,
             created_nullifiers,
             transactions,
+            public_logs,
+            code_patch,
         }
     }
 }
@@ -285,9 +375,9 @@ mod tests {
     use rstest::rstest;
 
     use super::BlockBody;
-    use crate::Word;
     use crate::account::{Account, AccountId, AccountPatch, AccountType, AccountUpdateDetails};
-    use crate::block::BlockAccountUpdate;
+    use crate::batch::{BatchId, BatchesCommitment};
+    use crate::block::{BlockAccountUpdate, BlockCodePatch};
     use crate::errors::{BlockAccountUpdateError, BlockBodyError, TransactionHeaderError};
     use crate::note::{Note, NoteHeader};
     use crate::testing::account_id::ACCOUNT_ID_PRIVATE_SENDER;
@@ -298,9 +388,12 @@ mod tests {
         InputNotes,
         OrderedTransactionHeaders,
         OutputNote,
+        PublicTransactionLogs,
         RawOutputNote,
+        TransactionCodePatch,
         TransactionHeader,
     };
+    use crate::{MAX_BATCHES_PER_BLOCK, Word};
 
     fn account_id() -> AccountId {
         AccountId::try_from(ACCOUNT_ID_PRIVATE_SENDER).unwrap()
@@ -319,6 +412,7 @@ mod tests {
             input_notes,
             output_notes,
             Default::default(),
+            TransactionCodePatch::default().commitment(),
         )
     }
 
@@ -340,22 +434,36 @@ mod tests {
         account: &Account,
         initial_state_commitment: Word,
         final_state_commitment: Word,
-    ) -> anyhow::Result<(Vec<BlockAccountUpdate>, OrderedTransactionHeaders)> {
+    ) -> anyhow::Result<(Vec<BlockAccountUpdate>, Vec<OrderedTransactionHeaders>)> {
         let update = BlockAccountUpdate::new(
             account.id(),
             final_state_commitment,
             AccountUpdateDetails::Public(AccountPatch::try_from(account.clone())?),
         )?;
-        let transactions = OrderedTransactionHeaders::new_unchecked(vec![TransactionHeader::new(
-            account.id(),
-            initial_state_commitment,
-            final_state_commitment,
-            InputNotes::default(),
-            vec![],
-            Word::empty(),
-        )?]);
+        let transactions =
+            vec![OrderedTransactionHeaders::new_unchecked(vec![TransactionHeader::new(
+                account.id(),
+                initial_state_commitment,
+                final_state_commitment,
+                InputNotes::default(),
+                vec![],
+                Word::empty(),
+                TransactionCodePatch::default().commitment(),
+            )?])];
 
         Ok((vec![update], transactions))
+    }
+
+    /// Groups mock transaction headers with the given seeds into batches.
+    fn batches(seeds_by_batch: &[&[u32]]) -> Vec<OrderedTransactionHeaders> {
+        seeds_by_batch
+            .iter()
+            .map(|seeds| {
+                OrderedTransactionHeaders::new_unchecked(
+                    seeds.iter().copied().map(TransactionHeader::mock).collect(),
+                )
+            })
+            .collect()
     }
 
     #[rstest]
@@ -380,7 +488,18 @@ mod tests {
         let (updated_accounts, transactions) =
             public_account_body_parts(&account, initial_state_commitment, final_state_commitment)?;
 
-        BlockBody::new(updated_accounts, vec![], vec![], transactions)?;
+        {
+            let (embedded_headers, embedded_logs) =
+                PublicTransactionLogs::mock_for_block(transactions);
+            BlockBody::new(
+                updated_accounts,
+                vec![],
+                vec![],
+                embedded_headers,
+                embedded_logs,
+                BlockCodePatch::default(),
+            )
+        }?;
 
         Ok(())
     }
@@ -393,7 +512,18 @@ mod tests {
             public_account_body_parts(&account, Word::empty(), final_state_commitment)?;
         let account_commitment = account.to_commitment();
 
-        let result = BlockBody::new(updated_accounts, vec![], vec![], transactions);
+        let result = {
+            let (embedded_headers, embedded_logs) =
+                PublicTransactionLogs::mock_for_block(transactions);
+            BlockBody::new(
+                updated_accounts,
+                vec![],
+                vec![],
+                embedded_headers,
+                embedded_logs,
+                BlockCodePatch::default(),
+            )
+        };
 
         assert_matches!(
             result,
@@ -428,7 +558,7 @@ mod tests {
         } else {
             vec![note.nullifier()]
         };
-        let transactions = OrderedTransactionHeaders::new_unchecked(vec![
+        let transactions = vec![OrderedTransactionHeaders::new_unchecked(vec![
             transaction_header(
                 Word::from([1_u32, 2, 3, 4]),
                 Word::from([5_u32, 6, 7, 8]),
@@ -436,9 +566,21 @@ mod tests {
                 vec![],
             )
             .unwrap(),
-        ]);
+        ])];
 
-        BlockBody::new(vec![], vec![], created_nullifiers, transactions).unwrap();
+        {
+            let (embedded_headers, embedded_logs) =
+                PublicTransactionLogs::mock_for_block(transactions);
+            BlockBody::new(
+                vec![],
+                vec![],
+                created_nullifiers,
+                embedded_headers,
+                embedded_logs,
+                BlockCodePatch::default(),
+            )
+        }
+        .unwrap();
     }
 
     #[rstest]
@@ -456,7 +598,7 @@ mod tests {
         } else {
             vec![]
         };
-        let transactions = OrderedTransactionHeaders::new_unchecked(vec![
+        let transactions = vec![OrderedTransactionHeaders::new_unchecked(vec![
             transaction_header(
                 Word::from([1_u32, 2, 3, 4]),
                 Word::from([5_u32, 6, 7, 8]),
@@ -464,9 +606,21 @@ mod tests {
                 transaction_output_notes,
             )
             .unwrap(),
-        ]);
+        ])];
 
-        BlockBody::new(vec![], output_notes, vec![], transactions).unwrap();
+        {
+            let (embedded_headers, embedded_logs) =
+                PublicTransactionLogs::mock_for_block(transactions);
+            BlockBody::new(
+                vec![],
+                output_notes,
+                vec![],
+                embedded_headers,
+                embedded_logs,
+                BlockCodePatch::default(),
+            )
+        }
+        .unwrap();
     }
 
     #[test]
@@ -477,7 +631,7 @@ mod tests {
             input_note.nullifier(),
             Some(*input_note.header()),
         );
-        let transactions = OrderedTransactionHeaders::new_unchecked(vec![
+        let transactions = vec![OrderedTransactionHeaders::new_unchecked(vec![
             transaction_header(
                 Word::from([1_u32, 2, 3, 4]),
                 Word::from([5_u32, 6, 7, 8]),
@@ -485,14 +639,20 @@ mod tests {
                 vec![*output_note.header()],
             )
             .unwrap(),
-        ]);
+        ])];
 
-        BlockBody::new(
-            vec![],
-            vec![vec![(0, into_output_note(output_note))]],
-            vec![input_note.nullifier()],
-            transactions,
-        )
+        {
+            let (embedded_headers, embedded_logs) =
+                PublicTransactionLogs::mock_for_block(transactions);
+            BlockBody::new(
+                vec![],
+                vec![vec![(0, into_output_note(output_note))]],
+                vec![input_note.nullifier()],
+                embedded_headers,
+                embedded_logs,
+                BlockCodePatch::default(),
+            )
+        }
         .unwrap();
     }
 
@@ -500,9 +660,20 @@ mod tests {
     fn rejects_duplicate_supplied_nullifier() {
         let note = Note::mock_noop(Word::from([1_u32, 2, 3, 4]));
         let nullifier = note.nullifier();
-        let transactions = OrderedTransactionHeaders::new_unchecked(vec![]);
+        let transactions = vec![];
 
-        let result = BlockBody::new(vec![], vec![], vec![nullifier, nullifier], transactions);
+        let result = {
+            let (embedded_headers, embedded_logs) =
+                PublicTransactionLogs::mock_for_block(transactions);
+            BlockBody::new(
+                vec![],
+                vec![],
+                vec![nullifier, nullifier],
+                embedded_headers,
+                embedded_logs,
+                BlockCodePatch::default(),
+            )
+        };
 
         assert_matches!(
             result,
@@ -514,14 +685,20 @@ mod tests {
     fn rejects_duplicate_supplied_output_note() {
         let note = Note::mock_noop(Word::from([1_u32, 2, 3, 4]));
         let output_note = into_output_note(note.clone());
-        let transactions = OrderedTransactionHeaders::new_unchecked(vec![]);
+        let transactions = vec![];
 
-        let result = BlockBody::new(
-            vec![],
-            vec![vec![(0, output_note.clone()), (1, output_note)]],
-            vec![],
-            transactions,
-        );
+        let result = {
+            let (embedded_headers, embedded_logs) =
+                PublicTransactionLogs::mock_for_block(transactions);
+            BlockBody::new(
+                vec![],
+                vec![vec![(0, output_note.clone()), (1, output_note)]],
+                vec![],
+                embedded_headers,
+                embedded_logs,
+                BlockCodePatch::default(),
+            )
+        };
 
         assert_matches!(
             result,
@@ -534,7 +711,7 @@ mod tests {
         let note = Note::mock_noop(Word::from([1_u32, 2, 3, 4]));
         let input =
             InputNoteCommitment::from_parts_unchecked(note.nullifier(), Some(*note.header()));
-        let transactions = OrderedTransactionHeaders::new_unchecked(vec![
+        let transactions = vec![OrderedTransactionHeaders::new_unchecked(vec![
             transaction_header(
                 Word::from([1_u32, 2, 3, 4]),
                 Word::from([5_u32, 6, 7, 8]),
@@ -549,14 +726,108 @@ mod tests {
                 vec![*note.header()],
             )
             .unwrap(),
-        ]);
+        ])];
 
-        BlockBody::new(
-            vec![],
-            vec![vec![(0, into_output_note(note.clone()))]],
-            vec![note.nullifier()],
-            transactions,
-        )
+        {
+            let (embedded_headers, embedded_logs) =
+                PublicTransactionLogs::mock_for_block(transactions);
+            BlockBody::new(
+                vec![],
+                vec![vec![(0, into_output_note(note.clone()))]],
+                vec![note.nullifier()],
+                embedded_headers,
+                embedded_logs,
+                BlockCodePatch::default(),
+            )
+        }
         .unwrap();
+    }
+
+    #[test]
+    fn rejects_empty_transaction_batch() {
+        let mut transactions = batches(&[&[1]]);
+        transactions.push(OrderedTransactionHeaders::new_unchecked(vec![]));
+
+        let result = BlockBody::new(
+            vec![],
+            vec![],
+            vec![],
+            transactions,
+            Default::default(),
+            BlockCodePatch::default(),
+        );
+
+        assert_matches!(result, Err(BlockBodyError::EmptyTransactionBatch { batch_index: 1 }));
+    }
+
+    #[test]
+    fn rejects_too_many_transaction_batches() {
+        let transactions =
+            vec![OrderedTransactionHeaders::new_unchecked(vec![]); MAX_BATCHES_PER_BLOCK + 1];
+
+        let result = BlockBody::new(
+            vec![],
+            vec![],
+            vec![],
+            transactions,
+            Default::default(),
+            BlockCodePatch::default(),
+        );
+
+        assert_matches!(
+            result,
+            Err(BlockBodyError::TooManyTransactionBatches(count))
+                if count == MAX_BATCHES_PER_BLOCK + 1
+        );
+    }
+
+    #[test]
+    fn rejects_duplicate_transaction_across_batches() {
+        let transactions = batches(&[&[1], &[1]]);
+
+        let result = BlockBody::new(
+            vec![],
+            vec![],
+            vec![],
+            transactions,
+            Default::default(),
+            BlockCodePatch::default(),
+        );
+
+        assert_matches!(
+            result,
+            Err(BlockBodyError::DuplicateTransaction(transaction_id))
+                if transaction_id == TransactionHeader::mock(1).id()
+        );
+    }
+
+    fn body_with_batches(transactions: Vec<OrderedTransactionHeaders>) -> BlockBody {
+        let (transactions, logs) = PublicTransactionLogs::mock_for_block(transactions);
+        BlockBody::new(vec![], vec![], vec![], transactions, logs, BlockCodePatch::default())
+            .unwrap()
+    }
+
+    /// Regrouping the same transactions into different batches keeps the transaction commitment
+    /// but changes the batches commitment.
+    #[test]
+    fn batch_grouping_determines_batches_commitment() {
+        let body_a = body_with_batches(batches(&[&[1, 3], &[5]]));
+        let body_b = body_with_batches(batches(&[&[1], &[3, 5]]));
+
+        assert_eq!(
+            body_a.compute_transactions_commitment(),
+            body_b.compute_transactions_commitment()
+        );
+        assert_ne!(body_a.compute_batches_commitment(), body_b.compute_batches_commitment());
+
+        let expected_batch_ids = body_a
+            .transactions()
+            .iter()
+            .map(|batch| {
+                BatchId::from_ids(batch.as_slice().iter().map(|tx| (tx.id(), tx.account_id())))
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(body_a.batch_ids().collect::<Vec<_>>(), expected_batch_ids);
+        assert_eq!(body_a.compute_batches_commitment(), BatchesCommitment::new(expected_batch_ids));
     }
 }

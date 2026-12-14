@@ -1,4 +1,3 @@
-use alloc::string::ToString;
 use alloc::vec::Vec;
 
 #[cfg(feature = "std")]
@@ -9,13 +8,6 @@ use crate::crypto::merkle::MerkleError;
 use crate::crypto::merkle::smt::{MutationSet, SMT_DEPTH, Smt};
 use crate::errors::NullifierTreeError;
 use crate::note::Nullifier;
-use crate::utils::serde::{
-    ByteReader,
-    ByteWriter,
-    Deserializable,
-    DeserializationError,
-    Serializable,
-};
 use crate::{Felt, Word};
 
 mod witness;
@@ -35,6 +27,10 @@ pub use partial::PartialNullifierTree;
 /// The tree guarantees that once a nullifier has been inserted into the tree, its block number does
 /// not change. Note that inserting the nullifier multiple times with the same block number is
 /// valid.
+///
+/// Eidos-derived nullifiers occupy the lower 2^63 leaf positions of the depth-64 tree because
+/// the index limb's high bit is zero. Distinct nullifiers can share an index; each leaf retains
+/// full nullifiers to distinguish them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NullifierTree<Backend = Smt> {
     smt: Backend,
@@ -277,20 +273,6 @@ where
 
 // SERIALIZATION
 // ================================================================================================
-
-impl Serializable for NullifierTree {
-    fn write_into<W: ByteWriter>(&self, target: &mut W) {
-        self.entries().collect::<Vec<_>>().write_into(target);
-    }
-}
-
-impl Deserializable for NullifierTree {
-    fn read_from<R: ByteReader>(source: &mut R) -> Result<Self, DeserializationError> {
-        let entries = Vec::<(Nullifier, BlockNumber)>::read_from(source)?;
-        Self::with_entries(entries)
-            .map_err(|err| DeserializationError::InvalidValue(err.to_string()))
-    }
-}
 
 // NULLIFIER MUTATION SET
 // ================================================================================================

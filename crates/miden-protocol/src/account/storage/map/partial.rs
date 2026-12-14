@@ -1,18 +1,10 @@
 use alloc::collections::{BTreeMap, BTreeSet};
-use alloc::vec::Vec;
 
 use miden_crypto::Word;
 use miden_crypto::merkle::smt::{LeafIndex, PartialSmt, SMT_DEPTH, SmtLeaf, SmtProof};
 use miden_crypto::merkle::{InnerNodeInfo, MerkleError};
 
 use crate::account::{StorageMap, StorageMapKey, StorageMapWitness};
-use crate::utils::serde::{
-    ByteReader,
-    ByteWriter,
-    Deserializable,
-    DeserializationError,
-    Serializable,
-};
 
 /// A partial representation of a [`StorageMap`], containing only proofs for a subset of the
 /// key-value pairs.
@@ -190,46 +182,12 @@ impl PartialStorageMap {
     /// Returns an error if the root of the witness does not match the root of this map. The map
     /// stays unchanged in this case.
     pub fn add(&mut self, witness: StorageMapWitness) -> Result<(), MerkleError> {
-        // Check the root before adding the proof, because a partial SMT is left in an inconsistent
-        // state if adding a proof fails.
-        let witness_root = witness.proof().compute_root();
-        if witness_root != self.root() {
-            return Err(MerkleError::ConflictingRoots {
-                expected_root: self.root(),
-                actual_root: witness_root,
-            });
-        }
-
-        // mutation safety: add_proof shouldn't fail because we've just checked root consistency, so
-        // mutating entries before is ok
-        self.entries.extend(witness.entries());
-        self.partial_smt.add_proof(SmtProof::from(witness))?;
+        let (proof, entries) = witness.into_parts();
+        // Add the proof first, since the partial SMT stays unchanged if this fails.
+        self.partial_smt.add_proof(proof)?;
+        self.entries.extend(entries);
 
         Ok(())
-    }
-}
-
-impl Serializable for PartialStorageMap {
-    fn write_into<W: ByteWriter>(&self, target: &mut W) {
-        target.write(&self.partial_smt);
-        target.write_usize(self.entries.len());
-        target.write_many(self.entries.keys());
-    }
-}
-
-impl Deserializable for PartialStorageMap {
-    fn read_from<R: ByteReader>(source: &mut R) -> Result<Self, DeserializationError> {
-        let partial_smt: PartialSmt = source.read()?;
-        let num_entries: usize = source.read()?;
-        let keys = source
-            .read_many_iter::<StorageMapKey>(num_entries)?
-            .collect::<Result<Vec<_>, _>>()?;
-
-        Self::try_from_parts(partial_smt, keys).map_err(|err| {
-            DeserializationError::InvalidValue(format!(
-                "failed to construct partial storage map from supplied keys: {err}"
-            ))
-        })
     }
 }
 

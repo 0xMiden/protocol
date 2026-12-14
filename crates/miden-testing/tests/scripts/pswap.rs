@@ -46,7 +46,6 @@ use miden_standards::errors::standards::{
     ERR_PSWAP_INVALID_PAYBACK_TYPE,
     ERR_PSWAP_NOT_VALID_ASSET_AMOUNT,
     ERR_PSWAP_OFFERED_ASSET_ALTERED,
-    ERR_PSWAP_OUTPUT_ALTERED,
     ERR_PSWAP_PARENT_DEPTH_NOT_U32,
     ERR_PSWAP_WRONG_NUMBER_OF_STORAGE_ITEMS,
 };
@@ -67,27 +66,17 @@ use miden_testing::{
     assert_transaction_executor_error,
 };
 use miden_tx::TransactionExecutorError;
-use rand::SeedableRng;
 use rand::rngs::SmallRng;
+use rand::{RngExt, SeedableRng};
 use rstest::rstest;
 
 // CONSTANTS
 // ================================================================================================
 
-const BASIC_AUTH: Auth = Auth::BasicAuth {
-    auth_scheme: AuthScheme::Falcon512Poseidon2,
-};
+const BASIC_AUTH: Auth = Auth::BasicAuth { auth_scheme: AuthScheme::Falcon512Eidos };
 
 // HELPERS
 // ================================================================================================
-
-#[derive(Debug, Clone, Copy)]
-enum OutputMutation {
-    None,
-    ExtraAsset,
-    BalanceIncrease,
-    Attachment,
-}
 
 /// Extracts the first attachment's word content from a `NoteAttachments`.
 fn first_attachment_word(attachments: &NoteAttachments) -> Word {
@@ -112,7 +101,7 @@ fn build_pswap_note(
     note_type: NoteType,
     payback: PswapPayback,
 ) -> anyhow::Result<(PswapNote, Note)> {
-    let serial_number = builder.rng_mut().draw_word();
+    let serial_number = builder.rng_mut().random();
     let storage = PswapNoteStorage::builder()
         .min_requested_asset(min_requested_asset)
         .payback(payback)
@@ -950,7 +939,7 @@ async fn pswap_fill_test(
     let alice = AccountIdBuilder::new().build_with_seed([1; 32]);
 
     let consumer_id = if use_network_account {
-        let seed: [u8; 32] = builder.rng_mut().draw_word().into();
+        let seed: [u8; 32] = builder.rng_mut().random::<Word>().into();
         let network_consumer = builder.add_account_from_builder(
             BASIC_AUTH,
             Account::builder(seed)
@@ -1602,7 +1591,7 @@ async fn pswap_note_min_fill_step_test(
     let min_requested_asset = FungibleAsset::new(eth_faucet.id(), requested_total)?;
 
     // Build the PSWAP note via the builder, setting the per-fill floor.
-    let serial_number = builder.rng_mut().draw_word();
+    let serial_number = builder.rng_mut().random();
     let storage = PswapNoteStorage::builder()
         .min_requested_asset(min_requested_asset)
         .payback(PswapPayback::Public { creator_account_id: alice })
@@ -2217,8 +2206,8 @@ async fn pswap_chained_partial_fills_test(
     let mut total_usdc_to_bob = 0u64;
     let mut total_eth_from_bob = 0u64;
     // Track serial for remainder chain
-    let mut rng = RandomCoin::new(Word::default());
-    let mut current_serial = rng.draw_word();
+    let mut rng = EidosRandomCoin::new(Word::default());
+    let mut current_serial = rng.random();
 
     for (fill_index, fill_amount) in fills.iter().enumerate() {
         let remaining_requested = current_requested - fill_amount;
@@ -2347,7 +2336,7 @@ fn compare_pswap_create_output_notes_vs_test_helper() {
         .unwrap();
 
     // Create swap note using PswapNote builder
-    let mut rng = RandomCoin::new(Word::default());
+    let mut rng = EidosRandomCoin::new(Word::default());
     let min_requested_asset = FungibleAsset::new(eth_faucet.id(), 25).unwrap();
     let storage = PswapNoteStorage::builder()
         .min_requested_asset(min_requested_asset)
@@ -2356,7 +2345,7 @@ fn compare_pswap_create_output_notes_vs_test_helper() {
     let pswap_note: Note = PswapNote::builder()
         .sender(alice)
         .storage(storage)
-        .serial_number(rng.draw_word())
+        .serial_number(rng.random())
         .note_type(NoteType::Public)
         .offered_asset(FungibleAsset::new(usdc_faucet.id(), 50).unwrap())
         .build()
@@ -2488,7 +2477,7 @@ async fn fill_pswap_with_planted_depth(
         [FungibleAsset::new(eth_faucet.id(), 25)?.into()],
     )?;
 
-    let serial_number = builder.rng_mut().draw_word();
+    let serial_number: Word = builder.rng_mut().random();
     let attachment = NoteAttachment::with_word(
         PswapNote::PSWAP_ATTACHMENT_SCHEME,
         Word::from([ONE, serial_number[1], planted_depth, ZERO]),
@@ -2538,10 +2527,8 @@ async fn pswap_rejects_parent_depth_that_wraps_the_field() -> anyhow::Result<()>
     // variant explicitly and assert on its error code.
     assert_transaction_executor_error!(
         result,
-        matches ExecutionError::OperationError {
-            err: OperationError::U32AssertionFailed { err_code, .. },
-            ..
-        } if err_code == ERR_PSWAP_PARENT_DEPTH_NOT_U32.code()
+        matches ProcessorError::Operation(OperationError::U32AssertionFailed { err_code, .. })
+            if err_code == ERR_PSWAP_PARENT_DEPTH_NOT_U32.code()
     );
 
     Ok(())
@@ -2643,7 +2630,7 @@ async fn pswap_creator_reconstructs_lineage_from_attachments(
                 .payback(payback)
                 .build(),
         )
-        .serial_number(RandomCoin::new(Word::default()).draw_word())
+        .serial_number(EidosRandomCoin::new(Word::default()).random())
         .note_type(NoteType::Public)
         .offered_asset(FungibleAsset::new(usdc_faucet.id(), initial_offered)?)
         .build()?;
@@ -2863,8 +2850,8 @@ async fn pswap_disambiguates_multiple_creator_pswaps_in_same_tx() -> anyhow::Res
 
     // Two PSWAPs from Alice, both USDC → ETH, but distinct serials → distinct order_ids.
     let pswap_a = {
-        let mut rng = RandomCoin::new(Word::default());
-        let serial = rng.draw_word();
+        let mut rng = EidosRandomCoin::new(Word::default());
+        let serial = rng.random();
         let storage = PswapNoteStorage::builder()
             .min_requested_asset(FungibleAsset::new(eth_faucet.id(), 20)?)
             .payback(PswapPayback::Public { creator_account_id: alice })
@@ -2880,8 +2867,8 @@ async fn pswap_disambiguates_multiple_creator_pswaps_in_same_tx() -> anyhow::Res
     };
     let pswap_b = {
         // Distinct seed → distinct serial → distinct order_id.
-        let mut rng = RandomCoin::new(Word::from([Felt::from(7u32); 4]));
-        let serial = rng.draw_word();
+        let mut rng = EidosRandomCoin::new(Word::from([Felt::from(7u32); 4]));
+        let serial = rng.random();
         let storage = PswapNoteStorage::builder()
             .min_requested_asset(FungibleAsset::new(eth_faucet.id(), 30)?)
             .payback(PswapPayback::Public { creator_account_id: alice })
@@ -3014,7 +3001,7 @@ async fn pswap_multi_word_attachment_is_rejected() -> anyhow::Result<()> {
         [FungibleAsset::new(eth_faucet.id(), 25)?.into()],
     )?;
 
-    let serial_number = builder.rng_mut().draw_word();
+    let serial_number: Word = builder.rng_mut().random();
 
     // A two-word attachment under the PSWAP scheme: the first word is a well-formed
     // [amount, order_id, depth, 0], the second is the payload that would be written past the
@@ -3174,7 +3161,7 @@ async fn pswap_note_offered_asset_drain_is_rejected_test() -> anyhow::Result<()>
     let helper_script = CodeBuilder::with_mock_packages()
         .with_dynamically_linked_package(drain_component.component_code())?
         .compile_note_script(helper_code)?;
-    let helper_note = NoteBuilder::new(alice, RandomCoin::new(Word::from([7, 7, 7, 7u32])))
+    let helper_note = NoteBuilder::new(alice, EidosRandomCoin::new(Word::from([7, 7, 7, 7u32])))
         .note_type(NoteType::Public)
         .script(helper_script)
         .build()?;

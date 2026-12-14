@@ -1,9 +1,10 @@
 use std::collections::BTreeMap;
 use std::env;
 use std::path::Path;
+use std::process::Command;
 
 use fs_err as fs;
-use miden_assembly::diagnostics::{IntoDiagnostic, Result, WrapErr, miette};
+use miden_assembly::diagnostics::{IntoDiagnostic, Result, WrapErr, diagnostic};
 use miden_assembly::{Path as MasmPath, ProjectTargetSelector};
 use miden_core_lib::CoreLibrary;
 use miden_mast_package::{Package, PackageExport};
@@ -50,7 +51,7 @@ const PROTOCOL_LIB_ERRORS_RS_FILE: &str = "protocol_errors.rs";
 const TX_KERNEL_ERRORS_ARRAY_NAME: &str = "TX_KERNEL_ERRORS";
 const PROTOCOL_LIB_ERRORS_ARRAY_NAME: &str = "PROTOCOL_LIB_ERRORS";
 
-const TX_KERNEL_ERROR_CATEGORIES: [&str; 14] = [
+const TX_KERNEL_ERROR_CATEGORIES: [&str; 16] = [
     "KERNEL",
     "PROLOGUE",
     "EPILOGUE",
@@ -63,8 +64,10 @@ const TX_KERNEL_ERROR_CATEGORIES: [&str; 14] = [
     "NON_FUNGIBLE_ASSET",
     "VAULT",
     "LINK_MAP",
+    "MEM",
     "INPUT_NOTE",
     "OUTPUT_NOTE",
+    "CODE_PATCH",
 ];
 
 // PRE-PROCESSING
@@ -78,9 +81,27 @@ const TX_KERNEL_ERROR_CATEGORIES: [&str; 14] = [
 fn main() -> Result<()> {
     // re-build when the MASM code changes
     println!("cargo::rerun-if-changed={ASM_DIR}/");
+    println!("cargo::rerun-if-env-changed=MIDEN_PROTOCOL_MASP_DIR");
 
     let crate_dir = env::var("CARGO_MANIFEST_DIR").unwrap();
     let build_dir = env::var("OUT_DIR").unwrap();
+    let previous_out = env::var_os("MIDEN_PROTOCOL_MASP_DIR");
+    let skip_assembly = previous_out.is_some();
+    if let Some(previous_out) = previous_out
+        && Path::new(&previous_out) != Path::new(&build_dir)
+    {
+        let assets = Path::new(&previous_out).join(ASSETS_DIR);
+        println!("cargo::rerun-if-changed={}", assets.display());
+        // Cargo tracks the copied packages. Preserve their input timestamps across builds.
+        let status = Command::new("cp")
+            .arg("-Rp")
+            .arg(&assets)
+            .arg(&build_dir)
+            .status()
+            .into_diagnostic()?;
+        assert!(status.success(), "failed to copy {}", assets.display());
+    }
+
     let source_dir = Path::new(&crate_dir).join(ASM_DIR);
 
     // set target directory to {OUT_DIR}/assets
@@ -91,11 +112,36 @@ fn main() -> Result<()> {
     store.cache_package(CoreLibrary::default().package()).into_diagnostic()?;
 
     // compile transaction kernel
-    compile_tx_kernel(&source_dir, &target_dir.join("kernels"), &build_dir, &mut store)?;
+    compile_tx_kernel(
+        &source_dir,
+        &target_dir.join("kernels"),
+        &build_dir,
+        &mut store,
+        skip_assembly,
+    )?;
 
     // compile protocol library
     let manifest_path = source_dir.join(ASM_PROTOCOL_DIR).join(PROJECT_MANIFEST);
-    assemble_project(manifest_path, ProjectTargetSelector::Library, &mut store, &target_dir)?;
+    assemble_project(
+        manifest_path,
+        ProjectTargetSelector::Library,
+        &mut store,
+        &target_dir,
+        skip_assembly,
+    )?;
+
+    // Make the shared utilities available to test assemblers as a package.
+    #[cfg(any(feature = "testing", test))]
+    {
+        let manifest_path = source_dir.join(ASM_PROTOCOL_UTILS_DIR).join(PROJECT_MANIFEST);
+        assemble_project(
+            manifest_path,
+            ProjectTargetSelector::Library,
+            &mut store,
+            &target_dir,
+            skip_assembly,
+        )?;
+    }
 
     // compile batch kernel
     let manifest_path = source_dir.join(ASM_BATCH_KERNEL_DIR).join(PROJECT_MANIFEST);
@@ -104,6 +150,7 @@ fn main() -> Result<()> {
         ProjectTargetSelector::Executable(BATCH_KERNEL_TARGET),
         &mut store,
         &target_dir.join("kernels"),
+        skip_assembly,
     )?;
 
     // compile block kernel
@@ -113,6 +160,7 @@ fn main() -> Result<()> {
         ProjectTargetSelector::Executable(BLOCK_KERNEL_TARGET),
         &mut store,
         &target_dir.join("kernels"),
+        skip_assembly,
     )?;
 
     generate_error_constants(&source_dir, &build_dir)?;
@@ -153,12 +201,18 @@ fn compile_tx_kernel(
     target_dir: &Path,
     build_dir: &str,
     store: &mut InMemoryPackageRegistry,
+    skip_assembly: bool,
 ) -> Result<()> {
     let manifest_path = source_dir.join(ASM_TX_KERNEL_DIR).join(PROJECT_MANIFEST);
 
     // assemble the kernel library and write its package to the `target_dir`
-    let kernel_package =
-        assemble_project(&manifest_path, ProjectTargetSelector::Library, store, target_dir)?;
+    let kernel_package = assemble_project(
+        &manifest_path,
+        ProjectTargetSelector::Library,
+        store,
+        target_dir,
+        skip_assembly,
+    )?;
 
     // generate kernel `procedures.rs` file
     generate_kernel_proc_hash_file(&kernel_package, build_dir)?;
@@ -173,6 +227,7 @@ fn compile_tx_kernel(
             ProjectTargetSelector::Executable(target_name),
             store,
             target_dir,
+            skip_assembly,
         )?;
     }
 
@@ -182,7 +237,13 @@ fn compile_tx_kernel(
     #[cfg(any(feature = "testing", test))]
     {
         let core_manifest = source_dir.join(ASM_TX_KERNEL_CORE_DIR).join(PROJECT_MANIFEST);
-        assemble_project(core_manifest, ProjectTargetSelector::Library, store, target_dir)?;
+        assemble_project(
+            core_manifest,
+            ProjectTargetSelector::Library,
+            store,
+            target_dir,
+            skip_assembly,
+        )?;
     }
 
     Ok(())
@@ -214,30 +275,31 @@ fn generate_kernel_proc_hash_file(kernel: &Package, build_dir: &str) -> Result<(
     for proc_info in kernel_api_exports.iter() {
         let name = proc_info.path.last().unwrap();
         if !offsets.contains_key(name) {
-            return Err(miette::miette!(
+            return Err(diagnostic!(
                 "Offset constant for kernel procedure `{}` not found in `{offsets_filename:?}`",
                 proc_info.path,
-            ));
+            )
+            .into());
         }
     }
 
     let generated_procs: BTreeMap<usize, String> = offsets
         .iter()
-        .map(|(name, &offset)| {
+        .map(|(name, &offset)| -> Result<_> {
             let mut matching_exports =
                 kernel_api_exports.iter().filter(|proc_info| proc_info.path.last().unwrap() == name);
             let proc_info = matching_exports.next().ok_or_else(|| {
-                miette::miette!(
+                diagnostic!(
                     "Kernel procedure offset `{name}` in `{offsets_filename:?}` does not match any exported procedure"
                 )
             })?;
 
             if let Some(other_proc_info) = matching_exports.next() {
-                return Err(miette::miette!(
+                return Err(diagnostic!(
                     "Kernel procedure offset `{name}` in `{offsets_filename:?}` matches multiple exported procedures: `{}` and `{}`",
                     proc_info.path,
                     other_proc_info.path,
-                ));
+                ).into());
             }
 
             Ok((offset, format!("    // {name}\n    word!(\"{}\"),", proc_info.digest)))
@@ -385,10 +447,11 @@ fn validate_tx_kernel_category(errors: &[NamedError]) -> Result<()> {
             .iter()
             .any(|known_category| error.name.starts_with(known_category))
         {
-            return Err(miette::miette!(
+            return Err(diagnostic!(
                 "error `{}` does not start with a known tx kernel error category",
                 error.name
-            ));
+            )
+            .into());
         }
     }
 

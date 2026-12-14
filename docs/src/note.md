@@ -10,7 +10,7 @@ A `Note` is the medium through which [Accounts](account/index.md) communicate. A
 
 In Miden's hybrid UTXO and account-based model notes represent UTXO's which enable parallel transaction execution and privacy through asynchronous local `Note` production and consumption.
 
-Notes are not only a vehicle for asset transfers. They serve two distinct purposes:
+Notes serve two purposes:
 
 - **Transferring assets** between accounts.
 - **Invoking an account's public procedures**: when a note is consumed, its [script](#script) runs and calls into the target account's interface, acting on the data carried in the note's [storage](#storage). A note cannot change an account arbitrarily; it interacts only through the procedures the account exposes.
@@ -45,7 +45,7 @@ A `Note` can contain from 0 up to 16 different assets. These assets represent fu
 The code executed when the `Note` is consumed.
 :::
 
-Each `Note` has a script that defines the conditions under which it can be consumed. When accounts consume notes in transactions, `Note` scripts call the account’s interface functions. This enables all sorts of operations beyond simple asset transfers. The Miden VM’s Turing completeness allows for arbitrary logic, making `Note` scripts highly versatile. There is no limit to the amount of code a `Note` can hold.
+Each `Note` has a script that defines the conditions under which it can be consumed. When accounts consume notes in transactions, `Note` scripts call the account's interface functions. This enables all sorts of operations beyond simple asset transfers. The Miden VM's Turing completeness allows for arbitrary logic, making `Note` scripts highly versatile. There is no limit to the amount of code a `Note` can hold.
 
 ### Storage
 
@@ -88,6 +88,8 @@ A note can have up to 4 attachments. Each attachment is a variable-size, _public
 
 The note commits to all of its attachments via a sequential hash over the individual attachment commitments (the attachments commitment). The attachment schemes are encoded in the note's metadata. When the note is consumed, the actual attachment content is provided via the advice provider.
 
+Sealing a note means invoking the [asset callbacks](asset#callbacks) of the faucets whose assets it holds. Each callback can return attachments, which the kernel appends to the note. The note is then sealed to prevent further changes to it. These attachments count toward the same limits, so the note's creator must leave room for them.
+
 Schemes are not required to be unique within a note, but adding multiple attachments with the same scheme is discouraged. It provides no additional benefit and only increases the note's public on-chain data and the fees its creator pays.
 
 Example use cases for attachments are:
@@ -95,6 +97,18 @@ Example use cases for attachments are:
 - For [network transactions](./transaction.md#network-transaction), encode the ID of the network account that should
   consume the note. This is a standardized attachment scheme in `miden-standards` called `NetworkAccountTarget`.
 - Communicate the details needed to reconstruct a _private_ note without disclosing its secret recipient preimage. For example, the owner of a PSWAP order retains the complete private P2ID recipient, including its independent secret serial and target account storage. Public fill attachments provide the amount, order ID, and depth needed to reconstruct each payback and verify its note ID. The secret serial must not be derived from the public PSWAP serial.
+
+#### Encrypted asset attachments
+
+A faucet can attach the details of each private note that carries its asset, encrypted to the issuer's key, so that the issuer can track its asset. Its `on_before_note_sealed` callback calls `miden::standards::attachments::encrypted_assets::new`, which returns no attachment for a public note, and returns the result as an attachment list through `miden::protocol::output_note::single_attachment_list`. For a private note with `n` assets, it encrypts the plaintext (`3 + 2n` words, assets in note order)
+
+```text
+[SERIAL_NUM, SCRIPT_ROOT, STORAGE_COMMITMENT, ASSET_ID_0, ASSET_VALUE_0, ..., ASSET_ID_{n-1}, ASSET_VALUE_{n-1}]
+```
+
+with `miden::protocol::ies::ecgfp5_eidos::seal` to the public key in the faucet's value slots `miden::standards::attachments::encrypted_assets::issuer_key_head` and `issuer_key_tail`, under the context `[8]` (the attachment scheme). The attachment has scheme `8` and holds the envelope `[ephemeral_public_key(5), auth_tag(2), plaintext_len, ciphertext(2 * plaintext_len)]`, which is `8 + 4n` words. The note cannot be sealed unless the creator puts the note's `RECIPIENT` preimage into the advice map and the transaction arguments carry an `IesSealSeed`. Each such faucet adds its own attachment. The issuer decrypts all attachments with scheme `8` and then recomputes the note's ID to compare it to the onchain note ID (since anyone can encrypt to its key). The note's nullifier can also be computed from the same data for inflow tracking.
+
+A faucet with a `TokenPolicyManager` builds the attachment with the send policy `SendPolicy::with_encrypted_assets(issuer_key)`, which installs the key with the `EncryptedAssetsIssuerKey` account component. The policy rejects a private note that holds more than one asset, since the attachment would show the assets of other faucets to the issuer. The faucet's authority rotates the key with that component's `set_issuer_key`; notes sealed before a rotation stay encrypted to the previous key, so the issuer keeps its previous secret keys and tries each of them. A custom send policy can compose this policy together with other checks, such as a blocklist, and ships the key component as well. The notes the faucet creates itself, e.g. the notes it mints, get no attachment, so the policy should only be used on a faucet whose mint policy lets only the issuer mint, such as `MintPolicy::owner_only`. A network faucet can thus mint the private output note of a MINT note, which holds only its recipient digest. Another account cannot create a private note holding the asset if it knows only the note's recipient digest, e.g. the filler of a SWAP note that requests the asset cannot create a private payback note.
 
 ## Note Lifecycle
 
@@ -116,7 +130,7 @@ Accounts can create notes in a transaction. The `Note` exists if it is included 
 As with [accounts](account/index.md), notes can be stored either publicly or privately:
 
 - **Public mode:** The `Note` data is stored in the [note database](state#note-database), making it fully visible on-chain.
-- **Private mode:** Only the `Note`’s hash is stored publicly. The `Note`’s actual data remains off-chain, enhancing privacy.
+- **Private mode:** Only the `Note`'s hash is stored publicly. The `Note`'s actual data remains off-chain, enhancing privacy.
 
 ### Note validation
 
@@ -133,6 +147,8 @@ While note tags can be arbitrarily constructed from 32 bits of data, there are t
 #### Account Targets
 
 A note targeted at an account is a note that is intended or even enforced to be consumed by a specific account. One example is a P2ID note that can only be consumed by a specific account ID. The tag for such a note should make it easy for the receiver to find the note. Therefore, the tag encodes a certain number of bits of the receiver account's ID, by convention. Notably, it may not encode the full 32 bits of the target account's ID to preserve the receiver's privacy. See also the section on privacy below.
+
+The default account-target tag selects the high 14 bits of the account ID prefix. For an Eidos-generated ID, the high bit is fixed to zero, leaving 13 varying bits. A custom tag length of 32 selects at most 31 varying bits. Under pseudorandom hashing, the default therefore matches about twice as many unrelated account-targeted notes as a filter with 14 varying bits. The note script enforces who can consume the note; the tag only helps find it.
 
 #### Use Case Tags
 
@@ -155,8 +171,8 @@ To consume a `Note`, the consumer must know its data, including the note's stora
 
 Upon successful verification of the transaction:
 
-1. The Miden operator records the `Note`’s nullifier as "consumed" in the nullifier database.
-2. The `Note`’s one-time claim is thus extinguished, preventing reuse.
+1. The Miden operator records the `Note`'s nullifier as "consumed" in the nullifier database.
+2. The `Note`'s one-time claim is thus extinguished, preventing reuse.
 
 #### Note recipient restricting consumption
 
@@ -177,13 +193,15 @@ A note script either restricts consumption to accounts the note commits to, or i
 A note commits to the accounts allowed to consume it in one of two ways:
 
 - as a `NetworkAccountTarget` [attachment](#attachments), which the [config notes](https://github.com/0xMiden/protocol/blob/next/crates/miden-standards/asm/standards/notes) and the agglayer note scripts use.
-- as an account ID in the note's [storage](#storage), which P2ID and P2IDE use. MINT and BURN commit their faucet the same way, as part of the asset held in their storage.
+- as an account ID in the note's [storage](#storage), which P2ID and P2IDE use. `MINT`, `MINT_ON_PAYMENT` and `BURN` commit their faucet the same way, as part of the asset or asset ID held in their storage.
 
-Both are enforced through the shared [`miden::standards::note::note_target`](https://github.com/0xMiden/protocol/blob/next/crates/miden-standards/asm/standards/note/note_target.masm) procedures. A note that lets its creator take its assets back enforces that separately, through [`miden::standards::note::note_reclaim`](https://github.com/0xMiden/protocol/blob/next/crates/miden-standards/asm/standards/note/note_reclaim.masm), which checks the reclaimer alongside the block height from which reclaim is allowed.
+Both are enforced through the shared [`miden::standards::note::note_target`](https://github.com/0xMiden/protocol/blob/next/crates/miden-standards/asm/standards/note/note_target.masm) procedures. A note that lets its creator take its assets back enforces that separately, through [`miden::standards::note::note_reclaim`](https://github.com/0xMiden/protocol/blob/next/crates/miden-standards/asm/standards/note/note_reclaim.masm), which checks the reclaimer alongside the block height from which reclaim is allowed. An `ESCROW` note instead lets its sender take its asset back at any time, in a transaction that consumes no other note, by comparing the consuming account with the note's sender.
 
 A note that is open to any consumer states so explicitly, e.g. a SWAP note is filled by whoever provides the requested asset. Some notes' consumption rules are enforced by the account procedure they invoke, e.g. a MINT note is rejected by the faucet it is not addressed to.
 
 #### Note nullifier ensuring private consumption
+
+Nullifier synchronization uses the high 16 bits of the nullifier's last field element as a filter. Eidos fixes the high bit to zero, leaving 15 varying bits and prefixes in `0x0000..=0x7fff`. Expected bucket populations are therefore about twice those of a filter with 16 varying bits. Synchronization still matches full nullifiers after filtering.
 
 The `Note` nullifier, computed as:
 
@@ -193,12 +211,12 @@ hash(SERIAL_NUM, SCRIPT_ROOT, STORAGE_COMMITMENT, ASSET_COMMITMENT, METADATA, AT
 
 Where:
 
-- **`SERIAL_NUM`** — the note's [serial number](#serial-number).
-- **`SCRIPT_ROOT`** — the commitment to the note's [script](#script), i.e. the script's MAST root.
-- **`STORAGE_COMMITMENT`** — a commitment to the note's [storage](#storage).
-- **`ASSET_COMMITMENT`** — a commitment to the note's [assets](#assets).
-- **`METADATA`** — the note's public [metadata](#metadata) (sender, note type, and tag).
-- **`ATTACHMENTS_COMMITMENT`** — a commitment to the note's [attachments](#attachments).
+- **`SERIAL_NUM`** is the note's [serial number](#serial-number).
+- **`SCRIPT_ROOT`** is the commitment to the note's [script](#script), i.e. the script's MAST root.
+- **`STORAGE_COMMITMENT`** is a commitment to the note's [storage](#storage).
+- **`ASSET_COMMITMENT`** is a commitment to the note's [assets](#assets).
+- **`METADATA`** is the note's public [metadata](#metadata) (sender, note type, and tag).
+- **`ATTACHMENTS_COMMITMENT`** is a commitment to the note's [attachments](#attachments).
 
 Like the note's ID, the nullifier is a commitment to the note's data, but it is computed differently so that neither can be derived from the other. The serial number is one of its inputs, and its randomness is what makes each note's nullifier unique.
 
@@ -265,9 +283,9 @@ The TX_FEE note script is the canonical way for a transaction to pay its fee to 
 - **Purpose:** Fee payment to a batch builder
 - **Storage:** Carries no storage items
 - **Note type:** Always public
-- **Assets:** Carries one or more assets of the sender's choosing - the note is unopinionated about which assets are used to pay
+- **Assets:** Carries one or more assets chosen by the sender to pay the fee
 - **Tag:** The unique `0xFEE` tag. Its 18 least significant bits are non-zero, so it can never collide with a default account-target tag (those have their 18 least significant bits set to zero)
-- **Validation:** None - unlike P2ID, there is no target account check, so any account may consume the note. In practice, due to the fee incentives, only the batch builder that includes the transaction will actually consume it
+- **Validation:** Any account may consume the note. The fee gives the batch builder an incentive to include and consume it
 - **Requirements:** The note script does not move the assets, so the consuming account's own code must remove them from the note. Only the account context can do this, via `miden::protocol::input_note::remove_asset` or `remove_all_assets`. A transaction that leaves any of the note's assets uncollected fails the kernel's asset conservation check
 
 **Use case:** Paying transaction fees to whichever account builds the batch, in any asset the batch builder accepts.
@@ -284,9 +302,9 @@ The FEE_SPONSORSHIP note script prepays the fee a network account charges for co
   - Reclaimer account ID (2 felts)
   - Reclaim block height (0 disables reclaim)
 - **Note type:** Always public
-- **Assets:** Exactly 1 - the fee, in the asset the target account charges in
+- **Assets:** Exactly one asset, carrying the fee charged by the target account
 - **Tag:** Routes to the target network account
-- **Validation:** If the sponsored note is among the transaction's input notes, the script does nothing, leaving the assets for the consuming account to collect. Otherwise only the reclaimer can consume the note, once the reclaim block height is reached - a zero height disables reclaim entirely
+- **Validation:** If the sponsored note is among the transaction's input notes, the script does nothing, leaving the assets for the consuming account to collect. Otherwise only the reclaimer can consume the note once the reclaim block height is reached. A zero height disables reclaim entirely
 - **Requirements:** Collection requires an account whose authentication procedure collects sponsored fees; reclaiming requires the `miden::standards::wallets::basic::receive_asset` procedure
 
 **Use case:** Paying a network account up front so it will consume a note that carries no fee of its own.
@@ -298,16 +316,10 @@ The SWAP note script implements atomic asset swapping functionality.
 **Key characteristics:**
 
 - **Purpose:** Atomic asset exchange between two parties
-- **Storage:** Requires exactly 16 storage items, laid out as:
-  - Requested asset (8 felts)
-  - Payback recipient digest (4 felts; used for private payback, zero for public)
-  - Payback note type
-  - Payback tag
-  - Payback target account ID prefix (used for public payback, zero for private)
-  - Payback target account ID suffix (used for public payback, zero for private)
+- **Storage:** The requested asset and the payback note configuration: recipient, note type, tag and attachments. The layout is defined by `SwapNoteStorage`.
 - **Assets:** Must contain exactly 1 asset to be swapped
 - **Mechanism:**
-  1. Creates a payback P2ID note containing the requested asset for the original note issuer. For private payback, the precomputed recipient digest is loaded from storage and used directly. For public payback, the recipient is reconstructed on-chain from the payback target account ID and a serial derived as `swap_serial + 1`, which also registers the preimage in the advice map so the public note can be validated.
+  1. Creates a payback note that contains the requested asset. By default, it is a P2ID note for the original note issuer, but the creator can select any recipient. For a private payback, the script uses the precomputed recipient digest from storage. For a public payback, the script builds the recipient from the script root, serial number and storage embedded in the SWAP storage. This also registers the preimage in the advice map, so the consumer needs no additional advice. In both modes, the script adds the attachments from storage to the payback note. The payback note is sealed once it holds the requested asset and its attachments.
   2. Adds the note's asset to the consuming account's vault
 - **Requirements:** Account must expose both:
   - `miden::standards::wallets::basic::receive_asset` procedure
@@ -327,12 +339,59 @@ When reconstructing a private payback, include its complete on-chain attachment 
 
 Consume reconstructed private paybacks with inclusion proofs; unauthenticated inputs expose their note ID and sender. Use discovery tags that do not identify the target and verify reconstructed note IDs against chain data. Orders with private paybacks can be filled but do not yet support cancellation.
 
+### `ESCROW`
+
+The `ESCROW` note script holds an asset and pays it out only in a transaction that first consumes the note it commits to, its sibling note, and that delivers the specified assets to the note's sender. Its creator either receives the delivery or keeps the asset. The full conditions are documented on the `EscrowNote` Rust type.
+
+**Key characteristics:**
+
+- **Purpose:** Paying an asset on the condition that agreed assets are delivered to the note's sender in the same transaction
+- **Storage:** Requires exactly 12 storage items:
+  - Script root of the sibling note (4 felts)
+  - Storage commitment of the sibling note (4 felts)
+  - Assets commitment of the delivery note (4 felts)
+- **Assets:** Exactly one asset
+- **Validation:** The transaction must consume exactly two notes, the sibling note first and the `ESCROW` note second. The sibling note must have created the delivery note, a sealed private `P2ID` note for the note's sender that holds exactly the delivery assets, as the first output note. Any account other than the note's sender may consume the pair
+- **Mechanism:** Moves the asset through the consuming account's vault into the payment note, the second output note, which the sibling note created, and seals it. The note either fails or pays the whole asset it was created with
+- **Reclaim:** The note's sender can consume the note at any time, in a transaction that consumes no other note, which returns the asset to it
+- **Requirements:** Account must expose:
+  - `miden::standards::wallets::basic::receive_asset` procedure
+  - `miden::standards::wallets::basic::move_asset_to_note` procedure
+
+**Use case:** Buying an asset that another party's note delivers in the same transaction, e.g. an asset minted through a [`MINT_ON_PAYMENT`](#mint_on_payment) note, without trusting the account that executes the transaction.
+
+### `MINT_ON_PAYMENT`
+
+The `MINT_ON_PAYMENT` note script makes a non-fungible faucet mint an asset only in a transaction that pays an agreed asset to this note's sender. The note fixes the payment and a commitment to the terms, but doesn't fix the creditor. The payment is made by an [`ESCROW`](#escrow) note that the faucet consumes in the same transaction, and the asset is minted for the sender of that note.
+
+**Key characteristics:**
+
+- **Purpose:** Minting a non-fungible asset on the condition that a payment is made to the note's sender in the same transaction
+- **Storage:** Requires exactly 16 storage items:
+  - ID of the asset to mint (4 felts)
+  - Commitment to the terms the asset stands for (4 felts)
+  - Commitment to the assets of the payment note (4 felts)
+  - Commitment to the note's serial number and sender (4 felts)
+- **Note type:** Always private, which the script checks
+- **Assets:** None
+- **Validation:** The transaction must consume exactly two notes, the `MINT_ON_PAYMENT` note first and an `ESCROW` note second, and the `ESCROW` note must have been created with exactly the payment assets. Only the faucet specified by the asset ID can mint the asset, and its mint policy must accept the mint
+- **Mechanism:** Creates the transaction's first two output notes, both private `P2ID` notes: the minted note, which holds the asset, for the sender of the `ESCROW` note, and the empty payment note for the note's own sender, into which the `ESCROW` note pays its asset
+- **Cancellation:** The note's sender can consume the note at any time in a transaction that consumes no other note, which mints nothing
+- **Security:** How the value of the minted asset is derived, what a party that relies on the asset must check on the faucet, and when the note's sender stays hidden are documented on `MintOnPaymentNote`
+- **Requirements:** Account must expose, next to the procedures the `ESCROW` note requires:
+  - `miden::standards::faucets::non_fungible::mint_and_send` procedure
+  - `miden::standards::note::note_creator::create_note` procedure
+
+**Use case:** Issuing an asset against a payment when the party that pays is not known at the time the terms are fixed, e.g. a bond against the principal of a loan.
+
 ### Choosing the Right Note Type
 
 - **Use P2ID** for simple, direct payments to known accounts
-- **Use P2IDE** when you need time-locks, escrow functionality, or reclaim capabilities
+- **Use P2IDE** when you need time-locks or reclaim capabilities
 - **Use SWAP** for atomic asset exchanges between parties
 - **Use PSWAP** for orders that can be filled partially
+- **Use `ESCROW`** to pay an asset only in a transaction that delivers agreed assets to you
+- **Use `MINT_ON_PAYMENT`** together with `ESCROW` to have a non-fungible faucet mint an asset only in a transaction that makes a given payment
 - **Create custom scripts** for specialized use cases not covered by standard types
 
 These standard note types provide a foundation for common operations while maintaining the flexibility to create custom note scripts for specialized requirements.

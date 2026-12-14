@@ -142,7 +142,6 @@ const ERR_PSWAP_INVALID_PAYBACK_TYPE="PSWAP payback type must be public or priva
 const ERR_PSWAP_INVALID_ACTION="PSWAP note arguments contain an invalid action or reserved value"
 const ERR_PSWAP_WRONG_NUMBER_OF_ASSETS="PSWAP script requires exactly one note asset"
 const ERR_PSWAP_OFFERED_ASSET_ALTERED="PSWAP offered asset differs from the asset the note was created with"
-const ERR_PSWAP_OUTPUT_ALTERED="PSWAP output was altered before sealing"
 const ERR_PSWAP_FILL_SUM_OVERFLOW="PSWAP account_fill + note_fill overflows u64"
 const ERR_PSWAP_NOT_VALID_ASSET_AMOUNT="PSWAP computed amount exceeds max fungible asset amount"
 const ERR_PSWAP_PAYOUT_OVERFLOW="PSWAP payout quotient does not fit in u64"
@@ -511,16 +510,7 @@ proc create_p2id_note(
     loc_load.P2ID_NOTE_IDX
     # => [note_idx]
 
-    loc_load.P2ID_AMT_ACCOUNT_FILL loc_load.P2ID_AMT_NOTE_FILL add
-    # => [total_fill, note_idx]
-
-    loc_load.P2ID_REQUESTED_FAUCET_PREFIX loc_load.P2ID_REQUESTED_FAUCET_SUFFIX
-    # => [requested_faucet_suffix, requested_faucet_prefix, total_fill, note_idx]
-
-    exec.fungible_asset::create
-    # => [EXPECTED_ASSET_ID, EXPECTED_ASSET_VALUE, note_idx]
-
-    exec.validate_and_seal_output_note
+    exec.output_note::seal
     # => []
 end
 
@@ -532,7 +522,7 @@ end
 #! Updates the requested amount in note storage, builds a new remainder recipient
 #! (using the active note's script root and a serial derived by incrementing the
 #! most significant element of the active note's serial number), creates the output
-#! note, sets the attachment, adds the remaining offered asset, then verifies and seals the output.
+#! note, sets the attachment, adds the remaining offered asset, then seals the output.
 #!
 #! Inputs:  [offered_faucet_suffix, offered_faucet_prefix,
 #!           amt_payout, amt_offered,
@@ -638,16 +628,7 @@ proc create_remainder_note(
     loc_load.REMAINDER_NOTE_IDX
     # => [note_idx]
 
-    loc_load.REMAINDER_AMT_OFFERED loc_load.REMAINDER_AMT_PAYOUT sub
-    # => [remainder_amount, note_idx]
-
-    loc_load.REMAINDER_OFFERED_FAUCET_PREFIX loc_load.REMAINDER_OFFERED_FAUCET_SUFFIX
-    # => [offered_faucet_suffix, offered_faucet_prefix, remainder_amount, note_idx]
-
-    exec.fungible_asset::create
-    # => [EXPECTED_ASSET_ID, EXPECTED_ASSET_VALUE, note_idx]
-
-    exec.validate_and_seal_output_note
+    exec.output_note::seal
     # => []
 end
 

@@ -3,7 +3,7 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
 use crate::account::AccountId;
-use crate::batch::{BatchAccountUpdate, BatchId};
+use crate::batch::{BatchAccountUpdate, BatchCodePatch, BatchId};
 use crate::block::BlockNumber;
 use crate::errors::ProvenBatchError;
 use crate::note::Nullifier;
@@ -12,6 +12,7 @@ use crate::transaction::{
     InputNotes,
     OrderedTransactionHeaders,
     OutputNote,
+    PublicTransactionLogs,
     TransactionHeader,
 };
 use crate::vm::ExecutionProof;
@@ -41,6 +42,8 @@ pub struct ProvenBatch {
     output_notes: Vec<OutputNote>,
     batch_expiration_block_num: BlockNumber,
     transactions: OrderedTransactionHeaders,
+    public_logs: PublicTransactionLogs,
+    code_patch: BatchCodePatch,
     proof: ExecutionProof,
 }
 
@@ -59,7 +62,8 @@ impl ProvenBatch {
     /// This does not verify the execution proof, per-transaction reference blocks or expiration
     /// block numbers, or note inclusion proofs. Those checks require data which is not present in
     /// a [`TransactionHeader`] and must be performed before constructing the proven batch or by a
-    /// batch verifier.
+    /// batch verifier. For the same reason, it does not verify that the code patch is the merge of
+    /// the transaction patches.
     ///
     /// # Errors
     ///
@@ -74,6 +78,8 @@ impl ProvenBatch {
         output_notes: Vec<OutputNote>,
         batch_expiration_block_num: BlockNumber,
         transactions: OrderedTransactionHeaders,
+        public_logs: PublicTransactionLogs,
+        code_patch: BatchCodePatch,
         proof: ExecutionProof,
     ) -> Result<Self, ProvenBatchError> {
         if proof.has_precompiles() {
@@ -115,6 +121,7 @@ impl ProvenBatch {
 
         validate_account_updates(&account_updates_by_id, transactions.as_slice())?;
         validate_notes(&input_notes, &output_notes)?;
+        public_logs.validate(transactions.as_slice().iter())?;
 
         let id =
             BatchId::from_ids(transactions.as_slice().iter().map(|tx| (tx.id(), tx.account_id())));
@@ -127,6 +134,8 @@ impl ProvenBatch {
             output_notes,
             batch_expiration_block_num,
             transactions,
+            public_logs,
+            code_patch,
             proof,
         )
     }
@@ -151,6 +160,8 @@ impl ProvenBatch {
         output_notes: Vec<OutputNote>,
         batch_expiration_block_num: BlockNumber,
         transactions: OrderedTransactionHeaders,
+        public_logs: PublicTransactionLogs,
+        code_patch: BatchCodePatch,
         proof: ExecutionProof,
     ) -> Result<Self, ProvenBatchError> {
         // Check that the batch expiration block number is greater than the reference block number.
@@ -170,6 +181,8 @@ impl ProvenBatch {
             output_notes,
             batch_expiration_block_num,
             transactions,
+            public_logs,
+            code_patch,
             proof,
         })
     }
@@ -245,12 +258,22 @@ impl ProvenBatch {
         &self.proof
     }
 
+    /// Returns the complete public transaction logs.
+    pub fn public_logs(&self) -> &PublicTransactionLogs {
+        &self.public_logs
+    }
+
+    /// Returns the merged code patch of the transactions in the batch.
+    pub fn code_patch(&self) -> &BatchCodePatch {
+        &self.code_patch
+    }
+
     // MUTATORS
     // --------------------------------------------------------------------------------------------
 
     /// Consumes self and returns the contained [`OrderedTransactionHeaders`] of this batch.
-    pub fn into_transactions(self) -> OrderedTransactionHeaders {
-        self.transactions
+    pub fn into_transactions_and_logs(self) -> (OrderedTransactionHeaders, PublicTransactionLogs) {
+        (self.transactions, self.public_logs)
     }
 }
 
@@ -359,7 +382,7 @@ mod tests {
 
     use super::ProvenBatch;
     use crate::account::{AccountId, AccountType, AccountUpdateDetails};
-    use crate::batch::BatchAccountUpdate;
+    use crate::batch::{BatchAccountUpdate, BatchCodePatch};
     use crate::block::BlockNumber;
     use crate::errors::ProvenBatchError;
     use crate::note::{Note, NoteHeader, NoteId};
@@ -379,6 +402,7 @@ mod tests {
         OrderedTransactionHeaders,
         OutputNote,
         RawOutputNote,
+        TransactionCodePatch,
         TransactionHeader,
     };
     use crate::{MAX_ACCOUNTS_PER_BATCH, Word};
@@ -400,6 +424,7 @@ mod tests {
             input_notes,
             output_notes,
             Word::empty(),
+            TransactionCodePatch::default().commitment(),
         )
         .unwrap()
     }
@@ -484,6 +509,8 @@ mod tests {
             Vec::new(),
             BlockNumber::from(2),
             transactions,
+            Default::default(),
+            BatchCodePatch::default(),
             dummy_execution_proof(),
         )
         .unwrap();
@@ -502,6 +529,8 @@ mod tests {
             Vec::new(),
             BlockNumber::from(2),
             transaction_headers(),
+            Default::default(),
+            BatchCodePatch::default(),
             dummy_execution_proof(),
         )
         .unwrap();
@@ -520,6 +549,8 @@ mod tests {
                 Vec::new(),
                 BlockNumber::from(2),
                 transaction_headers(),
+                Default::default(),
+                BatchCodePatch::default(),
                 proof,
             )
             .unwrap_err();
@@ -541,6 +572,8 @@ mod tests {
             Vec::new(),
             BlockNumber::from(2),
             transaction_headers(),
+            Default::default(),
+            BatchCodePatch::default(),
             dummy_execution_proof(),
         )
         .unwrap_err();
@@ -574,6 +607,8 @@ mod tests {
             Vec::new(),
             BlockNumber::from(2),
             transaction_headers(),
+            Default::default(),
+            BatchCodePatch::default(),
             dummy_execution_proof(),
         )
         .unwrap_err();
@@ -602,6 +637,8 @@ mod tests {
             Vec::new(),
             BlockNumber::from(2),
             transaction_headers(),
+            Default::default(),
+            BatchCodePatch::default(),
             dummy_execution_proof(),
         )
         .unwrap_err();
@@ -622,6 +659,8 @@ mod tests {
             Vec::new(),
             BlockNumber::from(2),
             transaction_headers(),
+            Default::default(),
+            BatchCodePatch::default(),
             dummy_execution_proof(),
         )
         .unwrap_err();
@@ -664,6 +703,8 @@ mod tests {
             Vec::new(),
             BlockNumber::from(2),
             transaction_headers(),
+            Default::default(),
+            BatchCodePatch::default(),
             dummy_execution_proof(),
         )
         .unwrap_err();
@@ -709,6 +750,8 @@ mod tests {
             Vec::new(),
             BlockNumber::from(2),
             transactions,
+            Default::default(),
+            BatchCodePatch::default(),
             dummy_execution_proof(),
         )
         .unwrap_err();
@@ -740,6 +783,8 @@ mod tests {
             Vec::new(),
             BlockNumber::from(2),
             transactions,
+            Default::default(),
+            BatchCodePatch::default(),
             dummy_execution_proof(),
         )
         .unwrap();
@@ -757,6 +802,8 @@ mod tests {
             output_notes,
             BlockNumber::from(2),
             transaction_headers(),
+            Default::default(),
+            BatchCodePatch::default(),
             dummy_execution_proof(),
         )
         .unwrap();
@@ -780,6 +827,8 @@ mod tests {
             Vec::new(),
             BlockNumber::from(2),
             transactions,
+            Default::default(),
+            BatchCodePatch::default(),
             dummy_execution_proof(),
         )
         .unwrap();
@@ -800,6 +849,8 @@ mod tests {
             Vec::new(),
             BlockNumber::from(2),
             transaction_headers(),
+            Default::default(),
+            BatchCodePatch::default(),
             dummy_execution_proof(),
         )
         .unwrap_err();
@@ -823,6 +874,8 @@ mod tests {
             vec![output_note.clone(), output_note],
             BlockNumber::from(2),
             transaction_headers(),
+            Default::default(),
+            BatchCodePatch::default(),
             dummy_execution_proof(),
         )
         .unwrap_err();
@@ -845,6 +898,8 @@ mod tests {
             output_notes,
             BlockNumber::from(2),
             transaction_headers(),
+            Default::default(),
+            BatchCodePatch::default(),
             dummy_execution_proof(),
         )
         .unwrap_err();

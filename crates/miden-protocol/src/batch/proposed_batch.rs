@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 
 use crate::account::AccountId;
 use crate::batch::note_tracker::{NoteTracker, TrackerOutput};
-use crate::batch::{BatchAccountUpdate, BatchId};
+use crate::batch::{BatchAccountUpdate, BatchCodePatch, BatchId};
 use crate::block::{BlockHeader, BlockNumber};
 use crate::errors::ProposedBatchError;
 use crate::note::{NoteId, NoteInclusionProof};
@@ -16,7 +16,9 @@ use crate::transaction::{
     OutputNote,
     PartialBlockchain,
     ProvenTransaction,
+    PublicTransactionLogs,
     TransactionHeader,
+    TransactionLogDetails,
     TransactionVerifier,
 };
 use crate::{MAX_ACCOUNTS_PER_BATCH, MAX_INPUT_NOTES_PER_BATCH, MAX_OUTPUT_NOTES_PER_BATCH};
@@ -56,6 +58,8 @@ pub struct ProposedBatch {
     /// batch that are not consumed within the same batch. These are sorted by
     /// [`OutputNote::id`].
     output_notes: Vec<OutputNote>,
+    /// The merged code patch of the transactions in the batch.
+    code_patch: BatchCodePatch,
 }
 
 impl ProposedBatch {
@@ -119,6 +123,7 @@ impl ProposedBatch {
     /// - There are duplicate transactions.
     /// - If any transaction's expiration block number is less than or equal to the batch's
     ///   reference block.
+    /// - The code patches of the transactions cannot be merged (see [`BatchCodePatch::merge`]).
     fn new_batch_inner(
         transactions: Vec<Arc<ProvenTransaction>>,
         reference_block_header: BlockHeader,
@@ -131,6 +136,13 @@ impl ProposedBatch {
         if transactions.is_empty() {
             return Err(ProposedBatchError::EmptyTransactionBatch);
         }
+
+        PublicTransactionLogs::check_num_content_words(transactions.iter().filter_map(|tx| {
+            match tx.log_details() {
+                TransactionLogDetails::Public(logs) => Some(logs),
+                TransactionLogDetails::Private(_) => None,
+            }
+        }))?;
 
         let mut transaction_set = BTreeSet::new();
         for tx in transactions.iter() {
@@ -307,11 +319,19 @@ impl ProposedBatch {
         }
         // SAFETY: This is safe as we have checked for duplicates and the max number of input notes
         // in a batch.
-        let input_notes = InputNotes::new_unchecked(input_notes);
+        let input_notes = InputNotes::new_unchecked(
+            input_notes.into_values().map(|(_, input_note)| input_note).collect(),
+        );
 
         if output_notes.len() > MAX_OUTPUT_NOTES_PER_BATCH {
             return Err(ProposedBatchError::TooManyOutputNotes(output_notes.len()));
         }
+
+        // Merge the code patches.
+        // --------------------------------------------------------------------------------------------
+
+        let code_patch = BatchCodePatch::merge(transactions.iter().map(|tx| tx.code_patch()))
+            .map_err(ProposedBatchError::CodePatchMerge)?;
 
         // Compute batch ID.
         // --------------------------------------------------------------------------------------------
@@ -328,6 +348,7 @@ impl ProposedBatch {
             batch_expiration_block_num,
             input_notes,
             output_notes,
+            code_patch,
         })
     }
 
@@ -451,6 +472,11 @@ impl ProposedBatch {
         &self.output_notes
     }
 
+    /// Returns the merged code patch of the transactions in the batch.
+    pub fn code_patch(&self) -> &BatchCodePatch {
+        &self.code_patch
+    }
+
     /// Consumes the proposed batch and returns its underlying parts.
     #[allow(clippy::type_complexity)]
     pub fn into_parts(
@@ -465,6 +491,7 @@ impl ProposedBatch {
         InputNotes<InputNoteCommitment>,
         Vec<OutputNote>,
         BlockNumber,
+        BatchCodePatch,
     ) {
         (
             self.transactions,
@@ -476,6 +503,7 @@ impl ProposedBatch {
             self.input_notes,
             self.output_notes,
             self.batch_expiration_block_num,
+            self.code_patch,
         )
     }
 }

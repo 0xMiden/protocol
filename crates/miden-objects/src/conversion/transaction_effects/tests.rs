@@ -8,6 +8,7 @@ use miden_protocol::transaction::{
     LogTopic,
     RawOutputNote,
     RawOutputNotes,
+    TransactionCodePatch,
     TransactionEffects,
     TransactionLog,
     TransactionLogs,
@@ -47,6 +48,7 @@ fn transaction_effects() -> TransactionEffects {
         .ref_block_commitment(dummy_word(6))
         .expiration_block_num(BlockNumber::from(42_u32))
         .logs(logs)
+        .code_patch(TransactionCodePatch::default())
         .build()
 }
 

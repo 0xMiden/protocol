@@ -1,16 +1,22 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use miden_processor::crypto::random::RandomCoin;
 use miden_protocol::account::AccountId;
 use miden_protocol::asset::Asset;
-use miden_protocol::crypto::rand::FeltRng;
+use miden_protocol::crypto::rand::EidosRandomCoin;
 use miden_protocol::note::{Note, NoteType};
 use miden_protocol::vm::AdviceMap;
 use miden_standards::code_builder::CodeBuilder;
 use miden_standards::testing::note::NoteBuilder;
-use rand::SeedableRng;
 use rand::rngs::SmallRng;
+use rand::{RngExt, SeedableRng};
+
+// CONSTANTS
+// ================================================================================================
+
+/// The default expiration delta of `miden::standards::expiration`, which standard procedures that
+/// read mutable account state through FPI apply to the transaction.
+pub const DEFAULT_EXPIRATION_BLOCK_DELTA: u32 = 20;
 
 // HELPER MACROS
 // ================================================================================================
@@ -18,7 +24,7 @@ use rand::rngs::SmallRng;
 /// Asserts that a `Result<_, ExecError>` failed as expected.
 ///
 /// Two forms:
-/// - `..., matches <pat> [if <guard>]` — matches the inner `ExecutionError` against `<pat>`. Use
+/// - `..., matches <pat> [if <guard>]` — matches the inner `ProcessorError` against `<pat>`. Use
 ///   this for variants other than `FailedAssertion`, or to assert on a specific `err_code`.
 /// - `..., $expected` — delegates to `MasmError::matches_execution_error` (e.g. a `MasmError` error
 ///   code).
@@ -26,15 +32,17 @@ use rand::rngs::SmallRng;
 macro_rules! assert_execution_error {
     ($execution_result:expr, matches $pat:pat $(if $guard:expr)? $(,)?) => {
         match $execution_result {
-            Err($crate::ExecError($pat)) $(if $guard)? => {},
+            Err($crate::ExecError(actual)) => match actual.into_kind() {
+                $pat $(if $guard)? => {},
+                actual => ::core::panic!(
+                    "Execution error did not match:\nexpected: {}\nactual: {}",
+                    ::core::stringify!($pat),
+                    actual,
+                ),
+            },
             Ok(_) => ::core::panic!(
                 "Execution was unexpectedly successful\nexpected error: {}",
                 ::core::stringify!($pat),
-            ),
-            Err(err) => ::core::panic!(
-                "Execution error did not match:\nexpected: {}\nactual: {}",
-                ::core::stringify!($pat),
-                err,
             ),
         }
     };
@@ -61,13 +69,21 @@ macro_rules! assert_execution_error {
 /// Same as [`assert_execution_error!`], but for `TransactionExecutorError`.
 /// The `matches` and `$expected` arms unwrap
 /// `TransactionProgramExecutionFailed(_)` and match against the inner
-/// `ExecutionError`.
+/// `ProcessorError`.
 #[macro_export]
 macro_rules! assert_transaction_executor_error {
     ($execution_result:expr, matches $pat:pat $(if $guard:expr)? $(,)?) => {
         match $execution_result {
-            Err(miden_tx::TransactionExecutorError::TransactionProgramExecutionFailed($pat))
-                $(if $guard)? => {},
+            Err(miden_tx::TransactionExecutorError::TransactionProgramExecutionFailed(actual)) => {
+                match actual.into_kind() {
+                    $pat $(if $guard)? => {},
+                    actual => ::core::panic!(
+                        "Execution error did not match:\nexpected: {}\nactual: {}",
+                        ::core::stringify!($pat),
+                        actual,
+                    ),
+                }
+            },
             Ok(_) => ::core::panic!(
                 "Execution was unexpectedly successful\nexpected error: {}",
                 ::core::stringify!($pat),
@@ -117,7 +133,7 @@ pub fn create_public_p2any_note(
     sender: AccountId,
     assets: impl IntoIterator<Item = Asset>,
 ) -> Note {
-    let mut rng = RandomCoin::new(Default::default());
+    let mut rng = EidosRandomCoin::new(Default::default());
     create_p2any_note(sender, NoteType::Public, assets, &mut rng)
 }
 
@@ -131,9 +147,9 @@ pub fn create_p2any_note(
     sender: AccountId,
     note_type: NoteType,
     assets: impl IntoIterator<Item = Asset>,
-    rng: &mut RandomCoin,
+    rng: &mut EidosRandomCoin,
 ) -> Note {
-    let serial_number = rng.draw_word();
+    let serial_number = rng.random();
     let assets: Vec<_> = assets.into_iter().collect();
     let mut code_body = String::new();
     for asset_idx in 0..assets.len() {
@@ -316,6 +332,12 @@ fn note_script_that_creates_notes<'note>(
                 ASSET_VALUE = asset.to_value_word(),
             ));
         }
+
+        out.push_str(
+            "dup exec.output_note::seal
+            # => [note_idx]
+            ",
+        );
     }
 
     out.push_str("repeat.5 dropw end\nend");

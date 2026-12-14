@@ -5,8 +5,8 @@
 //! policies:
 //! - **mint** — gate mint operations
 //! - **burn** — gate burn operations
-//! - **send** — fired by the protocol's `on_before_asset_added_to_note` callback when the issuing
-//!   faucet's asset is added to a note (transfer "from" side)
+//! - **send** — fired by the protocol's `on_before_note_sealed` callback, once per output note
+//!   holding the issuing faucet's assets, when that note is sealed (transfer "from" side)
 //! - **receive** — fired by the protocol's `on_before_asset_added_to_account` callback when the
 //!   issuing faucet's asset is added to an account vault (transfer "to" side)
 //!
@@ -48,7 +48,7 @@ mod transfer;
 
 pub use burn::{BurnAllowAll, BurnOwnerOnly, BurnPolicy, BurnPolicyError, MinBurnAmount};
 pub use manager::{TokenPolicyManager, TokenPolicyManagerBuilder};
-pub use mint::{MintAllowAll, MintOwnerOnly, MintPolicy, MintPolicyError};
+pub use mint::{MintAllowAll, MintNoteScriptOnly, MintOwnerOnly, MintPolicy, MintPolicyError};
 pub use transfer::{
     AllowlistManager,
     AllowlistStorage,
@@ -56,7 +56,13 @@ pub use transfer::{
     BasicBlocklist,
     BlocklistManager,
     BlocklistStorage,
+    EncryptedAssetsSendPolicy,
+    ReceivePolicy,
+    SendPolicy,
+    SupplyRestrictionError,
+    SupplyRestrictionManager,
+    SupplyRestrictionPolicy,
+    SupplyRestrictionStorage,
     TransferAllowAll,
-    TransferPolicy,
     TransferPolicyError,
 };

@@ -34,11 +34,14 @@ pub enum ExecutionBenchmark {
     ConsumeFaucetPolicyConfigNetwork,
     ConsumeFaucetMetadataConfigNetwork,
     ConsumeMinBurnAmountConfigNetwork,
+    ConsumeEncryptedAssetsIssuerKeyConfigNetwork,
     ConsumeAllowlistConfigNetwork,
     ConsumeBlocklistConfigNetwork,
     ConsumePauseConfigNetwork,
     ConsumeOwnerConfigNetwork,
     ConsumeRbacConfigNetwork,
+    ConsumeSupplyRestrictionConfigNetwork,
+    ConsumeAuthorityConfigNetwork,
     ConsumeNetworkAccountConfigNetwork,
     ConsumeUpgradeNetwork,
     ConsumeConstantFeePolicyConfigNetwork,
@@ -52,6 +55,10 @@ pub enum ExecutionBenchmark {
     ConsumeDeregisterAggFaucetWithFee,
     ConsumeUpdateGerWithFee,
     ConsumeRemoveGerWithFee,
+    ConsumeXUsdcMintNetwork,
+    ConsumeXUsdcMintMaxHookDataNetwork,
+    ConsumeXUsdcBurnNetwork,
+    ConsumeXReserveSetAttesterNetwork,
 }
 
 impl ExecutionBenchmark {
@@ -86,11 +93,14 @@ impl ExecutionBenchmark {
             ExecutionBenchmark::ConsumeFaucetPolicyConfigNetwork,
             ExecutionBenchmark::ConsumeFaucetMetadataConfigNetwork,
             ExecutionBenchmark::ConsumeMinBurnAmountConfigNetwork,
+            ExecutionBenchmark::ConsumeEncryptedAssetsIssuerKeyConfigNetwork,
             ExecutionBenchmark::ConsumeAllowlistConfigNetwork,
             ExecutionBenchmark::ConsumeBlocklistConfigNetwork,
             ExecutionBenchmark::ConsumePauseConfigNetwork,
             ExecutionBenchmark::ConsumeOwnerConfigNetwork,
             ExecutionBenchmark::ConsumeRbacConfigNetwork,
+            ExecutionBenchmark::ConsumeSupplyRestrictionConfigNetwork,
+            ExecutionBenchmark::ConsumeAuthorityConfigNetwork,
             ExecutionBenchmark::ConsumeNetworkAccountConfigNetwork,
             ExecutionBenchmark::ConsumeUpgradeNetwork,
             ExecutionBenchmark::ConsumeConstantFeePolicyConfigNetwork,
@@ -104,6 +114,10 @@ impl ExecutionBenchmark {
             ExecutionBenchmark::ConsumeDeregisterAggFaucetWithFee,
             ExecutionBenchmark::ConsumeUpdateGerWithFee,
             ExecutionBenchmark::ConsumeRemoveGerWithFee,
+            ExecutionBenchmark::ConsumeXUsdcMintNetwork,
+            ExecutionBenchmark::ConsumeXUsdcMintMaxHookDataNetwork,
+            ExecutionBenchmark::ConsumeXUsdcBurnNetwork,
+            ExecutionBenchmark::ConsumeXReserveSetAttesterNetwork,
         ]
     }
 }
@@ -195,6 +209,9 @@ impl fmt::Display for ExecutionBenchmark {
             ExecutionBenchmark::ConsumeMinBurnAmountConfigNetwork => {
                 write!(f, "consume MIN_BURN_AMOUNT_CONFIG note (network account)")
             },
+            ExecutionBenchmark::ConsumeEncryptedAssetsIssuerKeyConfigNetwork => {
+                write!(f, "consume ENCRYPTED_ASSETS_ISSUER_KEY_CONFIG note (network account)")
+            },
             ExecutionBenchmark::ConsumeAllowlistConfigNetwork => {
                 write!(f, "consume ALLOWLIST_CONFIG note (network account)")
             },
@@ -209,6 +226,12 @@ impl fmt::Display for ExecutionBenchmark {
             },
             ExecutionBenchmark::ConsumeRbacConfigNetwork => {
                 write!(f, "consume RBAC_CONFIG note (network account)")
+            },
+            ExecutionBenchmark::ConsumeSupplyRestrictionConfigNetwork => {
+                write!(f, "consume SUPPLY_RESTRICTION_CONFIG note (network account)")
+            },
+            ExecutionBenchmark::ConsumeAuthorityConfigNetwork => {
+                write!(f, "consume AUTHORITY_CONFIG note (network account)")
             },
             ExecutionBenchmark::ConsumeNetworkAccountConfigNetwork => {
                 write!(f, "consume NETWORK_ACCOUNT_CONFIG note (network account)")
@@ -248,6 +271,18 @@ impl fmt::Display for ExecutionBenchmark {
             },
             ExecutionBenchmark::ConsumeRemoveGerWithFee => {
                 write!(f, "consume REMOVE_GER note (with fee payment)")
+            },
+            ExecutionBenchmark::ConsumeXUsdcMintNetwork => {
+                write!(f, "consume xUSDC MINT note (empty hook data, network account)")
+            },
+            ExecutionBenchmark::ConsumeXUsdcMintMaxHookDataNetwork => {
+                write!(f, "consume xUSDC MINT note (max hook data, network account)")
+            },
+            ExecutionBenchmark::ConsumeXUsdcBurnNetwork => {
+                write!(f, "consume xUSDC BURN note (network account)")
+            },
+            ExecutionBenchmark::ConsumeXReserveSetAttesterNetwork => {
+                write!(f, "consume XRESERVE_SET_ATTESTER note (network account)")
             },
         }
     }

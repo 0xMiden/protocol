@@ -1,11 +1,13 @@
 use anyhow::Context;
 use assert_matches::assert_matches;
-use miden_processor::ExecutionError;
 use miden_protocol::account::auth::{AuthScheme, AuthSecretKey, Signature};
 use miden_protocol::account::component::AccountComponentMetadata;
 use miden_protocol::account::{Account, AccountBuilder, AccountComponent};
 use miden_protocol::errors::MasmError;
-use miden_protocol::errors::tx_kernel::ERR_EPILOGUE_AUTH_PROCEDURE_CALLED_FROM_WRONG_CONTEXT;
+use miden_protocol::errors::tx_kernel::{
+    ERR_ACCOUNT_PROC_NOT_AUTH_PROC,
+    ERR_EPILOGUE_AUTH_PROCEDURE_CALLED_FROM_WRONG_CONTEXT,
+};
 use miden_protocol::testing::account_id::ACCOUNT_ID_REGULAR_PUBLIC_ACCOUNT_UPDATABLE_CODE;
 use miden_protocol::{Felt, Hasher, ONE, Word, ZERO};
 use miden_standards::account::wallets::BasicWallet;
@@ -231,8 +233,8 @@ async fn test_call_tracking_across_tx_script_and_auth_procedure() -> anyhow::Res
 /// The account exposes an `emit_auth_request` procedure that builds a real transaction summary and
 /// emits `AUTH_REQUEST` for it, exactly like the standard auth procedure - but it runs as a normal
 /// account procedure invoked from the transaction script, i.e. outside the epilogue authentication
-/// phase. No signature is pre-supplied, so the event drives production, which must be rejected with
-/// `AuthRequestOutsideAuthProcedure`.
+/// phase. The summary binds the code patch commitment, which only the authentication procedure can
+/// read, so the kernel rejects the summary before the host is asked for a signature.
 #[tokio::test]
 async fn test_auth_request_production_outside_auth_procedure_is_rejected() -> anyhow::Result<()> {
     let probe_code = CodeBuilder::default().compile_component_code(
@@ -249,8 +251,7 @@ async fn test_auth_request_production_outside_auth_procedure_is_rejected() -> an
             exec.auth::get_default_tx_summary_commitment
             # => [MESSAGE, PK_COMM, scheme_id]
 
-            # With no pre-supplied signature the host must produce one, which is only allowed inside
-            # the auth procedure; here it is not, so the transaction aborts.
+            # Not reached: the summary cannot be created outside the auth procedure.
             emit.AUTH_REQUEST_EVENT
 
             dropw dropw drop
@@ -268,7 +269,7 @@ async fn test_auth_request_production_outside_auth_procedure_is_rejected() -> an
         builder.add_existing_account_from_components(Auth::IncrNonce, [probe_component.clone()])?;
     let chain = builder.build()?;
 
-    // A dummy public key commitment; the request is rejected before any signature is verified.
+    // A dummy public key commitment; the summary is rejected before any signature is requested.
     let pub_key_commitment = Word::from([1u32, 2, 3, 4]);
     let tx_script_source = format!(
         "
@@ -294,10 +295,7 @@ async fn test_auth_request_production_outside_auth_procedure_is_rejected() -> an
         .execute()
         .await;
 
-    assert_matches!(
-        execution_result,
-        Err(TransactionExecutorError::AuthRequestOutsideAuthProcedure)
-    );
+    assert_transaction_executor_error!(execution_result, ERR_ACCOUNT_PROC_NOT_AUTH_PROC);
 
     Ok(())
 }
@@ -314,7 +312,7 @@ async fn test_auth_request_verification_outside_auth_procedure_is_allowed() -> a
     // by `merge(pub_key_commitment, message)`, which is exactly where the host looks it up, so the
     // event resolves to the verification path rather than production.
     let message = Word::from([1u32, 2, 3, 4]);
-    let secret_key = AuthSecretKey::new_falcon512_poseidon2();
+    let secret_key = AuthSecretKey::new_falcon512_eidos();
     let pub_key_commitment = secret_key.public_key().to_commitment();
     let authenticator = BasicAuthenticator::new(core::slice::from_ref(&secret_key));
     let signature = authenticator
@@ -373,9 +371,9 @@ async fn test_auth_request_with_invalid_encoded_signature_length_is_rejected(
     // Emit the request from a script with a precomputed message, but plant a malformed entry where
     // the host looks the signature up.
     let message = Word::from([1u32, 2, 3, 4]);
-    let secret_key = AuthSecretKey::new_falcon512_poseidon2();
+    let secret_key = AuthSecretKey::new_falcon512_eidos();
     let pub_key_commitment = secret_key.public_key().to_commitment();
-    let signature_key = Hasher::merge(&[pub_key_commitment.into(), message]);
+    let signature_key = Hasher::hash_double_word(&[pub_key_commitment.into(), message]);
     let scheme_id = secret_key.auth_scheme().as_u8();
 
     let tx_script_source = format!(
@@ -408,10 +406,10 @@ async fn test_auth_request_with_invalid_encoded_signature_length_is_rejected(
 
     assert_matches!(
         execution_result.unwrap_err(),
-        TransactionExecutorError::TransactionProgramExecutionFailed(ExecutionError::EventError {
-            error,
-            ..
-        }) => {
+        TransactionExecutorError::TransactionProgramExecutionFailed(error) => {
+            let miden_processor::ProcessorError::Event { source: error, .. } = error.into_kind() else {
+                panic!("expected an event error");
+            };
             assert_matches!(
                 *error.downcast().unwrap(),
                 TransactionKernelError::InvalidEncodedSignatureLength { actual, .. } => {
@@ -429,9 +427,8 @@ async fn test_auth_request_with_invalid_encoded_signature_length_is_rejected(
 #[tokio::test]
 async fn test_privileged_event_from_script_is_rejected() -> anyhow::Result<()> {
     let mut builder = MockChain::builder();
-    let account = builder.add_existing_mock_account(Auth::BasicAuth {
-        auth_scheme: AuthScheme::Falcon512Poseidon2,
-    })?;
+    let account = builder
+        .add_existing_mock_account(Auth::BasicAuth { auth_scheme: AuthScheme::Falcon512Eidos })?;
     let chain = builder.build()?;
 
     // A script executes in a non-root `dyncall` context, so it must not be able to emit the

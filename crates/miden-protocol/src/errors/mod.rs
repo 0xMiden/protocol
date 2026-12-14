@@ -9,7 +9,7 @@ use miden_core::mast::MastForestError;
 use miden_crypto::merkle::mmr::MmrError;
 use miden_crypto::utils::HexParseError;
 use miden_processor::ExecutionError;
-use miden_verifier::VerificationError;
+use miden_verifier::{HashFunction, VerificationError};
 use thiserror::Error;
 
 use super::account::{AccountId, RoleSymbol};
@@ -41,6 +41,7 @@ use crate::account::{
 use crate::address::AddressType;
 use crate::asset::AssetClass;
 use crate::batch::BatchId;
+use crate::block::code_tree::CodeTreeRoot;
 use crate::block::{BlockNumber, ValidatorConfig};
 use crate::code::ProcedureRoot;
 use crate::note::{
@@ -54,7 +55,7 @@ use crate::note::{
 };
 use crate::protocol_config::KernelConfig;
 use crate::script::MastForestScriptError;
-use crate::transaction::{TransactionId, TransactionLogError};
+use crate::transaction::{TransactionCodePatchCommitment, TransactionId, TransactionLogError};
 use crate::utils::serde::DeserializationError;
 use crate::vm::EventId;
 use crate::{
@@ -68,9 +69,7 @@ use crate::{
     NOTE_MAX_SIZE,
 };
 
-#[cfg(any(feature = "testing", test))]
 mod masm_error;
-#[cfg(any(feature = "testing", test))]
 pub use masm_error::MasmError;
 
 /// The errors from the MASM code of the transaction kernel.
@@ -651,12 +650,19 @@ pub enum BlockAccountUpdateError {
 
 #[derive(Debug, Error)]
 pub enum BlockBodyError {
+    /// Public log contents or aggregate limits are invalid.
+    #[error("invalid public transaction logs")]
+    TransactionLogs(#[from] TransactionLogError),
     #[error("block has {0} account updates but at most {MAX_ACCOUNTS_PER_BLOCK} are allowed")]
     TooManyAccountUpdates(usize),
     #[error("block has {0} nullifiers but at most {MAX_INPUT_NOTES_PER_BLOCK} are allowed")]
     TooManyNullifiers(usize),
     #[error("block has {0} output note batches but at most {MAX_BATCHES_PER_BLOCK} are allowed")]
     TooManyOutputNoteBatches(usize),
+    #[error("block has {0} transaction batches but at most {MAX_BATCHES_PER_BLOCK} are allowed")]
+    TooManyTransactionBatches(usize),
+    #[error("transaction batch {batch_index} contains no transactions")]
+    EmptyTransactionBatch { batch_index: usize },
     #[error(
         "output note batch {batch_index} has {note_count} notes but at most {MAX_OUTPUT_NOTES_PER_BATCH} are allowed"
     )]
@@ -1027,6 +1033,15 @@ pub enum TransactionInputError {
     },
     #[error("transaction inputs contain no account {0} to add a witness to")]
     WitnessForUnknownAccount(AccountId),
+    #[error("code witness does not fit the code tree of the reference block")]
+    InvalidCodeWitness(#[source] Box<CodeTreeError>),
+    #[error(
+        "code tree has root {actual} which does not match the block header's code tree root {expected}"
+    )]
+    InconsistentCodeTreeRoot {
+        expected: CodeTreeRoot,
+        actual: CodeTreeRoot,
+    },
     #[error("partial blockchain has length {actual} which does not match block number {expected}")]
     InconsistentChainLength {
         expected: BlockNumber,
@@ -1067,14 +1082,21 @@ pub enum TransactionOutputError {
         "output notes commitment {expected} from kernel does not match computed commitment {actual}"
     )]
     OutputNotesCommitmentInconsistent { expected: Word, actual: Word },
-    #[error("transaction kernel output stack is invalid: {0}")]
-    OutputStackInvalid(String),
+    #[error(
+        "code patch commitment {expected} from kernel does not match computed commitment {actual}"
+    )]
+    CodePatchCommitmentInconsistent {
+        expected: TransactionCodePatchCommitment,
+        actual: TransactionCodePatchCommitment,
+    },
     #[error(
         "total number of output notes is {0} which exceeds the maximum of {MAX_OUTPUT_NOTES_PER_TX}"
     )]
     TooManyOutputNotes(usize),
     #[error("failed to process account update commitment: {0}")]
     AccountUpdateCommitment(Box<str>),
+    #[error("failed to process logs expiration commitment: {0}")]
+    LogsExpirationCommitment(Box<str>),
 }
 
 // OUTPUT NOTE ERROR
@@ -1108,6 +1130,10 @@ pub enum TransactionSummaryError {
         "transaction summary preimage contains {actual} elements but expected {expected} elements"
     )]
     InvalidPreimageLength { actual: usize, expected: usize },
+    #[error(
+        "transaction summary user parameters contain {actual} elements but expected {expected} elements"
+    )]
+    InvalidUserParamsLength { actual: usize, expected: usize },
     #[error("transaction summary metadata element {0} sets bits above the packed fields")]
     MetadataOutOfRange(Felt),
     #[error(
@@ -1332,6 +1358,11 @@ impl From<NewPublicAccountValidationError> for BlockAccountUpdateError {
 
 #[derive(Debug, Error)]
 pub enum ProposedBatchError {
+    /// Public log contents or aggregate limits are invalid.
+    #[error("invalid public transaction logs")]
+    TransactionLogs(#[from] TransactionLogError),
+    #[error("failed to merge the code patches of the transactions")]
+    CodePatchMerge(#[source] CodePatchError),
     #[error("failed to verify transaction {transaction_id} in transaction batch")]
     TransactionVerificationFailed {
         transaction_id: TransactionId,
@@ -1453,6 +1484,8 @@ pub enum ProposedBatchError {
 
 #[derive(Debug, Error)]
 pub enum ProvenBatchError {
+    #[error("invalid public transaction logs")]
+    TransactionLogs(#[from] TransactionLogError),
     #[error("transaction batch must contain at least one transaction")]
     EmptyTransactionBatch,
     #[error("transaction {0} appears twice in the proven batch")]
@@ -1516,9 +1549,9 @@ pub enum ProvenBatchError {
     #[error("batch kernel execution failed")]
     BatchKernelExecutionFailed(#[source] ExecutionError),
     #[error("batch kernel proving failed")]
-    BatchKernelProvingFailed(#[source] ExecutionError),
+    BatchKernelProvingFailed(#[source] Box<dyn core::error::Error + Send + Sync>),
     #[error("precompile proving failed")]
-    PrecompileProvingFailed(#[source] ExecutionError),
+    PrecompileProvingFailed(#[source] Box<dyn core::error::Error + Send + Sync>),
     #[error("batch proof contains precompiles")]
     BatchProofContainsPrecompiles,
     #[error("batch kernel produced an invalid output stack")]
@@ -1552,6 +1585,8 @@ pub enum BlockOutputError {
 
 #[derive(Debug, Error)]
 pub enum ProposedBlockError {
+    #[error("invalid public transaction logs")]
+    TransactionLogs(#[from] TransactionLogError),
     #[error("block must contain at least one transaction batch")]
     EmptyBlock,
 
@@ -1569,6 +1604,9 @@ pub enum ProposedBlockError {
 
     #[error("batch {batch_id} appears twice in the block inputs")]
     DuplicateBatch { batch_id: BatchId },
+
+    #[error("transaction {0} appears in more than one batch")]
+    DuplicateTransaction(TransactionId),
 
     #[error(
         "batch {second_batch_id} consumes the note with nullifier {note_nullifier} that is also consumed by another batch {first_batch_id} in the block"
@@ -1641,6 +1679,16 @@ pub enum ProposedBlockError {
     },
 
     #[error(
+        "batch {batch_id} reference block commitment {actual_block_commitment} does not match the commitment {expected_block_commitment} of block {reference_block_num}"
+    )]
+    BatchReferenceBlockCommitmentMismatch {
+        reference_block_num: BlockNumber,
+        batch_id: BatchId,
+        actual_block_commitment: Word,
+        expected_block_commitment: Word,
+    },
+
+    #[error(
         "failed to prove unauthenticated note inclusion because block {block_number} in which note with id {note_id} was created is not in partial blockchain"
     )]
     UnauthenticatedInputNoteBlockNotInPartialBlockchain {
@@ -1678,6 +1726,9 @@ pub enum ProposedBlockError {
     #[error("no proof for nullifier {0} was provided")]
     NullifierProofMissing(Nullifier),
 
+    #[error("witness for nullifier {0} does not correspond to an input note of the block")]
+    UnexpectedNullifierWitness(Nullifier),
+
     #[error("note with nullifier {0} is already spent")]
     NullifierSpent(Nullifier),
 
@@ -1711,6 +1762,20 @@ pub enum ProposedBlockError {
 
     #[error("nullifier witness has a different root than the current nullifier tree root")]
     NullifierWitnessRootMismatch(NullifierTreeError),
+
+    #[error("failed to merge the code patches of the batches")]
+    CodePatchMerge(#[source] CodePatchError),
+
+    #[error(
+        "code tree root of the previous block header is {prev_block_code_tree_root} but the root of the partial tree computed from code witnesses is {stale_code_tree_root}, indicating that the witnesses are stale"
+    )]
+    StaleCodeTreeRoot {
+        prev_block_code_tree_root: CodeTreeRoot,
+        stale_code_tree_root: CodeTreeRoot,
+    },
+
+    #[error("failed to insert the created procedures into the code tree")]
+    CodeTreeUpdate(#[source] CodeTreeError),
 }
 
 // PROTOCOL CONFIG ERROR
@@ -1749,8 +1814,8 @@ pub enum ValidatorConfigError {
     TooManyKeys { count: usize },
     #[error("validator set contains duplicate public keys")]
     DuplicateKey,
-    #[error("quorum is {quorum} but must equal the validator count of {count}")]
-    QuorumMustEqualValidatorCount { quorum: u16, count: usize },
+    #[error("quorum is {quorum} but must be between 1 and the validator count of {count}")]
+    QuorumOutOfRange { quorum: u16, count: usize },
 }
 
 // NULLIFIER TREE ERROR
@@ -1808,11 +1873,53 @@ pub enum CodeTreeError {
         source: MerkleError,
     },
 
-    #[error("new tree root after code witness insertion does not match previous tree root")]
+    #[error("code witness root does not match the partial code tree root")]
     TreeRootConflict(#[source] MerkleError),
 
     #[error("failed to compute code tree mutations")]
     ComputeMutations(#[source] MerkleError),
+}
+
+// CODE PATCH ERROR
+// ================================================================================================
+
+#[derive(Debug, Error)]
+pub enum CodePatchError {
+    #[error("code patch has {count} created procedures, which exceeds the maximum of {max}")]
+    TooManyCreatedProcedures { count: usize, max: usize },
+
+    #[error("code patch has {count} dependencies, which exceeds the maximum of {max}")]
+    TooManyDependencies { count: usize, max: usize },
+
+    #[error("created procedure {0} of code patch is duplicated")]
+    DuplicateCreatedProcedure(ProcedureRoot),
+
+    #[error("dependency {0} of code patch is duplicated")]
+    DuplicateDependency(ProcedureRoot),
+
+    #[error("dependency {0} of code patch is also a created procedure")]
+    DependencyIsCreatedProcedure(ProcedureRoot),
+
+    #[error("node {0} of the code patch MAST forest is not reachable from a created procedure")]
+    UnreachableMastNode(Word),
+
+    #[error("code patch of size {size} bytes exceeds maximum patch size of {max_size} bytes")]
+    SizeLimitExceeded { size: usize, max_size: u32 },
+
+    #[error("advice map of the code patch MAST forest is not empty")]
+    AdviceMapNotEmpty,
+
+    #[error("failed to merge the MAST forests of the code patches")]
+    MastForestMerge(#[source] MastForestError),
+}
+
+// CODE REGISTRY ERROR
+// ================================================================================================
+
+#[derive(Debug, Error)]
+pub enum CodeRegistryError {
+    #[error("failed to merge the MAST forest of the code patch into the code registry")]
+    MastForestMerge(#[source] MastForestError),
 }
 
 // AUTH SCHEME ERROR
@@ -1844,11 +1951,27 @@ pub enum BoundSignatureError {
     },
 }
 
+// TRANSACTION WITNESS ERROR
+// ================================================================================================
+
+#[derive(Debug, Error)]
+pub enum TransactionWitnessError {
+    #[error(
+        "execution witness claim does not match the transaction kernel claim of the transaction"
+    )]
+    ExecutionClaimMismatch,
+}
+
 // TRANSACTION VERIFIER ERROR
 // ================================================================================================
 
 #[derive(Debug, Error)]
 pub enum TransactionVerifierError {
+    #[error("transaction VM proof uses {actual:?}, but the protocol requires {expected:?}")]
+    UnsupportedVmProofHash {
+        actual: HashFunction,
+        expected: HashFunction,
+    },
     #[error("failed to verify transaction")]
     TransactionVerificationFailed(#[source] VerificationError),
     #[error("transaction proof contains settled precompile work")]
