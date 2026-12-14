@@ -98,6 +98,18 @@ Example use cases for attachments are:
   consume the note. This is a standardized attachment scheme in `miden-standards` called `NetworkAccountTarget`.
 - Communicate the details needed to reconstruct a _private_ note without disclosing its secret recipient preimage. For example, the owner of a PSWAP order retains the complete private P2ID recipient, including its independent secret serial and target account storage. Public fill attachments provide the amount, order ID, and depth needed to reconstruct each payback and verify its note ID. The secret serial must not be derived from the public PSWAP serial.
 
+#### Encrypted asset attachments
+
+A faucet can attach the details of each private note that carries its asset, encrypted to the issuer's key, so that the issuer can track its asset. Its `on_before_note_sealed` callback calls `miden::standards::attachments::encrypted_assets::new`, which returns no attachment for a public note, and returns the result as an attachment list through `miden::protocol::output_note::single_attachment_list`. For a private note with `n` assets, it encrypts the plaintext (`3 + 2n` words, assets in note order)
+
+```text
+[SERIAL_NUM, SCRIPT_ROOT, STORAGE_COMMITMENT, ASSET_ID_0, ASSET_VALUE_0, ..., ASSET_ID_{n-1}, ASSET_VALUE_{n-1}]
+```
+
+with `miden::protocol::ies::ecgfp5_eidos::seal` to the public key in the faucet's value slots `miden::standards::attachments::encrypted_assets::issuer_key_head` and `issuer_key_tail`, under the context `[8]` (the attachment scheme). The attachment has scheme `8` and holds the envelope `[ephemeral_public_key(5), auth_tag(2), plaintext_len, ciphertext(2 * plaintext_len)]`, which is `8 + 4n` words. The note cannot be sealed unless the creator puts the note's `RECIPIENT` preimage into the advice map and the transaction arguments carry an `IesSealSeed`. Each such faucet adds its own attachment. The issuer decrypts all attachments with scheme `8` and then recomputes the note's ID to compare it to the onchain note ID (since anyone can encrypt to its key). The note's nullifier can also be computed from the same data for inflow tracking.
+
+A faucet with a `TokenPolicyManager` builds the attachment with the send policy `SendPolicy::with_encrypted_assets(issuer_key)`, which installs the key with the `EncryptedAssetsIssuerKey` account component. The policy rejects a private note that holds more than one asset, since the attachment would show the assets of other faucets to the issuer. The faucet's authority rotates the key with that component's `set_issuer_key`; notes sealed before a rotation stay encrypted to the previous key, so the issuer keeps its previous secret keys and tries each of them. A custom send policy can compose this policy together with other checks, such as a blocklist, and ships the key component as well. The notes the faucet creates itself, e.g. the notes it mints, get no attachment, so the policy should only be used on a faucet whose mint policy lets only the issuer mint, such as `MintPolicy::owner_only`. A network faucet can thus mint the private output note of a MINT note, which holds only its recipient digest. Another account cannot create a private note holding the asset if it knows only the note's recipient digest, e.g. the filler of a SWAP note that requests the asset cannot create a private payback note.
+
 ## Note Lifecycle
 
 <p style={{textAlign: 'center'}}>
@@ -327,12 +339,59 @@ When reconstructing a private payback, include its complete on-chain attachment 
 
 Consume reconstructed private paybacks with inclusion proofs; unauthenticated inputs expose their note ID and sender. Use discovery tags that do not identify the target and verify reconstructed note IDs against chain data. Orders with private paybacks can be filled but do not yet support cancellation.
 
+### `ESCROW`
+
+The `ESCROW` note script holds an asset and pays it out only in a transaction that first consumes the note it commits to, its sibling note, and that delivers the specified assets to the note's sender. Its creator either receives the delivery or keeps the asset. The full conditions are documented on the `EscrowNote` Rust type.
+
+**Key characteristics:**
+
+- **Purpose:** Paying an asset on the condition that agreed assets are delivered to the note's sender in the same transaction
+- **Storage:** Requires exactly 12 storage items:
+  - Script root of the sibling note (4 felts)
+  - Storage commitment of the sibling note (4 felts)
+  - Assets commitment of the delivery note (4 felts)
+- **Assets:** Exactly one asset
+- **Validation:** The transaction must consume exactly two notes, the sibling note first and the `ESCROW` note second. The sibling note must have created the delivery note, a sealed private `P2ID` note for the note's sender that holds exactly the delivery assets, as the first output note. Any account other than the note's sender may consume the pair
+- **Mechanism:** Moves the asset through the consuming account's vault into the payment note, the second output note, which the sibling note created, and seals it. The note either fails or pays the whole asset it was created with
+- **Reclaim:** The note's sender can consume the note at any time, in a transaction that consumes no other note, which returns the asset to it
+- **Requirements:** Account must expose:
+  - `miden::standards::wallets::basic::receive_asset` procedure
+  - `miden::standards::wallets::basic::move_asset_to_note` procedure
+
+**Use case:** Buying an asset that another party's note delivers in the same transaction, e.g. an asset minted through a [`MINT_ON_PAYMENT`](#mint_on_payment) note, without trusting the account that executes the transaction.
+
+### `MINT_ON_PAYMENT`
+
+The `MINT_ON_PAYMENT` note script makes a non-fungible faucet mint an asset only in a transaction that pays an agreed asset to this note's sender. The note fixes the payment and a commitment to the terms, but doesn't fix the creditor. The payment is made by an [`ESCROW`](#escrow) note that the faucet consumes in the same transaction, and the asset is minted for the sender of that note.
+
+**Key characteristics:**
+
+- **Purpose:** Minting a non-fungible asset on the condition that a payment is made to the note's sender in the same transaction
+- **Storage:** Requires exactly 16 storage items:
+  - ID of the asset to mint (4 felts)
+  - Commitment to the terms the asset stands for (4 felts)
+  - Commitment to the assets of the payment note (4 felts)
+  - Commitment to the note's serial number and sender (4 felts)
+- **Note type:** Always private, which the script checks
+- **Assets:** None
+- **Validation:** The transaction must consume exactly two notes, the `MINT_ON_PAYMENT` note first and an `ESCROW` note second, and the `ESCROW` note must have been created with exactly the payment assets. Only the faucet specified by the asset ID can mint the asset, and its mint policy must accept the mint
+- **Mechanism:** Creates the transaction's first two output notes, both private `P2ID` notes: the minted note, which holds the asset, for the sender of the `ESCROW` note, and the empty payment note for the note's own sender, into which the `ESCROW` note pays its asset
+- **Cancellation:** The note's sender can consume the note at any time in a transaction that consumes no other note, which mints nothing
+- **Security:** How the value of the minted asset is derived, what a party that relies on the asset must check on the faucet, and when the note's sender stays hidden are documented on `MintOnPaymentNote`
+- **Requirements:** Account must expose, next to the procedures the `ESCROW` note requires:
+  - `miden::standards::faucets::non_fungible::mint_and_send` procedure
+  - `miden::standards::note::note_creator::create_note` procedure
+
+**Use case:** Issuing an asset against a payment when the party that pays is not known at the time the terms are fixed, e.g. a bond against the principal of a loan.
+
 ### Choosing the Right Note Type
 
 - **Use P2ID** for simple, direct payments to known accounts
 - **Use P2IDE** when you need time-locks or reclaim capabilities
 - **Use SWAP** for atomic asset exchanges between parties
 - **Use PSWAP** for orders that can be filled partially
+- **Use `ESCROW`** to pay an asset only in a transaction that delivers agreed assets to you
+- **Use `MINT_ON_PAYMENT`** together with `ESCROW` to have a non-fungible faucet mint an asset only in a transaction that makes a given payment
 - **Create custom scripts** for specialized use cases not covered by standard types
 
 These standard note types provide a foundation for common operations while maintaining the flexibility to create custom note scripts for specialized requirements.
