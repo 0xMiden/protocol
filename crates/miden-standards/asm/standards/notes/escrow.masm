@@ -133,7 +133,7 @@ pub proc main(note_args: NoteArgs)
     exec.active_note::get_sender
     # => [sender_id_suffix, sender_id_prefix, pad(16)]
 
-    # the note's sender reclaims the note
+    # check whether the active account is the note's sender, who may reclaim the note
     exec.note_reclaim::is_reclaimer
     # => [is_sender, pad(16)]
 

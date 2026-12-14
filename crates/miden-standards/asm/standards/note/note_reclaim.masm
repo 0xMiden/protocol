@@ -77,7 +77,7 @@ pub proc assert_reclaimable
     # => []
 end
 
-#! Moves the active note's assets to the active account if it may reclaim the note.
+#! Asserts that the active account may reclaim the active note and moves the note's assets to it.
 #!
 #! The reclaimer and the reclaim block height are expected to come from the active note's storage,
 #! so that the note commits to who may reclaim it and from when.
@@ -92,7 +92,9 @@ end
 #!   reclaim the note.
 #!
 #! Panics if:
-#! - assert_reclaimable fails to verify.
+#! - reclaim is disabled.
+#! - the reclaim block height is not reached yet.
+#! - the active account is not the note's reclaimer.
 #! - the active account does not expose the `miden::standards::wallets::basic::receive_asset`
 #!   procedure.
 #! - adding a note asset to the active account fails.
