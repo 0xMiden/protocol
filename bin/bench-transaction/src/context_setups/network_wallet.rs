@@ -13,6 +13,7 @@ use anyhow::Result;
 use miden_protocol::Word;
 use miden_protocol::asset::{Asset, FungibleAsset, NonFungibleAsset};
 use miden_protocol::block::BlockNumber;
+use miden_protocol::crypto::rand::FeltRng;
 use miden_protocol::note::{Note, NoteTag, NoteType};
 use miden_protocol::testing::account_id::{
     ACCOUNT_ID_FEE_FAUCET,
@@ -238,7 +239,7 @@ pub fn tx_consume_pswap_note_network(
         [fill_asset.into(), super::fee_funding_asset()?],
     )?;
 
-    let payback_serial = builder.rng_mut().random();
+    let payback_serial = builder.rng_mut().draw_word();
     let payback_storage = P2idNoteStorage::new(creator_account.id());
     let payback = match payback_note_type {
         NoteType::Private => PswapPayback::private(
