@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use assert_matches::assert_matches;
-use miden_processor::ExecutionError;
+use miden_processor::ProcessorError;
 use miden_processor::operation::OperationError;
 use miden_protocol::account::auth::AuthScheme;
 use miden_protocol::account::component::AccountComponentMetadata;
@@ -13,13 +13,16 @@ use miden_protocol::account::{
     AccountVaultPatch,
 };
 use miden_protocol::asset::{Asset, AssetAmount, AssetCallbacks, AssetId, FungibleAsset};
-use miden_protocol::crypto::rand::{FeltRng, RandomCoin};
+use miden_protocol::crypto::rand::EidosRandomCoin;
 use miden_protocol::errors::protocol::{
     ERR_ACCOUNT_ID_SUFFIX_LEAST_SIGNIFICANT_BYTE_MUST_BE_ZERO,
     ERR_ACCOUNT_ID_VERSION_MUST_BE_NONZERO,
     ERR_NOTE_TOO_MANY_STORAGE_ITEMS,
 };
-use miden_protocol::errors::tx_kernel::ERR_OUTPUT_NOTE_IS_SEALED;
+use miden_protocol::errors::tx_kernel::{
+    ERR_KERNEL_STATE_MUTATION_IN_ASSET_CALLBACK,
+    ERR_OUTPUT_NOTE_IS_SEALED,
+};
 use miden_protocol::errors::{MasmError, NoteError};
 use miden_protocol::note::{
     Note,
@@ -78,6 +81,20 @@ const BASIC_AUTH: Auth = Auth::BasicAuth { auth_scheme: AuthScheme::Falcon512Eid
 // HELPERS
 // ================================================================================================
 
+#[derive(Debug, Clone, Copy)]
+enum OutputMutation {
+    ExtraAsset,
+    BalanceIncrease,
+    Attachment,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum CallbackBehavior {
+    NoAttachment,
+    ReturnAttachment,
+    AddAsset,
+}
+
 /// Extracts the first attachment's word content from a `NoteAttachments`.
 fn first_attachment_word(attachments: &NoteAttachments) -> Word {
     let content = attachments.get(0).expect("expected at least one attachment").content();
@@ -131,7 +148,7 @@ fn setup_storage_test(payback_type: NoteType) -> anyhow::Result<(MockChain, Acco
     let payback = match payback_type {
         NoteType::Public => PswapPayback::public(creator),
         NoteType::Private => PswapPayback::private(
-            P2idNoteRecipient::new(P2idNoteStorage::new(creator), builder.rng_mut().draw_word()),
+            P2idNoteRecipient::new(P2idNoteStorage::new(creator), builder.rng_mut().random()),
             NoteTag::default(),
         ),
     };
@@ -280,7 +297,7 @@ async fn pswap_rejects_later_output_mutation(
         NoteType::Private => {
             let recipient = P2idNoteRecipient::new(
                 P2idNoteStorage::new(alice.id()),
-                builder.rng_mut().draw_word(),
+                builder.rng_mut().random(),
             );
             PswapPayback::private(recipient, NoteTag::new(0))
         },
@@ -351,94 +368,54 @@ async fn pswap_rejects_later_output_mutation(
     Ok(())
 }
 
-/// Asset callbacks must not alter the payback or remainder assets before sealing, but may append
-/// public attachments. Outputs with extra attachments remain reconstructible and consumable.
-/// The filler is also the asset issuer, so its callback runs with the native account active and can
-/// mutate outputs. Exercise the requested asset's callback for paybacks and the offered asset's
-/// callback for remainders; the unchanged case verifies that ordinary callbacks still succeed.
+/// Sealing accepts a callback's attachment list and rejects direct asset mutations. The creator
+/// can reconstruct the payback or remainder including the attachments that the kernel appended.
 #[rstest]
-#[case::unchanged(OutputMutation::None)]
-#[case::extra_asset(OutputMutation::ExtraAsset)]
-#[case::balance_increase(OutputMutation::BalanceIncrease)]
-#[case::extra_attachment(OutputMutation::Attachment)]
+#[case::unchanged(CallbackBehavior::NoAttachment)]
+#[case::extra_attachment(CallbackBehavior::ReturnAttachment)]
+#[case::asset_change(CallbackBehavior::AddAsset)]
 #[tokio::test]
 async fn pswap_checks_output_before_sealing(
-    #[case] mutation: OutputMutation,
+    #[case] behavior: CallbackBehavior,
     #[values(false, true)] remainder_callback: bool,
     #[values(NoteType::Public, NoteType::Private)] payback_type: NoteType,
 ) -> anyhow::Result<()> {
     let mut builder = MockChain::builder();
     let other_issuer = builder.add_existing_basic_faucet(BASIC_AUTH, "USDC", 1000, Some(100))?;
     let alice = builder.add_existing_wallet_with_assets(BASIC_AUTH, [])?;
-    let extra = FungibleAsset::new(other_issuer.id(), 1)?;
-    let mutation_code = match mutation {
-        OutputMutation::None => String::from("drop"),
-        OutputMutation::ExtraAsset => format!(
-            "push.{} push.{}
-             # => [EXTRA_ASSET_ID, EXTRA_ASSET_VALUE, note_idx, pad(7)]
-
-             call.wallet::move_asset_to_note
-             # => [pad(16)]
-
-             dropw dropw dropw dropw",
-            extra.to_value_word(),
-            extra.to_id_word(),
+    let word = Word::from([1, 2, 3, 4u32]);
+    let attachment = NoteAttachment::with_word(PswapNote::PSWAP_ATTACHMENT_SCHEME, word);
+    let callback_body = match behavior {
+        CallbackBehavior::NoAttachment => String::from("drop"),
+        CallbackBehavior::ReturnAttachment => format!(
+            "drop push.{word} loc_storew_le.0 dropw
+             locaddr.0 dup add.4 swap push.{commitment}
+             adv.insert_mem dropw drop drop
+             push.{commitment} push.{scheme} exec.output_note::single_attachment_list
+             exec.::miden::core::sys::truncate_stack",
+            commitment = attachment.to_commitment(),
+            scheme = attachment.attachment_scheme().as_u16(),
         ),
-        OutputMutation::BalanceIncrease => String::from(
-            "push.1 exec.active_account::get_id
-             # => [faucet_suffix, faucet_prefix, amount=1, note_idx, pad(7)]
-
-             exec.fungible_asset::create
-             # => [ASSET_ID, ASSET_VALUE, note_idx, pad(7)]
-
-             call.wallet::move_asset_to_note
-             # => [pad(16)]
-
-             dropw dropw dropw dropw",
-        ),
-        OutputMutation::Attachment => format!(
-            "push.1.2.3.4.{}
-             # => [scheme, ATTACHMENT, note_idx, pad(7)]
-
-             exec.output_note::add_word_attachment",
-            PswapNote::PSWAP_ATTACHMENT_SCHEME.as_u16(),
-        ),
+        CallbackBehavior::AddAsset => String::from("exec.output_note::add_asset"),
     };
     let code = CodeBuilder::default().compile_component_code(
         "tests::pswap_callback",
         format!(
-            "use miden::protocol::active_account
-            use miden::protocol::output_note
-            use miden::standards::assets::fungible_asset
-            use miden::standards::wallets::basic as wallet
-
+            "use miden::protocol::output_note
+            @locals(4)
             @account_procedure
-            pub proc on_before_asset_added_to_note
-                # => [ASSET_ID, ASSET_VALUE, note_idx, pad(7)]
-
-                # Do not recurse when the callback inserts its one-unit mutation.
-                exec.fungible_asset::to_amount_unchecked eq.1
-                # => [is_mutation, ASSET_ID, ASSET_VALUE, note_idx, pad(7)]
-
-                if.true
-                    dropw dropw drop
-                else
-                    dropw dropw
-                    # => [note_idx, pad(7)]
-
-                    {mutation_code}
-                end
-                # => [pad(16)]
-            end",
+            pub proc on_before_note_sealed
+                {callback_body}
+            end"
         ),
     )?;
     let root = code
         .as_package()
-        .get_procedure_root_by_path("tests::pswap_callback::on_before_asset_added_to_note")
+        .get_procedure_root_by_path("tests::pswap_callback::on_before_note_sealed")
         .unwrap();
     let callback = AccountComponent::new(
         code,
-        AssetCallbacks::new().on_before_asset_added_to_note(root).into_storage_slots(),
+        AssetCallbacks::new().on_before_note_sealed(root).into_storage_slots(),
         AccountComponentMetadata::new("tests::pswap_callback"),
     )?;
     let mut filler = builder.add_account_from_builder(
@@ -457,10 +434,9 @@ async fn pswap_checks_output_before_sealing(
     let offered = FungibleAsset::new(offered_id, 50)?;
     let requested = FungibleAsset::new(requested_id, 25)?;
     filler.vault_mut().add_asset(requested.into())?;
-    filler.vault_mut().add_asset(extra.into())?;
     builder.add_account(filler.clone())?;
     let payback_recipient =
-        P2idNoteRecipient::new(P2idNoteStorage::new(alice.id()), builder.rng_mut().draw_word());
+        P2idNoteRecipient::new(P2idNoteStorage::new(alice.id()), builder.rng_mut().random());
     let payback = match payback_type {
         NoteType::Public => PswapPayback::Public { creator_account_id: alice.id() },
         NoteType::Private => PswapPayback::private(payback_recipient, NoteTag::new(0)),
@@ -475,80 +451,80 @@ async fn pswap_checks_output_before_sealing(
         .build()?
         .execute()
         .await;
-    match mutation {
-        OutputMutation::None => {
-            result?;
-        },
-        OutputMutation::Attachment => {
-            let executed = result?;
-            let output = executed.output_notes().get_note(usize::from(remainder_callback));
-            assert_eq!(output.attachments().num_attachments(), 2);
+    if matches!(behavior, CallbackBehavior::AddAsset) {
+        assert_transaction_executor_error!(result, ERR_KERNEL_STATE_MUTATION_IN_ASSET_CALLBACK);
+        return Ok(());
+    }
 
-            let (payback, remainder) =
-                pswap.execute(filler.id(), Some(FungibleAsset::new(requested_id, 10)?), None)?;
-            let expected = if remainder_callback {
-                Note::from(remainder.expect("partial fill creates a remainder"))
-            } else {
-                let attachment = PswapNoteAttachment::try_from(
-                    payback.attachments().get(0).expect("payback has a PSWAP attachment"),
-                )?;
-                match payback_type {
-                    NoteType::Private => {
-                        pswap.private_payback_note(filler.id(), &attachment, payback_recipient)?
-                    },
-                    NoteType::Public => pswap.public_payback_note(filler.id(), &attachment)?,
-                }
-            };
-            assert_eq!(output.attachments().get(0), expected.attachments().get(0));
+    let executed = result?;
+    let output = executed.output_notes().get_note(usize::from(remainder_callback));
+    let callback_attachment =
+        matches!(behavior, CallbackBehavior::ReturnAttachment).then_some(&attachment);
+    assert_eq!(output.attachments().get(1), callback_attachment);
+    assert_eq!(
+        output.attachments().num_attachments(),
+        1 + u8::from(callback_attachment.is_some())
+    );
 
-            // The assets and recipient are predictable; all attachment data is public, including
-            // extra attachments. Combining them reconstructs the actual output's ID.
-            let reconstructed = Note::with_attachments(
-                expected.assets().clone(),
-                *expected.metadata().partial_metadata(),
-                expected.recipient().clone(),
-                output.attachments().clone(),
-            );
-            assert_eq!(reconstructed.id(), output.id());
+    let (payback, remainder) =
+        pswap.execute(filler.id(), Some(FungibleAsset::new(requested_id, 10)?), None)?;
+    let expected = if remainder_callback {
+        Note::from(remainder.expect("partial fill creates a remainder"))
+    } else {
+        let attachment = PswapNoteAttachment::try_from(
+            payback.attachments().get(0).expect("payback has a PSWAP attachment"),
+        )?;
+        match payback_type {
+            NoteType::Private => {
+                pswap.private_payback_note(filler.id(), &attachment, payback_recipient)?
+            },
+            NoteType::Public => pswap.public_payback_note(filler.id(), &attachment)?,
+        }
+    };
+    assert_eq!(output.attachments().get(0), expected.attachments().get(0));
 
-            if remainder_callback {
-                let parsed = PswapNote::try_from(&reconstructed)?;
-                assert_eq!(parsed.parent_depth(), 1);
-                assert_eq!(Note::from(parsed).id(), reconstructed.id());
+    // Reconstruct from the predicted assets and recipient plus the public attachment list.
+    let reconstructed = Note::with_attachments(
+        expected.assets().clone(),
+        *expected.metadata().partial_metadata(),
+        expected.recipient().clone(),
+        output.attachments().clone(),
+    );
+    assert_eq!(reconstructed.id(), output.id());
 
-                // Even another PSWAP-scheme attachment cannot override the first one's depth.
-                let refilled = chain
-                    .build_transaction(filler.clone())
-                    .unauthenticated_input_note(reconstructed.clone())
-                    .build()?
-                    .execute()
-                    .await?;
-                assert_eq!(refilled.output_notes().num_notes(), 1);
-                let next_payback = refilled.output_notes().get_note(0);
-                let next_attachment = PswapNoteAttachment::try_from(
-                    next_payback.attachments().get(0).expect("payback has a PSWAP attachment"),
-                )?;
-                assert_eq!(next_attachment.depth(), 2);
-                assert_eq!(next_attachment.amount(), AssetAmount::new(15)?);
-            }
+    if remainder_callback {
+        let parsed = PswapNote::try_from(&reconstructed)?;
+        assert_eq!(parsed.parent_depth(), 1);
+        assert_eq!(Note::from(parsed).id(), reconstructed.id());
 
-            // Alice can claim either payback or reclaim a public-payback remainder with the
-            // extra attachment. Private paybacks use retained details and an inclusion proof.
-            if !remainder_callback || payback_type == NoteType::Public {
-                chain.add_pending_executed_transaction(&executed)?;
-                chain.prove_next_block()?;
-                chain
-                    .build_transaction(alice)
-                    .foreign_accounts([chain.get_foreign_account_inputs(filler.id())?])
-                    .authenticated_input_note(reconstructed)
-                    .build()?
-                    .execute()
-                    .await?;
-            }
-        },
-        OutputMutation::ExtraAsset | OutputMutation::BalanceIncrease => {
-            assert_transaction_executor_error!(result, ERR_PSWAP_OUTPUT_ALTERED);
-        },
+        // Even another PSWAP-scheme attachment cannot override the first one's depth.
+        let refilled = chain
+            .build_transaction(filler.clone())
+            .unauthenticated_input_note(reconstructed.clone())
+            .build()?
+            .execute()
+            .await?;
+        assert_eq!(refilled.output_notes().num_notes(), 1);
+        let next_payback = refilled.output_notes().get_note(0);
+        let next_attachment = PswapNoteAttachment::try_from(
+            next_payback.attachments().get(0).expect("payback has a PSWAP attachment"),
+        )?;
+        assert_eq!(next_attachment.depth(), 2);
+        assert_eq!(next_attachment.amount(), AssetAmount::new(15)?);
+    }
+
+    // Alice can claim either payback or reclaim a public-payback remainder with its
+    // actual attachments. Private paybacks use retained details and an inclusion proof.
+    if !remainder_callback || payback_type == NoteType::Public {
+        chain.add_pending_executed_transaction(&executed)?;
+        chain.prove_next_block()?;
+        chain
+            .build_transaction(alice)
+            .foreign_accounts([chain.get_foreign_account_inputs(filler.id())?])
+            .authenticated_input_note(reconstructed)
+            .build()?
+            .execute()
+            .await?;
     }
     Ok(())
 }
@@ -560,9 +536,9 @@ async fn pswap_checks_output_before_sealing(
 /// 1. Alice creates a PSWAP note (50 USDC for 25 ETH) with a parameterized payback note type.
 /// 2. Bob fills it (fully or partially per case) → produces a P2ID payback (+ remainder on
 ///    partial).
-/// 3. Alice reconstructs the payback Note via `PswapNote::payback_note` using only the on-chain
-///    attachment data and her retained payback recipient. On partial fills she reconstructs the
-///    remainder via `PswapNote::remainder_note`.
+/// 3. Alice reconstructs the payback note using only the on-chain attachment data and her retained
+///    payback recipient. On partial fills she reconstructs the remainder via
+///    `PswapNote::remainder_note`.
 /// 4. Alice supplies the reconstructed body and a chain inclusion proof, consuming the payback as
 ///    an authenticated input. The filler never receives the private recipient preimage.
 #[rstest]
@@ -595,10 +571,10 @@ async fn pswap_note_alice_reconstructs_and_consumes_p2id(
     let min_requested_asset = FungibleAsset::new(eth_faucet.id(), 25)?;
     let is_partial = fill_amount < u64::from(min_requested_asset.amount());
 
-    let mut rng = RandomCoin::new(Word::default());
-    let serial_number = rng.draw_word();
+    let mut rng = EidosRandomCoin::new(Word::default());
+    let serial_number = rng.random();
     let payback_storage = P2idNoteStorage::new(alice.id());
-    let payback_serial = rng.draw_word();
+    let payback_serial = rng.random();
     let payback_recipient = P2idNoteRecipient::new(payback_storage, payback_serial);
     let payback = match payback_note_type {
         NoteType::Private => PswapPayback::private(payback_recipient, NoteTag::new(0)),
@@ -1295,7 +1271,7 @@ fn build_private_pswap_note(
     requested: FungibleAsset,
 ) -> anyhow::Result<(PswapNote, Note, P2idNoteRecipient)> {
     let recipient =
-        P2idNoteRecipient::new(P2idNoteStorage::new(target), builder.rng_mut().draw_word());
+        P2idNoteRecipient::new(P2idNoteStorage::new(target), builder.rng_mut().random());
     let (pswap, note) = build_pswap_note(
         builder,
         sender,
@@ -1484,7 +1460,7 @@ async fn pswap_rejects_oversized_private_payback_tag() -> anyhow::Result<()> {
     // The before-created host event rejects the tag before the kernel's u32 assertion runs.
     assert_transaction_executor_error!(
         result,
-        matches ExecutionError::EventError { error: ref event_err, .. }
+        matches ProcessorError::Event { source: ref event_err, .. }
             if event_err.to_string().contains("failed to decode note tag into u32")
     );
     Ok(())
@@ -2613,7 +2589,7 @@ async fn pswap_creator_reconstructs_lineage_from_attachments(
         [FungibleAsset::new(eth_faucet.id(), total_fill)?.into()],
     )?;
 
-    let payback_serial = builder.rng_mut().draw_word();
+    let payback_serial = builder.rng_mut().random();
     let payback_storage = P2idNoteStorage::new(alice.id());
     let payback_recipient = P2idNoteRecipient::new(payback_storage, payback_serial);
     let payback = match payback_type {
