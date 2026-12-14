@@ -58,8 +58,7 @@ pub struct ProvenTransaction {
     /// A STARK proof that attests to the correct execution of the transaction.
     proof: ExecutionProof,
 
-    /// The complete logs emitted by the transaction. Logs are public regardless of the native
-    /// account's type.
+    /// The complete logs emitted by the transaction.
     logs: TransactionLogs,
 
     /// The procedures the transaction adds to the code tree and the procedures it depends on.
