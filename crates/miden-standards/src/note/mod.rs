@@ -244,11 +244,12 @@ impl StandardNote {
         match self {
             Self::P2ID => NumStorageItems::Exact(P2idNote::NUM_STORAGE_ITEMS),
             Self::P2IDE => NumStorageItems::Exact(P2ideNote::NUM_STORAGE_ITEMS),
-            Self::SWAP => NumStorageItems::Exact(SwapNote::NUM_STORAGE_ITEMS),
+            Self::SWAP => SwapNote::NUM_STORAGE_ITEMS,
             Self::PSWAP => NumStorageItems::AnyOf(&[
                 NumStorageItems::Exact(PswapNoteStorage::PRIVATE_NUM_STORAGE_ITEMS),
                 NumStorageItems::Exact(PswapNoteStorage::PUBLIC_NUM_STORAGE_ITEMS),
             ]),
+            Self::ESCROW => NumStorageItems::Exact(EscrowNote::NUM_STORAGE_ITEMS),
             Self::MINT => MintNote::NUM_STORAGE_ITEMS,
             Self::MINT_ON_PAYMENT => NumStorageItems::Exact(MintOnPaymentNote::NUM_STORAGE_ITEMS),
             Self::BURN => NumStorageItems::Exact(BurnNote::NUM_STORAGE_ITEMS),
