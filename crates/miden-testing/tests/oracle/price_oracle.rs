@@ -4,7 +4,7 @@
 //! MAST root. The pricing behind it is supplied by test-only rate providers, because the point
 //! under test is the interface and its dispatch, not any particular way of deriving a rate.
 
-use miden_processor::ExecutionError;
+use miden_processor::ProcessorError;
 use miden_processor::operation::OperationError;
 use miden_protocol::Word;
 use miden_protocol::account::component::{AccountComponentCode, AccountComponentMetadata};
@@ -404,10 +404,8 @@ async fn a_last_updated_past_the_u32_range_is_rejected() -> anyhow::Result<()> {
     // variant explicitly and assert on its error code.
     assert_transaction_executor_error!(
         result,
-        matches ExecutionError::OperationError {
-            err: OperationError::U32AssertionFailed { err_code, .. },
-            ..
-        } if err_code == ERR_PRICE_ORACLE_LAST_UPDATED_NOT_U32.code()
+        matches ProcessorError::Operation(OperationError::U32AssertionFailed { err_code, .. })
+            if err_code == ERR_PRICE_ORACLE_LAST_UPDATED_NOT_U32.code()
     );
 
     Ok(())

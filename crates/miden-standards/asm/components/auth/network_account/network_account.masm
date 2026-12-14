@@ -5,6 +5,7 @@
 use miden::protocol::active_account
 use miden::protocol::native_account
 use miden::protocol::tx
+use {EMPTY_CODE_PATCH_COMMITMENT} from miden::protocol::tx
 use miden::core::word
 use miden::standards::assets::fungible_asset
 use miden::standards::auth::network_account
@@ -38,6 +39,8 @@ const ERR_NETWORK_ACCOUNT_TRANSACTION_HAS_NO_EFFECT = "network account transacti
 
 const ERR_NETWORK_ACCOUNT_SPONSORED_FEES_EXCEED_COLLECTED = "the fees moved into sponsorship notes exceed the fees collected in this transaction"
 
+const ERR_NETWORK_ACCOUNT_CODE_PATCH_NOT_EMPTY = "network account transactions after deployment must not create code"
+
 # HELPER PROCEDURES
 # =================================================================================================
 
@@ -46,21 +49,16 @@ const ERR_NETWORK_ACCOUNT_SPONSORED_FEES_EXCEED_COLLECTED = "the fees moved into
 #! Consuming an input note, creating an output note, or changing the account state counts as an
 #! effect. Transaction metadata changes do not affect the account commitment and do not count.
 #!
-#! This intentionally differs from the transaction epilogue's post-authentication non-empty check.
-#! The input notes commitment is checked in the same way, but the account's current commitment is
-#! compared with its initial commitment because its delta cannot be computed before the auth
-#! procedure increments the nonce. Output notes also count here because this auth procedure may
-#! sponsor them and change the account state after this pre-fee check.
+#! This check runs before fee payment. The current account commitment is compared with its initial
+#! commitment because the account delta cannot be computed before authentication increments the
+#! nonce. Output notes also count because authentication may sponsor them after this check.
 #!
 #! Inputs:  []
 #! Outputs: []
 #!
 #! Invocation: exec
 proc assert_tx_has_effect()
-    exec.tx::get_input_notes_commitment
-    # => [INPUT_NOTES_COMMITMENT, pad(16)]
-
-    exec.word::eqz not
+    exec.tx::get_num_input_notes neq.0
     # => [has_input_notes, pad(16)]
 
     exec.tx::get_num_output_notes neq.0
@@ -79,17 +77,48 @@ proc assert_tx_has_effect()
     # => [pad(16)]
 end
 
+#! Asserts that the transaction creates no code if the account is already deployed.
+#!
+#! The host provides the code patch, so without this check a network transaction builder could
+#! make the account pay for code registration and additional witness verifications. The deployment
+#! transaction is executed locally, so it may create code.
+#!
+#! Inputs:  []
+#! Outputs: []
+#!
+#! Panics if:
+#! - the account nonce is not zero and the code patch is not empty.
+#!
+#! Invocation: exec
+proc assert_no_code_created_after_deployment()
+    exec.active_account::get_nonce neq.0
+    # => [is_deployed]
+
+    if.true
+        exec.tx::get_code_patch_commitment
+        # => [CODE_PATCH_COMMITMENT]
+
+        push.EMPTY_CODE_PATCH_COMMITMENT
+        assert_eqw.err=ERR_NETWORK_ACCOUNT_CODE_PATCH_NOT_EMPTY
+        # => []
+    end
+    # => []
+end
+
 # AUTH PROCEDURE
 # =================================================================================================
 
 #! Authenticates a transaction against an `AuthNetworkAccount` component.
 #!
-#! Enforces three invariants:
+#! Enforces four invariants:
 #! 1. The transaction script root, if any, must be present in the tx-script allowlist (a transaction
 #!    that executed no tx script is always allowed).
 #! 2. Every consumed input note must have a script root present in the note-script allowlist.
 #! 3. Before fee collection and payment, the transaction must have consumed at least one input note,
 #!    created at least one output note, or changed the account state.
+#! 4. After deployment, the transaction must not create code (see
+#!    assert_no_code_created_after_deployment). Thus, all note scripts that the account creates
+#!    must be registered before the transaction.
 #!
 #! If these checks pass, the fees prepaid by any FEE_SPONSORSHIP input notes are collected into the
 #! account's vault (see fees::collect_sponsored_fees). This requires the account to have an active
@@ -117,6 +146,7 @@ end
 #! - the transaction script root or a consumed input note's script root is not allowlisted.
 #! - before fee collection and payment, the transaction has not consumed an input note, created an
 #!   output note, or changed the account state.
+#! - the account is already deployed and the transaction creates code.
 #! - the sponsorship setting is enabled, the transaction sponsored something and the configured fee
 #!   asset is not the native fee asset, which would make the two amounts incomparable.
 #! - the sponsorship setting is enabled and the sponsored fees exceed the collected fees.
@@ -128,6 +158,9 @@ pub proc auth_network_transaction(auth_args: word)
     # => [pad(16)]
 
     exec.network_account::assert_transaction_allowed
+    # => [pad(16)]
+
+    exec.assert_no_code_created_after_deployment
     # => [pad(16)]
 
     # ---- Reject transactions whose only account effect would be fee payment ----
@@ -166,11 +199,16 @@ pub proc auth_network_transaction(auth_args: word)
     # => [num_extra_cycles, CONVERSION_INFO, collected_fee_amount, is_fee_asset_id_match,
     #     sponsor_unlimited, pad(16)]
 
-    exec.tx::get_reference_block_number movdn.5
-    # => [num_extra_cycles, CONVERSION_INFO, serial_number_block, collected_fee_amount,
+    # the fee note's serial number is derived from the reference block and the initial nonce
+    exec.active_account::get_nonce movdn.5
+    # => [num_extra_cycles, CONVERSION_INFO, initial_nonce, collected_fee_amount,
     #     is_fee_asset_id_match, sponsor_unlimited, pad(16)]
 
-    exec.fee::pay_fee
+    exec.tx::get_reference_block_number movdn.5
+    # => [num_extra_cycles, CONVERSION_INFO, serial_number_block, initial_nonce,
+    #     collected_fee_amount, is_fee_asset_id_match, sponsor_unlimited, pad(16)]
+
+    exec.fee::pay_fee drop
     # => [sponsored_fee_amount, collected_fee_amount, is_fee_asset_id_match, sponsor_unlimited, pad(16)]
 
     # ---- Reject sponsoring more than was collected when the setting is enabled ----

@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 
 use anyhow::Context;
 use assert_matches::assert_matches;
-use miden_crypto::rand::{FeltRng, RandomCoin};
-use miden_processor::{ExecutionError, Word};
+use miden_crypto::rand::EidosRandomCoin;
+use miden_processor::{ProcessorError, Word};
 use miden_protocol::Hasher;
 use miden_protocol::account::auth::AuthScheme;
 use miden_protocol::account::component::AccountComponentMetadata;
@@ -50,6 +50,7 @@ use miden_protocol::errors::tx_kernel::{
     ERR_ACCOUNT_UNKNOWN_STORAGE_SLOT_NAME,
     ERR_ACCOUNT_UPGRADE_CODE_ALREADY_SET,
     ERR_ACCOUNT_UPGRADE_NOT_ALLOWED_FOR_NEW_ACCOUNT,
+    ERR_ACCOUNT_UPGRADE_NOT_ALLOWED_IN_AUTH_PROCEDURE,
     ERR_ACCOUNT_UPGRADE_STORAGE_UPGRADES_UNSUPPORTED,
 };
 use miden_protocol::field::PrimeField64;
@@ -67,6 +68,8 @@ use miden_protocol::testing::add_component::AddComponent;
 use miden_protocol::testing::storage::{MOCK_MAP_SLOT, MOCK_VALUE_SLOT0, MOCK_VALUE_SLOT1};
 use miden_protocol::transaction::memory::{
     CODE_UPGRADE_COMMITMENT_PTR,
+    NATIVE_ACCT_STORAGE_COMMITMENT_DIRTY_FLAG_PTR,
+    NATIVE_NUM_ACCT_STORAGE_SLOTS_PTR,
     STORAGE_UPGRADE_COMMITMENT_PTR,
 };
 use miden_protocol::transaction::{RawOutputNote, TransactionKernel, TransactionScript};
@@ -76,7 +79,7 @@ use miden_standards::code_builder::CodeBuilder;
 use miden_standards::testing::account_component::{IncrNonceAuthComponent, MockAccountComponent};
 use miden_standards::testing::mock_account::MockAccountExt;
 use miden_tx::{LocalTransactionProver, TransactionKernelError};
-use rand::random;
+use rand::{RngExt, random};
 
 use super::{Felt, StackInputs, ZERO};
 use crate::executor::CodeExecutor;
@@ -266,7 +269,7 @@ async fn native_account_commitment_from_tx_script_is_rejected(
 
     assert_transaction_executor_error!(
         result,
-        matches ExecutionError::EventError { error: ref event_err, .. }
+        matches ProcessorError::Event { source: ref event_err, .. }
             if matches!(
                 event_err.downcast_ref::<TransactionKernelError>(),
                 Some(TransactionKernelError::UnknownAccountProcedure(_))
@@ -338,33 +341,14 @@ async fn test_account_validate_id() -> anyhow::Result<()> {
             (Ok(_), Some(err)) => {
                 anyhow::bail!("expected error {err} but validation was successful")
             },
-            (
-                Err(ExecutionError::OperationError {
-                    err:
-                        miden_processor::operation::OperationError::FailedAssertion {
-                            err_code,
-                            err_msg,
-                        },
-                    ..
-                }),
-                Some(err),
-            ) => {
-                if err_code != err.code() {
-                    anyhow::bail!(
-                        "actual error \"{}\" (code: {err_code}) did not match expected error {err}",
-                        err_msg.as_ref().map(AsRef::as_ref).unwrap_or("<no message>")
-                    );
+            (Err(actual), Some(err)) => {
+                if !err.matches_execution_error(&actual) {
+                    anyhow::bail!("actual error {actual} did not match expected error {err}");
                 }
             },
             (Err(err), None) => {
                 return Err(anyhow::anyhow!(
                     "validation is supposed to succeed but error occurred: {}",
-                    PrintDiagnostic::new(&err)
-                ));
-            },
-            (Err(err), Some(_)) => {
-                return Err(anyhow::anyhow!(
-                    "unexpected different error than expected: {}",
                     PrintDiagnostic::new(&err)
                 ));
             },
@@ -423,33 +407,14 @@ async fn test_account_validate_structure_ignores_version() -> anyhow::Result<()>
             (Ok(_), Some(err)) => {
                 anyhow::bail!("expected error {err} but validation was successful")
             },
-            (
-                Err(ExecutionError::OperationError {
-                    err:
-                        miden_processor::operation::OperationError::FailedAssertion {
-                            err_code,
-                            err_msg,
-                        },
-                    ..
-                }),
-                Some(err),
-            ) => {
-                if err_code != err.code() {
-                    anyhow::bail!(
-                        "actual error \"{}\" (code: {err_code}) did not match expected error {err}",
-                        err_msg.as_ref().map(AsRef::as_ref).unwrap_or("<no message>")
-                    );
+            (Err(actual), Some(err)) => {
+                if !err.matches_execution_error(&actual) {
+                    anyhow::bail!("actual error {actual} did not match expected error {err}");
                 }
             },
             (Err(err), None) => {
                 return Err(anyhow::anyhow!(
                     "validation is supposed to succeed but error occurred: {}",
-                    PrintDiagnostic::new(&err)
-                ));
-            },
-            (Err(err), Some(_)) => {
-                return Err(anyhow::anyhow!(
-                    "unexpected different error than expected: {}",
                     PrintDiagnostic::new(&err)
                 ));
             },
@@ -727,6 +692,33 @@ async fn validate_storage_rejects_unsupported_slot_type() -> anyhow::Result<()> 
     Ok(())
 }
 
+#[tokio::test]
+async fn recompute_storage_commitment_handles_empty_storage() -> anyhow::Result<()> {
+    let mock_tx = TestTransactionBuilder::with_existing_mock_account().build()?;
+    let expected_commitment = AccountStorage::new(Vec::new())?.to_commitment();
+    let code = format!(
+        "
+        use miden::tx_kernel_core::account
+        use miden::tx_kernel_core::prologue
+
+        begin
+            exec.prologue::prepare_transaction
+
+            push.1 push.{NATIVE_ACCT_STORAGE_COMMITMENT_DIRTY_FLAG_PTR} mem_store
+            push.0 push.{NATIVE_NUM_ACCT_STORAGE_SLOTS_PTR} mem_store
+
+            exec.account::compute_storage_commitment
+            push.{expected_commitment}
+            assert_eqw.err=\"empty storage must have the canonical commitment\"
+        end
+        "
+    );
+
+    mock_tx.execute_code(&code).await?;
+
+    Ok(())
+}
+
 /// Tests that accessing an unknown slot fails with the expected error message.
 ///
 /// This tests both accounts with empty storage and non-empty storage.
@@ -737,9 +729,8 @@ async fn test_account_get_item_fails_on_unknown_slot() -> anyhow::Result<()> {
     let account_empty_storage = builder.add_existing_mock_account(Auth::IncrNonce)?;
     assert_eq!(account_empty_storage.storage().num_slots(), 0);
 
-    let account_non_empty_storage = builder.add_existing_mock_account(Auth::BasicAuth {
-        auth_scheme: AuthScheme::Falcon512Poseidon2,
-    })?;
+    let account_non_empty_storage = builder
+        .add_existing_mock_account(Auth::BasicAuth { auth_scheme: AuthScheme::Falcon512Eidos })?;
     assert_eq!(account_non_empty_storage.storage().num_slots(), 2);
 
     let chain = builder.build()?;
@@ -840,9 +831,9 @@ async fn test_is_slot_id_lt() -> anyhow::Result<()> {
 
 /// Returns the requested number of distinct procedure roots sorted in ascending order.
 fn sorted_procedure_roots(num_procedures: usize) -> Vec<AccountProcedureRoot> {
-    let mut rng = RandomCoin::new([num_procedures as u32, 0, 0, 0].into());
+    let mut rng = EidosRandomCoin::new([num_procedures as u32, 0, 0, 0].into());
     let mut roots = (0..num_procedures as u32)
-        .map(|_| AccountProcedureRoot::from_raw(rng.draw_word()))
+        .map(|_| AccountProcedureRoot::from_raw(rng.random()))
         .collect::<Vec<_>>();
     roots.sort_unstable();
 
@@ -1287,12 +1278,13 @@ async fn test_account_upgrade_replaces_code(#[case] is_upgrade: bool) -> anyhow:
     );
     let tx_script = CodeBuilder::with_mock_packages().compile_tx_script(tx_script)?;
 
-    let executed_tx = TestTransactionBuilder::new(account.clone())
+    let provable_tx = TestTransactionBuilder::new(account.clone())
         .tx_script(tx_script)
         .account_code_upgrade(AccountCodeUpgrade::new(upgraded_code))
         .build()?
-        .execute()
+        .execute_provable()
         .await?;
+    let executed_tx = provable_tx.executed_transaction();
 
     assert_eq!(executed_tx.final_account().code_commitment(), expected_code.commitment());
     assert_eq!(
@@ -1304,8 +1296,8 @@ async fn test_account_upgrade_replaces_code(#[case] is_upgrade: bool) -> anyhow:
     expected_account.apply_patch(executed_tx.account_patch())?;
     assert_eq!(expected_account.to_commitment(), executed_tx.final_account().to_commitment());
 
-    // Check account upgrades work under the prover's re-execution.
-    LocalTransactionProver::default().prove(executed_tx)?;
+    // Check account upgrades can be proven.
+    LocalTransactionProver::default().prove(provable_tx)?;
 
     Ok(())
 }
@@ -1315,9 +1307,8 @@ async fn test_account_upgrade_replaces_code(#[case] is_upgrade: bool) -> anyhow:
 #[tokio::test]
 async fn test_account_upgrade_with_signature_auth() -> anyhow::Result<()> {
     let mut builder = MockChain::builder();
-    let account = builder.add_existing_mock_account(Auth::BasicAuth {
-        auth_scheme: AuthScheme::Falcon512Poseidon2,
-    })?;
+    let account = builder
+        .add_existing_mock_account(Auth::BasicAuth { auth_scheme: AuthScheme::Falcon512Eidos })?;
     let mock_chain = builder.build()?;
 
     let upgraded_code = upgraded_mock_account_code()?;
@@ -1385,6 +1376,46 @@ async fn test_account_upgrade_rejects_new_account() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Tests that the authentication procedure cannot upgrade the account, since the upgrade must be
+/// known before the epilogue for the creation of the code patch.
+#[tokio::test]
+async fn test_account_upgrade_rejects_upgrade_in_auth_procedure() -> anyhow::Result<()> {
+    // The new code commitment is passed as the auth args, since the new code contains this
+    // component and so the component code cannot contain the commitment.
+    let auth_source = "
+        use miden::protocol::native_account
+
+        @auth_script
+        pub proc auth_upgrade
+            # => [AUTH_ARGS, pad(12)]
+            exec.native_account::upgrade
+            # => [pad(16)]
+        end
+    ";
+    let auth_code =
+        CodeBuilder::default().compile_component_code("test::upgrade_auth", auth_source)?;
+    let auth_component = AccountComponent::new(
+        auth_code,
+        vec![],
+        AccountComponentMetadata::mock("test::upgrade_auth"),
+    )?;
+    let account = AccountBuilder::new([7; 32])
+        .with_component(auth_component.clone())
+        .with_component(MockAccountComponent::with_empty_slots())
+        .build_existing()?;
+
+    let upgraded_code_commitment = Word::from([1, 2, 3, 4u32]);
+    let result = TestTransactionBuilder::new(account.clone())
+        .auth_args(upgraded_code_commitment)
+        .build()?
+        .execute()
+        .await;
+
+    assert_transaction_executor_error!(result, ERR_ACCOUNT_UPGRADE_NOT_ALLOWED_IN_AUTH_PROCEDURE);
+
+    Ok(())
+}
+
 /// Tests that the host rejects an upgrade to code that the advice map does not provide.
 #[tokio::test]
 async fn test_account_upgrade_rejects_missing_code() -> anyhow::Result<()> {
@@ -1398,7 +1429,7 @@ async fn test_account_upgrade_rejects_missing_code() -> anyhow::Result<()> {
 
     assert_transaction_executor_error!(
         result,
-        matches ExecutionError::EventError { error: ref event_err, .. }
+        matches ProcessorError::Event { source: ref event_err, .. }
             if matches!(
                 event_err.downcast_ref::<TransactionKernelError>(),
                 Some(TransactionKernelError::AccountCodeUpgradeMissing(new_code_commitment))
@@ -1426,7 +1457,7 @@ async fn test_account_upgrade_rejects_invalid_code() -> anyhow::Result<()> {
 
     assert_transaction_executor_error!(
         result,
-        matches ExecutionError::EventError { error: ref event_err, .. }
+        matches ProcessorError::Event { source: ref event_err, .. }
             if matches!(
                 event_err.downcast_ref::<TransactionKernelError>(),
                 Some(TransactionKernelError::AccountCodeUpgradeInvalid { new_code_commitment, .. })
@@ -1459,7 +1490,7 @@ async fn test_account_upgrade_rejects_code_not_matching_commitment() -> anyhow::
 
     assert_transaction_executor_error!(
         result,
-        matches ExecutionError::EventError { error: ref event_err, .. }
+        matches ProcessorError::Event { source: ref event_err, .. }
             if matches!(
                 event_err.downcast_ref::<TransactionKernelError>(),
                 Some(TransactionKernelError::AccountCodeUpgradeCommitmentMismatch {
@@ -1599,7 +1630,7 @@ async fn test_native_account_upgrade_from_tx_script_is_rejected() -> anyhow::Res
     // while resolving the caller's procedure index.
     assert_transaction_executor_error!(
         execution_result,
-        matches ExecutionError::EventError { error: ref event_err, .. }
+        matches ProcessorError::Event { source: ref event_err, .. }
             if matches!(
                 event_err.downcast_ref::<TransactionKernelError>(),
                 Some(TransactionKernelError::UnknownAccountProcedure(_))
@@ -1723,11 +1754,12 @@ async fn prove_account_creation_with_non_empty_storage() -> anyhow::Result<()> {
         ]))
         .build()?;
 
-    let tx = TestTransactionBuilder::new(account)
+    let provable_tx = TestTransactionBuilder::new(account)
         .build()?
-        .execute()
+        .execute_provable()
         .await
         .context("failed to execute account-creating transaction")?;
+    let tx = provable_tx.executed_transaction().clone();
 
     assert_eq!(
         tx.account_patch().final_nonce(),
@@ -1758,7 +1790,7 @@ async fn prove_account_creation_with_non_empty_storage() -> anyhow::Result<()> {
     assert!(tx.account_patch().vault().is_empty());
     assert_eq!(tx.final_account().nonce(), Felt::ONE);
 
-    let proven_tx = LocalTransactionProver::default().prove(tx.clone())?;
+    let proven_tx = LocalTransactionProver::default().prove(provable_tx)?;
 
     // The patch should be present on the proven tx.
     let patch = proven_tx.account_update().details().unwrap_public();
@@ -1866,9 +1898,7 @@ async fn test_get_init_balance_addition() -> anyhow::Result<()> {
         FungibleAsset::new(faucet_existing_asset, 10).context("fungible_asset_0 is invalid")?,
     );
     let account = builder.add_existing_mock_account_with_assets(
-        crate::Auth::BasicAuth {
-            auth_scheme: AuthScheme::Falcon512Poseidon2,
-        },
+        crate::Auth::BasicAuth { auth_scheme: AuthScheme::Falcon512Eidos },
         [fungible_asset_for_account],
     )?;
 
@@ -2018,9 +2048,7 @@ async fn test_get_init_balance_subtraction() -> anyhow::Result<()> {
         FungibleAsset::new(faucet_existing_asset, 10).context("fungible_asset_0 is invalid")?,
     );
     let account = builder.add_existing_mock_account_with_assets(
-        crate::Auth::BasicAuth {
-            auth_scheme: AuthScheme::Falcon512Poseidon2,
-        },
+        crate::Auth::BasicAuth { auth_scheme: AuthScheme::Falcon512Eidos },
         [fungible_asset_for_account],
     )?;
 
@@ -2046,12 +2074,9 @@ async fn test_get_init_balance_subtraction() -> anyhow::Result<()> {
         @transaction_script
         pub proc main
             # create random note and move the asset into it
-            exec.util::create_default_note
-            # => [note_idx]
-
             push.{REMOVED_ASSET_VALUE}
             push.{REMOVED_ASSET_ID}
-            exec.util::move_asset_to_note
+            exec.util::create_default_note_with_moved_asset
             # => []
 
             # get the current asset balance
@@ -2113,9 +2138,7 @@ async fn test_get_init_asset() -> anyhow::Result<()> {
         FungibleAsset::new(faucet_existing_asset, 10).context("fungible_asset_0 is invalid")?,
     );
     let account = builder.add_existing_mock_account_with_assets(
-        crate::Auth::BasicAuth {
-            auth_scheme: AuthScheme::Falcon512Poseidon2,
-        },
+        crate::Auth::BasicAuth { auth_scheme: AuthScheme::Falcon512Eidos },
         [fungible_asset_for_account],
     )?;
 
@@ -2144,12 +2167,9 @@ async fn test_get_init_asset() -> anyhow::Result<()> {
         @transaction_script
         pub proc main
             # create default note and move the asset into it
-            exec.util::create_default_note
-            # => [note_idx]
-
             push.{REMOVED_ASSET_VALUE}
             push.{ASSET_ID}
-            exec.util::move_asset_to_note
+            exec.util::create_default_note_with_moved_asset
             # => []
 
             # get the current asset
@@ -2460,8 +2480,32 @@ async fn incrementing_nonce_twice_fails() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `has_procedure` finds the auth procedure at index 0 and the sorted procedures after it, and
+/// rejects absent roots that sort before, after and in between the sorted procedures.
+///
+/// `select_root` receives the account's procedure roots, auth procedure first and the rest sorted.
+#[rstest::rstest]
+#[case::auth_procedure(|roots: &[Word]| roots[0], true)]
+#[case::first_sorted_procedure(|roots: &[Word]| roots[1], true)]
+#[case::last_sorted_procedure(|roots: &[Word]| roots[roots.len() - 1], true)]
+#[case::absent_root_smaller_than_all(|_: &[Word]| Word::empty(), false)]
+#[case::absent_root_larger_than_all(|_: &[Word]| Word::from([-Felt::ONE; 4]), false)]
+#[case::absent_root_between_sorted_procedures(
+    |roots: &[Word]| {
+        // the least significant element has the least weight in the sort order, so incrementing it
+        // places the root right after the first sorted procedure
+        let mut root = roots[1];
+        root[0] += Felt::ONE;
+        assert!(roots[1] < root && root < roots[2], "root must sort between two procedures");
+        root
+    },
+    false
+)]
 #[tokio::test]
-async fn test_has_procedure() -> anyhow::Result<()> {
+async fn test_has_procedure(
+    #[case] select_root: fn(&[Word]) -> Word,
+    #[case] expected_available: bool,
+) -> anyhow::Result<()> {
     // Create a standard account using the mock component
     let mock_component = MockAccountComponent::with_slots(AccountStorage::mock_storage_slots());
     let account = AccountBuilder::new(rand::random())
@@ -2470,34 +2514,31 @@ async fn test_has_procedure() -> anyhow::Result<()> {
         .build_existing()
         .unwrap();
 
-    let tx_script_code = r#"
+    let roots: Vec<Word> =
+        account.code().procedures().iter().map(|root| *root.mast_root()).collect();
+    let root = select_root(&roots);
+    assert_eq!(roots.contains(&root), expected_available, "test root does not match the case");
+
+    let tx_script_code = format!(
+        r#"
         use miden::core::sys
         use mock::account as mock_account
 
         @transaction_script
         pub proc main
-            # check that get_item procedure is available on the mock account
-            procref.mock_account::get_item
-            # => [GET_ITEM_ROOT]
+            push.{root}
+            # => [PROC_ROOT]
 
             call.mock_account::has_procedure
             # => [is_procedure_available, pad(15)]
 
-            # assert that the get_item is exposed
-            assert.err="get_item procedure should be exposed by the mock account"
-
-            # get some random word and assert that it is not exposed
-            push.5.3.15.686
-
-            call.mock_account::has_procedure
-            # => [is_procedure_available, pad(15)]
-
-            # assert that the procedure with some random root is not exposed
-            assertz.err="procedure with some random root should not be exposed by the mock account"
+            eq.{expected_available} assert.err="procedure should be reported as expected"
 
             exec.sys::truncate_stack
         end
-        "#;
+        "#,
+        expected_available = u8::from(expected_available),
+    );
 
     // Compile the transaction script using the testing assembler with mock account
     let tx_script = CodeBuilder::with_mock_packages()

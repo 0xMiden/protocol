@@ -1,13 +1,16 @@
 //! Loader for the ONE canonical golden-vector artifact
-//! (`tests/vectors/xreserve-encoding-vectors.json`). Both the Rust unit tests and the
+//! (`test-vectors/xreserve-encoding-vectors.json`). Both the Rust unit tests and the
 //! MASM execution tests load the same file by reference through this module.
 
+use alloc::string::String;
+use alloc::vec::Vec;
 use std::sync::OnceLock;
 
 use miden_protocol::account::AccountId;
 use miden_protocol::asset::AssetAmount;
 use miden_protocol::crypto::dsa::ecdsa_k256_keccak::PublicKey;
 use miden_protocol::crypto::utils::Deserializable;
+use miden_protocol::utils::FeltSliceExt;
 use miden_protocol::{Felt, Word};
 use miden_standards::interop::eth::EthAmount;
 use serde::Deserialize;
@@ -436,9 +439,9 @@ impl BnVector {
     /// The words under test (accept: golden layout; reject: malformed words).
     pub fn items_words(&self) -> Vec<Word> {
         let felts: Vec<Felt> = self.items.iter().map(|s| felt_from_hex(s)).collect();
-        let (words, remainder) = felts.as_chunks::<{ Word::NUM_ELEMENTS }>();
-        assert!(remainder.is_empty(), "{}: items are a whole number of words", self.id);
-        words.iter().map(|chunk| Word::new(*chunk)).collect()
+        felts
+            .to_words()
+            .unwrap_or_else(|| panic!("{}: items are a whole number of words", self.id))
     }
 
     /// Reconstructs the semantic `XReserveBurnItems` from an accept vector's inputs.
@@ -455,6 +458,8 @@ impl BnVector {
 
 #[cfg(test)]
 mod tests {
+    use alloc::collections::BTreeSet;
+
     use super::*;
 
     /// The artifact parses, every family has its pinned row count, every id is unique across the
@@ -491,7 +496,7 @@ mod tests {
             .chain(v.families.att.iter().map(|e| e.id.as_str()))
             .chain(v.families.bn.iter().map(|e| e.id.as_str()))
             .chain(v.families.mi.iter().map(|e| e.id.as_str()));
-        let mut seen = std::collections::BTreeSet::new();
+        let mut seen = BTreeSet::new();
         for id in ids {
             assert!(seen.insert(id), "{id}: duplicate vector id");
         }

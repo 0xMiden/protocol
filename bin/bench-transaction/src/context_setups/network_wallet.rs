@@ -13,7 +13,6 @@ use anyhow::Result;
 use miden_protocol::Word;
 use miden_protocol::asset::{Asset, FungibleAsset, NonFungibleAsset};
 use miden_protocol::block::BlockNumber;
-use miden_protocol::crypto::rand::FeltRng;
 use miden_protocol::note::{Note, NoteTag, NoteType};
 use miden_protocol::testing::account_id::{
     ACCOUNT_ID_FEE_FAUCET,
@@ -35,6 +34,7 @@ use miden_standards::note::{
     SwapNote,
 };
 use miden_testing::{Auth, MockTransaction};
+use rand::RngExt;
 
 /// The number of assets carried by the asset-count-heavy benchmark scenarios: the per-note
 /// asset cap ([`miden_protocol::MAX_ASSETS_PER_NOTE`]).
@@ -238,7 +238,7 @@ pub fn tx_consume_pswap_note_network(
         [fill_asset.into(), super::fee_funding_asset()?],
     )?;
 
-    let payback_serial = builder.rng_mut().draw_word();
+    let payback_serial = builder.rng_mut().random();
     let payback_storage = P2idNoteStorage::new(creator_account.id());
     let payback = match payback_note_type {
         NoteType::Private => PswapPayback::private(
@@ -256,7 +256,7 @@ pub fn tx_consume_pswap_note_network(
     let pswap = PswapNote::builder()
         .sender(creator_account.id())
         .storage(storage)
-        .serial_number(builder.rng_mut().draw_word())
+        .serial_number(builder.rng_mut().random())
         .note_type(NoteType::Public)
         .offered_asset(offered_asset)
         .build()?;

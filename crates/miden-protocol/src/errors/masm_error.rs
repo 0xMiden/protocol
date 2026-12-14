@@ -1,8 +1,8 @@
 use alloc::borrow::Cow;
 use core::fmt::Display;
 
-use miden_processor::ExecutionError;
 use miden_processor::operation::OperationError;
+use miden_processor::{ExecutionError, ProcessorError};
 
 use crate::Felt;
 
@@ -40,10 +40,8 @@ impl MasmError {
     /// If the actual error carries an `err_msg`, it must also equal this error's
     /// [message](Self::message); an absent `err_msg` is accepted.
     pub fn matches_execution_error(&self, error: &ExecutionError) -> bool {
-        let ExecutionError::OperationError {
-            err: OperationError::FailedAssertion { err_code, err_msg },
-            ..
-        } = error
+        let ProcessorError::Operation(OperationError::FailedAssertion { err_code, err_msg }) =
+            error.kind()
         else {
             return false;
         };

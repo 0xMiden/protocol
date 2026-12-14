@@ -1,11 +1,14 @@
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
-use miden_protocol::account::AccountProcedureRoot;
+use miden_protocol::account::{AccountComponentCode, AccountProcedureRoot};
+use miden_protocol::utils::sync::LazyLock;
 
+use crate::account::ComponentPackage;
 use crate::account::access::{Authority, Ownable2Step, RoleBasedAccessControl};
 use crate::account::auth::{
     AuthGuardedMultisig,
+    AuthHotColdGuardian,
     AuthMultisig,
     AuthMultisigSmart,
     AuthNetworkAccount,
@@ -37,6 +40,7 @@ pub enum StandardAccountComponent {
     AuthMultisig,
     AuthMultisigSmart,
     AuthGuardedMultisig,
+    AuthHotColdGuardian,
     AuthNoAuth,
     AuthNetworkAccount,
     AuthTxFeeCollector,
@@ -59,6 +63,7 @@ impl StandardAccountComponent {
             Self::AuthMultisig => AuthMultisig::code(),
             Self::AuthMultisigSmart => AuthMultisigSmart::code(),
             Self::AuthGuardedMultisig => AuthGuardedMultisig::code(),
+            Self::AuthHotColdGuardian => AuthHotColdGuardian::code(),
             Self::AuthNoAuth => NoAuth::code(),
             Self::AuthNetworkAccount => AuthNetworkAccount::code(),
             Self::AuthTxFeeCollector => AuthTxFeeCollector::code(),
@@ -120,6 +125,9 @@ impl StandardAccountComponent {
                 Self::AuthGuardedMultisig => {
                     component_interface_vec.push(AccountComponentInterface::AuthGuardedMultisig)
                 },
+                Self::AuthHotColdGuardian => {
+                    component_interface_vec.push(AccountComponentInterface::AuthHotColdGuardian)
+                },
                 Self::AuthNoAuth => {
                     component_interface_vec.push(AccountComponentInterface::AuthNoAuth)
                 },
@@ -151,10 +159,52 @@ impl StandardAccountComponent {
         Self::Ownable2Step.extract_component(procedures_set, component_interface_vec);
         Self::AuthSingleSig.extract_component(procedures_set, component_interface_vec);
         Self::AuthGuardedMultisig.extract_component(procedures_set, component_interface_vec);
+        Self::AuthHotColdGuardian.extract_component(procedures_set, component_interface_vec);
         Self::AuthMultisig.extract_component(procedures_set, component_interface_vec);
         Self::AuthMultisigSmart.extract_component(procedures_set, component_interface_vec);
         Self::AuthNoAuth.extract_component(procedures_set, component_interface_vec);
         Self::AuthNetworkAccount.extract_component(procedures_set, component_interface_vec);
         Self::AuthTxFeeCollector.extract_component(procedures_set, component_interface_vec);
+    }
+}
+
+// ALL STANDARD COMPONENTS
+// ================================================================================================
+
+include!(concat!(env!("OUT_DIR"), "/component_packages.rs"));
+
+static STANDARD_COMPONENT_CODES: LazyLock<Vec<AccountComponentCode>> = LazyLock::new(|| {
+    COMPONENT_PACKAGES
+        .iter()
+        .map(|bytes| ComponentPackage::from_package_bytes(bytes).code)
+        .collect()
+});
+
+impl StandardAccountComponent {
+    /// Returns the [`AccountComponentCode`] of every account component shipped by this crate,
+    /// including those without a variant in this enum.
+    ///
+    /// The build script generates the underlying list from the components it compiles, so a new
+    /// component is included without being listed here.
+    pub fn all_codes() -> &'static [AccountComponentCode] {
+        &STANDARD_COMPONENT_CODES
+    }
+}
+
+// TESTS
+// ================================================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The generated list holds the same code as the component types expose.
+    #[test]
+    fn all_codes_contain_component_code() {
+        let codes = StandardAccountComponent::all_codes();
+
+        for code in [BasicWallet::code(), AuthSingleSig::code(), FungibleFaucet::code()] {
+            assert!(codes.contains(code));
+        }
     }
 }

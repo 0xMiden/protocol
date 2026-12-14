@@ -1,8 +1,9 @@
 //! Domain construction for decoded blockchain messages.
 use miden_protobuf::unwrap_infallible;
+use miden_protocol::block::code_tree::CodeTreeRoot;
 
 use crate::decoded::VerificationError;
-use crate::{Verify, proto};
+use crate::{Verify, VerifyWith, proto};
 
 #[cfg(test)]
 mod tests;
@@ -68,6 +69,7 @@ impl crate::BuildUnchecked for BlockHeader {
             self.chain_commitment,
             self.account_root,
             self.nullifier_root,
+            CodeTreeRoot::from_raw(self.code_tree_root),
             self.note_root,
             self.tx_commitment,
             self.validator_config.verify()?,
@@ -148,6 +150,28 @@ impl Verify for OutputNoteBatch {
     }
 }
 
+pub use proto::blockchain::DecodedBatchTransactions as BatchTransactions;
+
+/// Trusts transaction ordering and unchecked input-note commitments, like [`BlockBody`].
+impl crate::BuildUnchecked for BatchTransactions {
+    type Output = miden_protocol::transaction::OrderedTransactionHeaders;
+    type Error = VerificationError;
+    fn build_unchecked(self) -> Result<Self::Output, Self::Error> {
+        let transactions = self.transactions.build_unchecked()?;
+        Ok(Self::Output::new_unchecked(transactions))
+    }
+}
+
+pub use proto::blockchain::DecodedBlockCodePatch as BlockCodePatch;
+
+impl Verify for BlockCodePatch {
+    type Verified = miden_protocol::block::BlockCodePatch;
+    type Error = VerificationError;
+    fn verify(self) -> Result<Self::Verified, Self::Error> {
+        Ok(Self::Verified::new(alloc::sync::Arc::new(self.mast.verify()?))?)
+    }
+}
+
 pub use proto::blockchain::DecodedBlockBody as BlockBody;
 
 /// Checks body invariants, but trusts transaction ordering and unchecked input-note commitments.
@@ -159,12 +183,28 @@ impl crate::BuildUnchecked for BlockBody {
         let notes = self.output_note_batches.verify()?;
         let nullifiers = self.created_nullifiers.map(miden_protocol::note::Nullifier::from_raw);
         let transactions = self.transactions.build_unchecked()?;
+        let public_logs = VerifyWith::verify_with(self.public_logs, transactions.as_slice())?;
         Ok(Self::Output::new(
             updates,
             notes,
             nullifiers,
-            miden_protocol::transaction::OrderedTransactionHeaders::new_unchecked(transactions),
+            transactions,
+            public_logs,
+            self.code_patch.verify()?,
         )?)
+    }
+}
+
+pub use proto::blockchain::DecodedValidatorSignature as ValidatorSignature;
+
+/// Returns the signature and the key it is attributed to; authenticity is not established here.
+impl Verify for ValidatorSignature {
+    type Verified = miden_protocol::block::ValidatorSignature;
+    type Error = core::convert::Infallible;
+    fn verify(self) -> Result<Self::Verified, Self::Error> {
+        let public_key = unwrap_infallible(self.public_key.verify());
+        let signature = unwrap_infallible(self.signature.verify());
+        Ok(Self::Verified::new(public_key, signature))
     }
 }
 
@@ -199,7 +239,7 @@ impl SignedBlock {
 
 /// Authenticates the block against an already-trusted parent, in addition to self-consistency.
 /// This does not re-execute transactions or validate the account/nullifier state transition.
-impl crate::VerifyWith<&miden_protocol::block::BlockHeader> for SignedBlock {
+impl VerifyWith<&miden_protocol::block::BlockHeader> for SignedBlock {
     type Verified = miden_protocol::block::SignedBlock;
     type Error = VerificationError;
     fn verify_with(

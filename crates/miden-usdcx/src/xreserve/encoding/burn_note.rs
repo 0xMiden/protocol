@@ -82,6 +82,8 @@ impl XReserveBurnItems {
 
 #[cfg(test)]
 mod tests {
+    use alloc::vec::Vec;
+
     use assert_matches::assert_matches;
     use rstest::rstest;
 

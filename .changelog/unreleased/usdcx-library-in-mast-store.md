@@ -1,0 +1,1 @@
+[BREAKING] `TransactionMastStore::new` now loads the xUSDC `UsdcxLibrary`, which replaces the `testing`-gated `XReserveLibrary`, and the xUSDC MASM package is renamed from `xreserve` to `miden-usdcx`.

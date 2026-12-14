@@ -1,5 +1,6 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
+use core::fmt;
 
 use miden_processor::ProcessorState;
 use miden_processor::advice::{AdviceMutation, AdviceProvider};
@@ -17,6 +18,7 @@ use miden_protocol::account::{
 };
 use miden_protocol::asset::{Asset, AssetId, AssetVault};
 use miden_protocol::block::account_tree::AccountIdKey;
+use miden_protocol::code::ProcedureRoot;
 use miden_protocol::note::{
     NoteAttachment,
     NoteAttachmentContent,
@@ -24,7 +26,7 @@ use miden_protocol::note::{
     NoteId,
     NoteRecipient,
     NoteScript,
-    NoteStorage,
+    NoteScriptRoot,
     NoteTag,
     NoteType,
     PartialNoteMetadata,
@@ -37,8 +39,10 @@ use miden_protocol::transaction::{
     TransactionLogs,
     TransactionSummary,
 };
+use miden_protocol::utils::FeltSliceExt;
 use miden_protocol::vm::EventId;
-use miden_protocol::{Felt, WORD_SIZE, Word};
+use miden_protocol::{Felt, Word};
+use miden_standards::note::StandardNote;
 
 use crate::host::{TransactionBaseHost, TransactionKernelProcess};
 use crate::{LinkMap, TransactionKernelError};
@@ -89,6 +93,10 @@ pub(crate) enum TransactionEvent {
         delta: AssetDelta,
     },
 
+    AccountPushPatchCommitmentBodyBlockCount,
+
+    AccountPushDeltaCommitmentBodyBlockCount,
+
     AccountStorageAfterSetItem {
         slot_name: StorageSlotName,
         new_value: Word,
@@ -114,7 +122,7 @@ pub(crate) enum TransactionEvent {
     /// The data necessary to request an asset witness from the data store.
     AccountVaultBeforeAssetAccess {
         /// The account ID for whose vault a witness is requested.
-        active_account_id: AccountId,
+        account_id: AccountId,
         /// The vault root identifying the asset vault from which a witness is requested.
         vault_root: Word,
         /// The asset for which a witness is requested.
@@ -142,7 +150,7 @@ pub(crate) enum TransactionEvent {
         note_idx: usize,
         /// The note metadata extracted from the stack.
         metadata: PartialNoteMetadata,
-        /// The recipient data extracted from the advice inputs.
+        /// The recipient data extracted from the advice inputs and the expected output notes.
         recipient_data: RecipientData,
     },
 
@@ -160,6 +168,16 @@ pub(crate) enum TransactionEvent {
         attachment: NoteAttachment,
     },
 
+    /// The kernel requests the procedure roots of the code patch.
+    CodePatchBeforeLoaded,
+
+    /// The kernel requests the code witness of a top-level procedure root that the code patch
+    /// does not create.
+    CodePatchBeforeWitnessVerified {
+        /// The top-level procedure root.
+        procedure_root: ProcedureRoot,
+    },
+
     /// A lookup that resolves an input note ID to its index through the advice provider.
     InputNoteIndexLookup {
         note_id: NoteId,
@@ -174,6 +192,8 @@ pub(crate) enum TransactionEvent {
     Unauthorized {
         tx_summary: TransactionSummary,
     },
+
+    IesEcgfp5EidosSeal(IesSealRequest),
 
     LinkMapSet {
         advice_mutation: Vec<AdviceMutation>,
@@ -256,8 +276,15 @@ impl TransactionEvent {
                     }
                 })?;
                 let current_vault_root = process.get_vault_root(vault_root_ptr)?;
+                let account_id = process.get_active_account_id()?;
 
-                on_account_vault_asset_accessed(base_host, process, asset_id, current_vault_root)?
+                on_account_vault_asset_accessed(
+                    base_host,
+                    process,
+                    account_id,
+                    asset_id,
+                    current_vault_root,
+                )?
             },
             TransactionEventId::AccountVaultAfterRemoveAsset
             | TransactionEventId::AccountVaultAfterAddAsset => {
@@ -319,6 +346,12 @@ impl TransactionEvent {
                     delta: AssetDelta::new(delta_op, asset),
                 }
             }),
+            TransactionEventId::AccountPushPatchCommitmentBodyBlockCount => {
+                Some(TransactionEvent::AccountPushPatchCommitmentBodyBlockCount)
+            },
+            TransactionEventId::AccountPushDeltaCommitmentBodyBlockCount => {
+                Some(TransactionEvent::AccountPushDeltaCommitmentBodyBlockCount)
+            },
             TransactionEventId::AccountVaultBeforeGetAsset => {
                 // Expected stack state:
                 // [event, ASSET_ID, vault_root_ptr]
@@ -332,8 +365,11 @@ impl TransactionEvent {
                     }
                 })?;
                 let vault_root = process.get_vault_root(vault_root_ptr)?;
+                let account_id = process.get_vault_account_id(vault_root_ptr)?;
 
-                on_account_vault_asset_accessed(base_host, process, asset_id, vault_root)?
+                on_account_vault_asset_accessed(
+                    base_host, process, account_id, asset_id, vault_root,
+                )?
             },
 
             TransactionEventId::AccountStorageBeforeSetItem => None,
@@ -452,18 +488,19 @@ impl TransactionEvent {
                     let (note_storage, script_root, serial_num) =
                         process.read_note_recipient_info_from_adv_map(recipient_digest)?;
 
-                    let note_script = process
-                        .advice_provider()
-                        .get_mapped_values(&script_root)
-                        .map(|script_elements| {
-                            NoteScript::try_from_elements(script_elements).map_err(|source| {
-                                TransactionKernelError::MalformedNoteScript {
-                                    script_elements: script_elements.to_vec(),
-                                    source,
-                                }
-                            })
+                    let script_root = NoteScriptRoot::from_raw(script_root);
+
+                    // The script of a public note is a reference to its root, because the code
+                    // patch publishes its code. The code of a private note is not guaranteed to be
+                    // in the code registry, so it gets the full script if one is available.
+                    let note_script = if metadata.is_public() {
+                        Some(NoteScript::from_root(script_root))
+                    } else {
+                        base_host.expected_output_note_script(script_root).cloned().or_else(|| {
+                            StandardNote::from_script_root(script_root)
+                                .map(|standard_note| standard_note.script())
                         })
-                        .transpose()?;
+                    };
 
                     match note_script {
                         Some(note_script) => {
@@ -479,12 +516,7 @@ impl TransactionEvent {
 
                             RecipientData::Recipient(recipient)
                         },
-                        None => RecipientData::ScriptMissing {
-                            recipient_digest,
-                            serial_num,
-                            script_root,
-                            note_storage,
-                        },
+                        None => RecipientData::Digest(recipient_digest),
                     }
                 } else {
                     RecipientData::Digest(recipient_digest)
@@ -534,6 +566,16 @@ impl TransactionEvent {
                 Some(TransactionEvent::NoteBeforeAddAttachment { note_idx, attachment })
             },
 
+            TransactionEventId::CodePatchBeforeLoaded => {
+                Some(TransactionEvent::CodePatchBeforeLoaded)
+            },
+
+            TransactionEventId::CodePatchBeforeWitnessVerified => {
+                // Expected stack state: [event, PROC_ROOT]
+                let procedure_root = ProcedureRoot::from_raw(process.get_stack_word(1));
+                Some(TransactionEvent::CodePatchBeforeWitnessVerified { procedure_root })
+            },
+
             TransactionEventId::InputNoteIndexLookup => {
                 // Expected stack state: [event, NOTE_ID]
                 let note_id = NoteId::from_raw(process.get_stack_word(1));
@@ -575,6 +617,15 @@ impl TransactionEvent {
                 let tx_summary = extract_tx_summary(base_host, process, message)?;
 
                 Some(TransactionEvent::Unauthorized { tx_summary })
+            },
+
+            TransactionEventId::IesEcgfp5EidosSeal => {
+                // Expected stack state: [event, PLAINTEXT_DIGEST, CONTEXT_DIGEST, public_key(5)]
+                Some(TransactionEvent::IesEcgfp5EidosSeal(IesSealRequest {
+                    public_key: core::array::from_fn(|idx| process.get_stack_item(9 + idx)),
+                    plaintext_digest: process.get_stack_word(1),
+                    context_digest: process.get_stack_word(5),
+                }))
             },
 
             TransactionEventId::LinkMapSet => Some(TransactionEvent::LinkMapSet {
@@ -698,13 +749,26 @@ pub(crate) enum RecipientData {
     Digest(Word),
     /// The full [`NoteRecipient`] is available.
     Recipient(NoteRecipient),
-    /// Everything but the note script is available.
-    ScriptMissing {
-        recipient_digest: Word,
-        serial_num: Word,
-        script_root: Word,
-        note_storage: NoteStorage,
-    },
+}
+
+// IES SEAL REQUEST
+// ================================================================================================
+
+/// An IES `seal` request of `miden::protocol::ies::ecgfp5_eidos::seal`.
+pub(crate) struct IesSealRequest {
+    /// The encoding of the recipient public key.
+    pub(super) public_key: [Felt; 5],
+    /// The digest of the plaintext.
+    pub(super) plaintext_digest: Word,
+    /// The digest of the IES context.
+    pub(super) context_digest: Word,
+}
+
+/// Leaves out the digests, which let anyone who sees them check guesses of a plaintext.
+impl fmt::Debug for IesSealRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("IesSealRequest").finish_non_exhaustive()
+    }
 }
 
 /// Extracts a transaction log after the kernel has authenticated its emitter and content.
@@ -726,11 +790,10 @@ fn extract_transaction_log(
         .ok_or_else(|| TransactionKernelError::other("missing transaction log content"))?;
     // The kernel checks word alignment before emitting this event. Hash padding does not change
     // the advice map value; retain this check when decoding the host-side record as well.
-    let (words, remainder) = elements.as_chunks::<WORD_SIZE>();
-    if !remainder.is_empty() || words.len() > TransactionLog::MAX_NUM_WORDS {
-        return Err(TransactionKernelError::other("invalid transaction log content length"));
-    }
-    let content = words.iter().copied().map(Word::new).collect();
+    let content = elements
+        .to_words()
+        .filter(|words| words.len() <= TransactionLog::MAX_NUM_WORDS)
+        .ok_or_else(|| TransactionKernelError::other("invalid transaction log content length"))?;
     TransactionLog::new(emitter, topic, content)
         .map_err(|err| TransactionKernelError::other_with_source("invalid transaction log", err))
 }
@@ -742,16 +805,16 @@ fn extract_transaction_log(
 fn on_account_vault_asset_accessed<'store, STORE>(
     base_host: &TransactionBaseHost<'store, STORE>,
     process: &ProcessorState,
+    account_id: AccountId,
     asset_id: AssetId,
     vault_root: Word,
 ) -> Result<Option<TransactionEvent>, TransactionKernelError> {
     let leaf_index = Felt::try_from(asset_id.hash().to_leaf_index().position())
         .expect("expected key index to be a felt");
-    let active_account_id = process.get_active_account_id()?;
 
     // For the native account we need to explicitly request the initial vault root, while for
     // foreign accounts the current vault root is always the initial one.
-    let vault_root = if active_account_id == base_host.native_account_id() {
+    let vault_root = if account_id == base_host.native_account_id() {
         base_host.initial_account_header().vault_root()
     } else {
         vault_root
@@ -766,7 +829,7 @@ fn on_account_vault_asset_accessed<'store, STORE>(
         Ok(None)
     } else {
         Ok(Some(TransactionEvent::AccountVaultBeforeAssetAccess {
-            active_account_id,
+            account_id,
             vault_root,
             asset_id,
         }))
@@ -838,7 +901,8 @@ fn on_account_storage_map_item_accessed<'store, STORE>(
 ///         [version, metadata, user_param0, user_param1],
 ///         [user_param2, user_param3, user_param4, user_param5],
 ///         ACCOUNT_DELTA_COMMITMENT, INPUT_NOTES_COMMITMENT,
-///         OUTPUT_NOTES_COMMITMENT, BLOCK_COMMITMENT, LOGS_COMMITMENT
+///         OUTPUT_NOTES_COMMITMENT, CODE_PATCH_COMMITMENT,
+///         BLOCK_COMMITMENT, LOGS_COMMITMENT
 ///     ]
 /// }
 /// ```
@@ -863,8 +927,9 @@ fn extract_tx_summary<'store, STORE>(
     let account_delta_commitment = extract_word(commitments, 8);
     let input_notes_commitment = extract_word(commitments, 12);
     let output_notes_commitment = extract_word(commitments, 16);
-    let block_commitment = extract_word(commitments, 20);
-    let logs_commitment = extract_word(commitments, 24);
+    let code_patch_commitment = extract_word(commitments, 20);
+    let block_commitment = extract_word(commitments, 24);
+    let logs_commitment = extract_word(commitments, 28);
 
     // Validate the metadata against the kernel state so that a summary preimage carrying
     // fabricated values is rejected rather than presented to the signer.
@@ -889,6 +954,7 @@ fn extract_tx_summary<'store, STORE>(
         account_delta_commitment,
         input_notes_commitment,
         output_notes_commitment,
+        code_patch_commitment,
         metadata,
         block_commitment,
         user_params,
@@ -963,18 +1029,11 @@ fn extract_note_attachment(
         ));
     }
 
-    if !elements.len().is_multiple_of(WORD_SIZE) {
-        return Err(TransactionKernelError::other(
+    let words = elements.to_words().ok_or_else(|| {
+        TransactionKernelError::other(
             "num elements in attachment advice map value must be multiple of word size",
-        ));
-    }
-
-    let words: Vec<Word> = elements
-        .as_chunks::<WORD_SIZE>()
-        .0
-        .iter()
-        .map(|chunk| Word::from([chunk[0], chunk[1], chunk[2], chunk[3]]))
-        .collect();
+        )
+    })?;
 
     let content = NoteAttachmentContent::new(words).map_err(|source| {
         TransactionKernelError::other_with_source(

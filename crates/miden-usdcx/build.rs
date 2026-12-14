@@ -1,14 +1,14 @@
 //! Build-time assembly of the shipped xUSDC MASM.
 //!
 //! Assembles:
-//! - `asm/xreserve/` into a package,
-//! - `asm/components/` into account components,
-//! - `asm/notes/` into note scripts.
+//! - `asm/xreserve/` into the library package, including the note scripts,
+//! - `asm/components/` into account components.
 //!
 //! It also extracts the MASM error constants into `$OUT_DIR/xreserve_errors.rs`.
 
 use std::env;
 use std::path::Path;
+use std::process::Command;
 
 use miden_assembly::ProjectTargetSelector;
 use miden_assembly::diagnostics::{IntoDiagnostic, Result, WrapErr};
@@ -34,7 +34,6 @@ use miden_standards::StandardsLib;
 const ASM_DIR: &str = "asm";
 const ASM_XRESERVE_DIR: &str = "xreserve";
 const ASM_COMPONENTS_DIR: &str = "components";
-const ASM_NOTES_DIR: &str = "notes";
 const ASSETS_DIR: &str = "assets";
 
 const XRESERVE_ERRORS_RS_FILE: &str = "xreserve_errors.rs";
@@ -46,37 +45,52 @@ const XRESERVE_ERRORS_ARRAY_NAME: &str = "XRESERVE_ERRORS";
 fn main() -> Result<()> {
     // re-build when the MASM code changes
     println!("cargo::rerun-if-changed={ASM_DIR}/");
+    println!("cargo::rerun-if-env-changed=MIDEN_USDCX_MASP_DIR");
 
     let crate_dir = env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR is always set");
     let build_dir = env::var("OUT_DIR").expect("OUT_DIR is always set for build scripts");
+    let previous_out = env::var_os("MIDEN_USDCX_MASP_DIR");
+    let skip_assembly = previous_out.is_some();
+    if let Some(previous_out) = previous_out
+        && Path::new(&previous_out) != Path::new(&build_dir)
+    {
+        let assets = Path::new(&previous_out).join(ASSETS_DIR);
+        println!("cargo::rerun-if-changed={}", assets.display());
+        // Cargo tracks the copied packages. Preserve their input timestamps across builds.
+        let status = Command::new("cp")
+            .arg("-Rp")
+            .arg(&assets)
+            .arg(&build_dir)
+            .status()
+            .into_diagnostic()?;
+        assert!(status.success(), "failed to copy {}", assets.display());
+    }
 
     let source_dir = Path::new(&crate_dir).join(ASM_DIR);
     let target_dir = Path::new(&build_dir).join(ASSETS_DIR);
 
     let mut registry = build_registry()?;
 
-    // The library is assembled first and seeded into the registry: both workspaces below declare it
-    // as a dependency.
-    let xreserve_lib = assemble_project(
+    // The library is assembled first and seeded into the registry: the components workspace below
+    // declares it as a dependency.
+    let usdcx_lib = assemble_project(
         source_dir.join(ASM_XRESERVE_DIR).join(PROJECT_MANIFEST),
         ProjectTargetSelector::Library,
         &mut registry,
         &target_dir,
+        skip_assembly,
     )?;
-    registry.cache_package(xreserve_lib).into_diagnostic()?;
+    registry.cache_package(usdcx_lib).into_diagnostic()?;
 
     // Each package is written to a file named after itself (e.g. `xreserve-faucet-extension.masp`),
     // so the package name is the include path the Rust side uses.
-    for workspace_dir in [ASM_COMPONENTS_DIR, ASM_NOTES_DIR] {
-        assemble_workspace(
-            source_dir.join(workspace_dir).join(PROJECT_MANIFEST),
-            &mut registry,
-            &target_dir.join(workspace_dir),
-            |metadata| {
-                Ok(AccountComponentMetadata::from_toml(metadata).into_diagnostic()?.to_bytes())
-            },
-        )?;
-    }
+    assemble_workspace(
+        source_dir.join(ASM_COMPONENTS_DIR).join(PROJECT_MANIFEST),
+        &mut registry,
+        &target_dir.join(ASM_COMPONENTS_DIR),
+        skip_assembly,
+        |metadata| Ok(AccountComponentMetadata::from_toml(metadata).into_diagnostic()?.to_bytes()),
+    )?;
 
     generate_error_constants(&source_dir, &build_dir)
 }

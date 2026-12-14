@@ -1,7 +1,7 @@
 use alloy_sol_types::{SolStruct, eip712_domain, sol};
 use miden_core::deferred::PrecompileError;
 use miden_core_lib::dsa::ecdsa_k256_keccak::encode_signature;
-use miden_processor::ExecutionError;
+use miden_processor::ProcessorError;
 use miden_processor::advice::AdviceInputs;
 use miden_protocol::crypto::dsa::ecdsa_k256_keccak::{PublicKey, Signature, SigningKey};
 use miden_protocol::crypto::hash::keccak::Keccak256;
@@ -29,10 +29,8 @@ macro_rules! assert_ecdsa_verification_failed {
     ($result:expr) => {
         assert_execution_error!(
             $result,
-            matches ExecutionError::DeferredError {
-                err: PrecompileError::Precompile { name: "uint256", source },
-                ..
-            } if matches!(source.as_ref(), PrecompileError::AssertionFailed)
+            matches ProcessorError::Deferred(PrecompileError::Precompile { name: "uint256", source })
+                if matches!(source.as_ref(), PrecompileError::AssertionFailed)
         );
     };
 }

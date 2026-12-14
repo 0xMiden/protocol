@@ -1,21 +1,15 @@
 use alloc::vec::Vec;
 
-use miden_processor::{
-    DefaultHost,
-    ExecutionError,
-    ExecutionOptions,
-    FastProcessor,
-    PrecompileWitness,
-};
+use miden_processor::{DefaultHost, ExecutionOptions, PrecompileWitness, Processor};
 use miden_protocol::batch::{BatchKernel, BatchOutputs, ProposedBatch};
 use miden_protocol::errors::ProvenBatchError;
 
-use crate::ExecutedBatch;
+use crate::ProvableBatch;
 
 // BATCH EXECUTOR
 // ================================================================================================
 
-/// Executes the batch kernel over a [`ProposedBatch`], producing an [`ExecutedBatch`].
+/// Executes the batch kernel over a [`ProposedBatch`], producing an [`ProvableBatch`].
 #[derive(Debug, Clone)]
 pub struct BatchExecutor {
     execution_options: ExecutionOptions,
@@ -40,13 +34,13 @@ impl BatchExecutor {
 
     /// Returns the [`ExecutionOptions`] this executor uses.
     pub fn execution_options(&self) -> ExecutionOptions {
-        self.execution_options
+        self.execution_options.clone()
     }
 
-    /// Runs the batch kernel over the [`ProposedBatch`], returning an [`ExecutedBatch`] that can be
+    /// Runs the batch kernel over the [`ProposedBatch`], returning an [`ProvableBatch`] that can be
     /// passed to [`LocalBatchProver::prove`](crate::LocalBatchProver::prove).
     ///
-    /// The executed batch carries the ordered precompile witnesses of the batch's transactions,
+    /// The provable batch carries the ordered precompile witnesses of the batch's transactions,
     /// which the prover settles with a single precompile proof.
     ///
     /// # Errors
@@ -57,19 +51,20 @@ impl BatchExecutor {
     pub fn execute(
         &self,
         proposed_batch: ProposedBatch,
-    ) -> Result<ExecutedBatch, ProvenBatchError> {
+    ) -> Result<ProvableBatch, ProvenBatchError> {
         let precompile_witnesses = Self::collect_precompile_witnesses(&proposed_batch);
 
         let (stack_inputs, advice_inputs) = BatchKernel::prepare_inputs(&proposed_batch);
 
-        let processor =
-            FastProcessor::new_with_options(stack_inputs, advice_inputs, self.execution_options)
-                .map_err(ExecutionError::advice_error_no_context)
-                .map_err(ProvenBatchError::BatchKernelExecutionFailed)?;
-
-        let witness = processor
-            .execute_for_proving_sync(&BatchKernel::main(), &mut DefaultHost::default())
-            .map_err(ProvenBatchError::BatchKernelExecutionFailed)?;
+        let program = BatchKernel::main();
+        let witness = Processor::new(&program)
+            .with_stack_inputs(stack_inputs)
+            .with_advice(advice_inputs)
+            .with_options(self.execution_options.clone())
+            .record_witness()
+            .run_sync(&mut DefaultHost::default())
+            .map_err(ProvenBatchError::BatchKernelExecutionFailed)?
+            .witness;
 
         let (witness, precompile_witness) = witness.into_parts();
 
@@ -84,7 +79,7 @@ impl BatchExecutor {
         let batch_outputs = BatchOutputs::parse(witness.claim().stack_outputs())
             .map_err(ProvenBatchError::BatchKernelOutputInvalid)?;
 
-        Ok(ExecutedBatch::new(proposed_batch, witness, precompile_witnesses, batch_outputs))
+        Ok(ProvableBatch::new(proposed_batch, witness, precompile_witnesses, batch_outputs))
     }
 
     /// Collects the outstanding precompile witnesses in transaction order.

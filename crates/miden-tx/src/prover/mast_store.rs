@@ -11,6 +11,7 @@ use miden_protocol::utils::sync::RwLock;
 use miden_protocol::vm::Package;
 use miden_protocol::{CoreLibrary, ProtocolLib, Word};
 use miden_standards::StandardsLib;
+use miden_usdcx::UsdcxLibrary;
 
 // TRANSACTION MAST STORE
 // ================================================================================================
@@ -34,6 +35,8 @@ impl TransactionMastStore {
     /// - Miden core library [`CoreLibrary`].
     /// - Miden protocol library [`ProtocolLib`].
     /// - Miden standards library [`StandardsLib`].
+    /// - AggLayer package [`agglayer_package`].
+    /// - USDCx library [`UsdcxLibrary`].
     /// - Transaction kernel [`TransactionKernel::package`].
     pub fn new() -> Self {
         let mast_forests = RwLock::new(BTreeMap::new());
@@ -56,6 +59,9 @@ impl TransactionMastStore {
 
         // load agglayer lib MAST forest
         store.insert_package(&agglayer_package());
+
+        // load usdcx lib MAST forest
+        store.insert_package(UsdcxLibrary::default().as_ref());
 
         store
     }

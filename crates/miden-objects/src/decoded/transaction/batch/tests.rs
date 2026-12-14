@@ -11,7 +11,7 @@ use miden_protocol::account::{
     AccountUpdateDetails,
     AssetCallbackFlag,
 };
-use miden_protocol::batch::{ProposedBatch, ProvenBatch};
+use miden_protocol::batch::{BatchCodePatch, ProposedBatch, ProvenBatch};
 use miden_protocol::block::BlockHeader;
 use miden_protocol::crypto::merkle::mmr::{Mmr, PartialMmr};
 use miden_protocol::testing::dummy_execution_proof;
@@ -20,6 +20,8 @@ use miden_protocol::transaction::{
     OutputNote,
     PartialBlockchain,
     ProvenTransaction,
+    PublicTransactionLogs,
+    TransactionCodePatch,
     TransactionLogDetails,
     TxAccountUpdate,
 };
@@ -58,6 +60,7 @@ fn proposal() -> ProposedBatch {
         header.block_num() + 1,
         dummy_execution_proof(),
         TransactionLogDetails::Private(Word::empty()),
+        TransactionCodePatch::mock(),
     )
     .unwrap();
     // A dummy proof is deliberate: structural decoding must not perform proof verification.
@@ -66,16 +69,22 @@ fn proposal() -> ProposedBatch {
 }
 
 fn proven(proposal: &ProposedBatch) -> ProvenBatch {
-    ProvenBatch::new(
-        proposal.reference_block_header().commitment(),
-        proposal.reference_block_header().block_num(),
-        proposal.account_updates().values().cloned(),
-        proposal.input_notes().clone(),
-        proposal.output_notes().to_vec(),
-        proposal.batch_expiration_block_num(),
-        proposal.transaction_headers(),
-        dummy_execution_proof(),
-    )
+    {
+        let embedded_headers = proposal.transaction_headers();
+        let embedded_logs = PublicTransactionLogs::from_batch(proposal).unwrap();
+        ProvenBatch::new(
+            proposal.reference_block_header().commitment(),
+            proposal.reference_block_header().block_num(),
+            proposal.account_updates().values().cloned(),
+            proposal.input_notes().clone(),
+            proposal.output_notes().to_vec(),
+            proposal.batch_expiration_block_num(),
+            embedded_headers,
+            embedded_logs,
+            proposal.code_patch().clone(),
+            dummy_execution_proof(),
+        )
+    }
     .unwrap()
 }
 
@@ -110,7 +119,12 @@ fn proven_batch_roundtrips_and_checks_proposal_agreement() {
 fn proven_batch_rejects_changed_proposal_fields() {
     let proposal = proposal();
     let batch = proven(&proposal);
-    for field in ["reference block number", "reference block commitment", "expiration block"] {
+    for field in [
+        "reference block number",
+        "reference block commitment",
+        "expiration block",
+        "code patch",
+    ] {
         let mut wire: proto::transaction::ProvenBatch = (&batch).into();
         match field {
             "reference block number" => wire.reference_block_num.as_mut().unwrap().block_num -= 1,
@@ -118,6 +132,7 @@ fn proven_batch_rejects_changed_proposal_fields() {
                 wire.reference_block_commitment = Some(Word::empty().into())
             },
             "expiration block" => wire.expiration_block_num.as_mut().unwrap().block_num += 1,
+            "code patch" => wire.code_patch = Some((&BatchCodePatch::default()).into()),
             _ => unreachable!(),
         }
         let error = wire.decode_and_verify_with(&proposal).unwrap_err();
@@ -129,4 +144,16 @@ fn proven_batch_rejects_changed_proposal_fields() {
             "{error}"
         );
     }
+}
+
+#[test]
+fn embedded_logs_roundtrip_requires_present_empty_collection() {
+    let proposal = proposal();
+    let batch = proven(&proposal);
+    let mut wire: proto::transaction::ProvenBatch = (&batch).into();
+    assert!(wire.public_logs.as_ref().unwrap().entries.is_empty());
+    assert_eq!(wire.clone().decode_and_build_unchecked().unwrap(), batch);
+    wire.public_logs = None;
+    let error = wire.decode_fields().unwrap_err();
+    assert!(alloc::format!("{error}").contains("public_logs"), "{error}");
 }

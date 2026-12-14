@@ -2,13 +2,6 @@ use core::fmt;
 use core::ops::Add;
 
 use crate::Felt;
-use crate::utils::serde::{
-    ByteReader,
-    ByteWriter,
-    Deserializable,
-    DeserializationError,
-    Serializable,
-};
 
 // BLOCK NUMBER
 // ================================================================================================
@@ -30,8 +23,16 @@ impl BlockNumber {
     /// The block height of the genesis block.
     pub const GENESIS: Self = Self(0);
 
+    /// The block height of the first block after genesis.
+    pub const ONE: Self = Self(1);
+
     /// The maximum block number.
     pub const MAX: Self = Self(u32::MAX);
+
+    /// Creates the [`BlockNumber`] with the provided `block_number` value.
+    pub const fn new(block_number: u32) -> Self {
+        BlockNumber(block_number)
+    }
 
     /// Returns the previous block number
     pub fn parent(self) -> Option<BlockNumber> {
@@ -85,22 +86,6 @@ impl Add<u32> for BlockNumber {
 
     fn add(self, other: u32) -> Self::Output {
         BlockNumber(self.0 + other)
-    }
-}
-
-impl Serializable for BlockNumber {
-    fn write_into<W: ByteWriter>(&self, target: &mut W) {
-        target.write_u32(self.0);
-    }
-
-    fn get_size_hint(&self) -> usize {
-        core::mem::size_of::<u32>()
-    }
-}
-
-impl Deserializable for BlockNumber {
-    fn read_from<R: ByteReader>(source: &mut R) -> Result<Self, DeserializationError> {
-        source.read::<u32>().map(BlockNumber::from)
     }
 }
 

@@ -1,1335 +1,1591 @@
 {
   "consume single P2ID note with Falcon signing": {
-    "prologue": 5271,
-    "total_cycles": 81906,
-    "notes_processing": 2173,
+    "provenance": "producer_measured",
+    "prologue": 5829,
+    "total_cycles": 49228,
+    "notes_processing": 2422,
     "note_execution": [
       {
         "note": "P2ID",
-        "cycles": 2131
+        "cycles": 2380
       }
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 74421,
-      "auth_procedure": 73073
+      "total": 40936,
+      "auth_procedure": 34651
     },
     "trace": {
-      "core_rows": 81952,
-      "chiplets_rows": 11657,
-      "poseidon2_permutation_rows": 55984,
-      "range_rows": 20677,
+      "core_rows": 49274,
+      "chiplets_rows": 7025,
+      "eidos_compression_rows": 110528,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 8792,
-        "bitwise_rows": 656,
-        "memory_rows": 2207,
+        "hasher_rows": 4864,
+        "bitwise_rows": 87,
+        "memory_rows": 2072,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "consume single P2ID note with ECDSA signing": {
-    "prologue": 5271,
-    "total_cycles": 14001,
-    "notes_processing": 2173,
+    "provenance": "producer_measured",
+    "prologue": 5829,
+    "total_cycles": 19982,
+    "notes_processing": 2422,
     "note_execution": [
       {
         "note": "P2ID",
-        "cycles": 2131
+        "cycles": 2380
       }
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 6516,
-      "auth_procedure": 5168
+      "total": 11690,
+      "auth_procedure": 5405
     },
     "trace": {
-      "core_rows": 14047,
-      "chiplets_rows": 6001,
-      "poseidon2_permutation_rows": 20240,
-      "range_rows": 2035,
+      "core_rows": 20028,
+      "chiplets_rows": 4552,
+      "eidos_compression_rows": 66688,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 4336,
-        "bitwise_rows": 848,
-        "memory_rows": 815,
+        "hasher_rows": 3496,
+        "bitwise_rows": 111,
+        "memory_rows": 943,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "consume two P2ID notes with Falcon signing": {
-    "prologue": 5654,
-    "total_cycles": 84494,
-    "notes_processing": 4528,
+    "provenance": "producer_measured",
+    "prologue": 6041,
+    "total_cycles": 47402,
+    "notes_processing": 5022,
     "note_execution": [
       {
         "note": "P2ID#0",
-        "cycles": 2131
+        "cycles": 2380
       },
       {
         "note": "P2ID#1",
-        "cycles": 2346
+        "cycles": 2591
       }
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 74271,
-      "auth_procedure": 72998
+      "total": 36298,
+      "auth_procedure": 34551
     },
     "trace": {
-      "core_rows": 84540,
-      "chiplets_rows": 13568,
-      "poseidon2_permutation_rows": 56192,
-      "range_rows": 20415,
+      "core_rows": 47448,
+      "chiplets_rows": 6765,
+      "eidos_compression_rows": 88608,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 10208,
-        "bitwise_rows": 1032,
-        "memory_rows": 2326,
+        "hasher_rows": 4504,
+        "bitwise_rows": 132,
+        "memory_rows": 2127,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "consume two P2ID notes with ECDSA signing": {
-    "prologue": 5654,
-    "total_cycles": 16589,
-    "notes_processing": 4528,
+    "provenance": "producer_measured",
+    "prologue": 6041,
+    "total_cycles": 18156,
+    "notes_processing": 5022,
     "note_execution": [
       {
         "note": "P2ID#0",
-        "cycles": 2131
+        "cycles": 2380
       },
       {
         "note": "P2ID#1",
-        "cycles": 2346
+        "cycles": 2591
       }
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 6366,
-      "auth_procedure": 5093
+      "total": 7052,
+      "auth_procedure": 5305
     },
     "trace": {
-      "core_rows": 16635,
-      "chiplets_rows": 7904,
-      "poseidon2_permutation_rows": 20448,
-      "range_rows": 1443,
+      "core_rows": 18202,
+      "chiplets_rows": 4292,
+      "eidos_compression_rows": 44768,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 5744,
-        "bitwise_rows": 1224,
-        "memory_rows": 934,
+        "hasher_rows": 3136,
+        "bitwise_rows": 156,
+        "memory_rows": 998,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "create single P2ID note with Falcon signing": {
-    "prologue": 2088,
-    "total_cycles": 79890,
+    "provenance": "producer_measured",
+    "prologue": 2381,
+    "total_cycles": 42901,
     "notes_processing": 35,
     "note_execution": [],
-    "tx_script_processing": 1891,
+    "tx_script_processing": 2050,
     "epilogue": {
-      "total": 75876,
-      "auth_procedure": 73618
+      "total": 38435,
+      "auth_procedure": 35223
     },
     "trace": {
-      "core_rows": 79936,
-      "chiplets_rows": 10998,
-      "poseidon2_permutation_rows": 53760,
-      "range_rows": 20465,
+      "core_rows": 42947,
+      "chiplets_rows": 5612,
+      "eidos_compression_rows": 87616,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 8328,
-        "bitwise_rows": 584,
-        "memory_rows": 2084,
+        "hasher_rows": 3632,
+        "bitwise_rows": 81,
+        "memory_rows": 1897,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "create single P2ID note with ECDSA signing": {
-    "prologue": 2088,
-    "total_cycles": 11985,
+    "provenance": "producer_measured",
+    "prologue": 2381,
+    "total_cycles": 13655,
     "notes_processing": 35,
     "note_execution": [],
-    "tx_script_processing": 1891,
+    "tx_script_processing": 2050,
     "epilogue": {
-      "total": 7971,
-      "auth_procedure": 5713
+      "total": 9189,
+      "auth_procedure": 5977
     },
     "trace": {
-      "core_rows": 12031,
-      "chiplets_rows": 5334,
-      "poseidon2_permutation_rows": 18000,
-      "range_rows": 1255,
+      "core_rows": 13701,
+      "chiplets_rows": 3139,
+      "eidos_compression_rows": 43776,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 3864,
-        "bitwise_rows": 776,
-        "memory_rows": 692,
+        "hasher_rows": 2264,
+        "bitwise_rows": 105,
+        "memory_rows": 768,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "consume CLAIM note (L1 to Miden)": {
-    "prologue": 5086,
-    "total_cycles": 51307,
-    "notes_processing": 28228,
+    "provenance": "producer_measured",
+    "prologue": 5440,
+    "total_cycles": 54629,
+    "notes_processing": 28339,
     "note_execution": [
       {
         "note": "CLAIM",
-        "cycles": 28186
+        "cycles": 28297
       }
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 17952,
-      "auth_procedure": 12511
+      "total": 20809,
+      "auth_procedure": 14304
     },
     "trace": {
-      "core_rows": 51353,
-      "chiplets_rows": 20661,
-      "poseidon2_permutation_rows": 42400,
-      "range_rows": 3601,
+      "core_rows": 54675,
+      "chiplets_rows": 12381,
+      "eidos_compression_rows": 94272,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 13512,
-        "bitwise_rows": 2816,
-        "memory_rows": 4331,
+        "hasher_rows": 7608,
+        "bitwise_rows": 355,
+        "memory_rows": 4416,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "consume CLAIM note (L2 to Miden)": {
-    "prologue": 5086,
-    "total_cycles": 61277,
-    "notes_processing": 38198,
+    "provenance": "producer_measured",
+    "prologue": 5440,
+    "total_cycles": 64183,
+    "notes_processing": 37893,
     "note_execution": [
       {
         "note": "CLAIM",
-        "cycles": 38156
+        "cycles": 37851
       }
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 17952,
-      "auth_procedure": 12511
+      "total": 20809,
+      "auth_procedure": 14304
     },
     "trace": {
-      "core_rows": 61323,
-      "chiplets_rows": 23219,
-      "poseidon2_permutation_rows": 44544,
-      "range_rows": 3831,
+      "core_rows": 64229,
+      "chiplets_rows": 14067,
+      "eidos_compression_rows": 99424,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 14872,
-        "bitwise_rows": 3072,
-        "memory_rows": 5273,
+        "hasher_rows": 8320,
+        "bitwise_rows": 387,
+        "memory_rows": 5358,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "consume B2AGG note (bridge-out)": {
-    "prologue": 5393,
-    "total_cycles": 149546,
-    "notes_processing": 116371,
+    "provenance": "producer_measured",
+    "prologue": 5751,
+    "total_cycles": 153713,
+    "notes_processing": 117121,
     "note_execution": [
       {
         "note": "B2AGG",
-        "cycles": 116329
+        "cycles": 117079
       }
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 27741,
-      "auth_procedure": 12596
+      "total": 30800,
+      "auth_procedure": 14333
     },
     "trace": {
-      "core_rows": 149592,
-      "chiplets_rows": 71083,
-      "poseidon2_permutation_rows": 114000,
-      "range_rows": 5789,
+      "core_rows": 153759,
+      "chiplets_rows": 40317,
+      "eidos_compression_rows": 236480,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 57072,
-        "bitwise_rows": 3616,
-        "memory_rows": 10393,
+        "hasher_rows": 29296,
+        "bitwise_rows": 455,
+        "memory_rows": 10564,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "consume B2AGG note (bridge-out, 2^31 leaves)": {
-    "prologue": 5393,
-    "total_cycles": 147567,
-    "notes_processing": 114680,
+    "provenance": "producer_measured",
+    "prologue": 5751,
+    "total_cycles": 151714,
+    "notes_processing": 115418,
     "note_execution": [
       {
         "note": "B2AGG",
-        "cycles": 114638
+        "cycles": 115376
       }
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 27453,
-      "auth_procedure": 12596
+      "total": 30504,
+      "auth_procedure": 14333
     },
     "trace": {
-      "core_rows": 147613,
-      "chiplets_rows": 70104,
-      "poseidon2_permutation_rows": 115392,
-      "range_rows": 5719,
+      "core_rows": 151760,
+      "chiplets_rows": 39768,
+      "eidos_compression_rows": 239232,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 56216,
-        "bitwise_rows": 3616,
-        "memory_rows": 10270,
+        "hasher_rows": 28872,
+        "bitwise_rows": 455,
+        "memory_rows": 10439,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "consume B2AGG note (bridge-out, 2^31-1 leaves)": {
-    "prologue": 5393,
-    "total_cycles": 84758,
-    "notes_processing": 60511,
+    "provenance": "producer_measured",
+    "prologue": 5751,
+    "total_cycles": 88448,
+    "notes_processing": 61032,
     "note_execution": [
       {
         "note": "B2AGG",
-        "cycles": 60469
+        "cycles": 60990
       }
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 18813,
-      "auth_procedure": 12596
+      "total": 21624,
+      "auth_procedure": 14333
     },
     "trace": {
-      "core_rows": 84804,
-      "chiplets_rows": 40246,
-      "poseidon2_permutation_rows": 51824,
-      "range_rows": 4787,
+      "core_rows": 88494,
+      "chiplets_rows": 22810,
+      "eidos_compression_rows": 111072,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 30048,
-        "bitwise_rows": 3616,
-        "memory_rows": 6580,
+        "hasher_rows": 15664,
+        "bitwise_rows": 455,
+        "memory_rows": 6689,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "consume P2ID note (network account)": {
-    "prologue": 4137,
-    "total_cycles": 19983,
-    "notes_processing": 2173,
+    "provenance": "producer_measured",
+    "prologue": 4495,
+    "total_cycles": 23036,
+    "notes_processing": 2422,
     "note_execution": [
       {
         "note": "P2ID",
-        "cycles": 2131
+        "cycles": 2380
       }
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 13632,
-      "auth_procedure": 10197
+      "total": 16078,
+      "auth_procedure": 12174
     },
     "trace": {
-      "core_rows": 20029,
-      "chiplets_rows": 9026,
-      "poseidon2_permutation_rows": 27008,
-      "range_rows": 1691,
+      "core_rows": 23082,
+      "chiplets_rows": 5418,
+      "eidos_compression_rows": 62560,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 6896,
-        "bitwise_rows": 936,
-        "memory_rows": 1192,
+        "hasher_rows": 3984,
+        "bitwise_rows": 143,
+        "memory_rows": 1289,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "consume P2ID note (16 assets, network account)": {
-    "prologue": 12582,
-    "total_cycles": 58551,
-    "notes_processing": 29817,
+    "provenance": "producer_measured",
+    "prologue": 12925,
+    "total_cycles": 62407,
+    "notes_processing": 30824,
     "note_execution": [
       {
         "note": "P2ID",
-        "cycles": 29775
+        "cycles": 30782
       }
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 16111,
-      "auth_procedure": 10516
+      "total": 18617,
+      "auth_procedure": 12493
     },
     "trace": {
-      "core_rows": 58597,
-      "chiplets_rows": 33482,
-      "poseidon2_permutation_rows": 43504,
-      "range_rows": 3985,
+      "core_rows": 62453,
+      "chiplets_rows": 17070,
+      "eidos_compression_rows": 95584,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 25352,
-        "bitwise_rows": 5136,
-        "memory_rows": 2992,
+        "hasher_rows": 13256,
+        "bitwise_rows": 668,
+        "memory_rows": 3144,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "consume P2IDE note (claim, network account)": {
-    "prologue": 4137,
-    "total_cycles": 20077,
-    "notes_processing": 2267,
+    "provenance": "producer_measured",
+    "prologue": 4495,
+    "total_cycles": 23130,
+    "notes_processing": 2516,
     "note_execution": [
       {
         "note": "P2IDE",
-        "cycles": 2225
+        "cycles": 2474
       }
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 13632,
-      "auth_procedure": 10197
+      "total": 16078,
+      "auth_procedure": 12174
     },
     "trace": {
-      "core_rows": 20123,
-      "chiplets_rows": 9054,
-      "poseidon2_permutation_rows": 27056,
-      "range_rows": 1645,
+      "core_rows": 23176,
+      "chiplets_rows": 5430,
+      "eidos_compression_rows": 62656,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 6920,
-        "bitwise_rows": 936,
-        "memory_rows": 1196,
+        "hasher_rows": 3992,
+        "bitwise_rows": 143,
+        "memory_rows": 1293,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "consume P2IDE note (claim, 16 assets, network account)": {
-    "prologue": 12582,
-    "total_cycles": 58645,
-    "notes_processing": 29911,
+    "provenance": "producer_measured",
+    "prologue": 12925,
+    "total_cycles": 62501,
+    "notes_processing": 30918,
     "note_execution": [
       {
         "note": "P2IDE",
-        "cycles": 29869
+        "cycles": 30876
       }
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 16111,
-      "auth_procedure": 10516
+      "total": 18617,
+      "auth_procedure": 12493
     },
     "trace": {
-      "core_rows": 58691,
-      "chiplets_rows": 33510,
-      "poseidon2_permutation_rows": 43552,
-      "range_rows": 3981,
+      "core_rows": 62547,
+      "chiplets_rows": 17082,
+      "eidos_compression_rows": 95680,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 25376,
-        "bitwise_rows": 5136,
-        "memory_rows": 2996,
+        "hasher_rows": 13264,
+        "bitwise_rows": 668,
+        "memory_rows": 3148,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "consume P2IDE note (reclaim, network account)": {
-    "prologue": 4240,
-    "total_cycles": 20399,
-    "notes_processing": 2486,
+    "provenance": "producer_measured",
+    "prologue": 4600,
+    "total_cycles": 23454,
+    "notes_processing": 2735,
     "note_execution": [
       {
         "note": "P2IDE",
-        "cycles": 2444
+        "cycles": 2693
       }
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 13632,
-      "auth_procedure": 10197
+      "total": 16078,
+      "auth_procedure": 12174
     },
     "trace": {
-      "core_rows": 20445,
-      "chiplets_rows": 9144,
-      "poseidon2_permutation_rows": 27328,
-      "range_rows": 1669,
+      "core_rows": 23500,
+      "chiplets_rows": 5488,
+      "eidos_compression_rows": 63232,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 6992,
-        "bitwise_rows": 936,
-        "memory_rows": 1214,
+        "hasher_rows": 4032,
+        "bitwise_rows": 143,
+        "memory_rows": 1311,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "consume SWAP note (public payback, network account)": {
-    "prologue": 4146,
-    "total_cycles": 24026,
-    "notes_processing": 4545,
+    "provenance": "producer_measured",
+    "prologue": 4601,
+    "total_cycles": 28029,
+    "notes_processing": 5037,
     "note_execution": [
       {
         "note": "SWAP",
-        "cycles": 4503
+        "cycles": 4995
       }
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 15294,
-      "auth_procedure": 10718
+      "total": 18350,
+      "auth_procedure": 12695
     },
     "trace": {
-      "core_rows": 24072,
-      "chiplets_rows": 11101,
-      "poseidon2_permutation_rows": 29136,
-      "range_rows": 1955,
+      "core_rows": 28075,
+      "chiplets_rows": 6622,
+      "eidos_compression_rows": 69088,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 8480,
-        "bitwise_rows": 1272,
-        "memory_rows": 1347,
+        "hasher_rows": 4976,
+        "bitwise_rows": 187,
+        "memory_rows": 1457,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "consume SWAP note (private payback, network account)": {
-    "prologue": 4146,
-    "total_cycles": 23523,
-    "notes_processing": 4042,
+    "provenance": "producer_measured",
+    "prologue": 4601,
+    "total_cycles": 27047,
+    "notes_processing": 4586,
     "note_execution": [
       {
         "note": "SWAP",
-        "cycles": 4000
+        "cycles": 4544
       }
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 15294,
-      "auth_procedure": 10718
+      "total": 17819,
+      "auth_procedure": 12695
     },
     "trace": {
-      "core_rows": 23569,
-      "chiplets_rows": 10972,
-      "poseidon2_permutation_rows": 28816,
-      "range_rows": 1959,
+      "core_rows": 27093,
+      "chiplets_rows": 6439,
+      "eidos_compression_rows": 66752,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 8368,
-        "bitwise_rows": 1272,
-        "memory_rows": 1330,
+        "hasher_rows": 4800,
+        "bitwise_rows": 187,
+        "memory_rows": 1450,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "consume PSWAP note (full fill, network account)": {
-    "prologue": 4146,
-    "total_cycles": 26681,
-    "notes_processing": 7245,
+    "provenance": "producer_measured",
+    "prologue": 4592,
+    "total_cycles": 30290,
+    "notes_processing": 7452,
     "note_execution": [
       {
         "note": "PSWAP",
-        "cycles": 7203
+        "cycles": 7410
       }
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 15249,
-      "auth_procedure": 10718
+      "total": 18205,
+      "auth_procedure": 12695
     },
     "trace": {
-      "core_rows": 26727,
-      "chiplets_rows": 11934,
-      "poseidon2_permutation_rows": 31872,
-      "range_rows": 2043,
+      "core_rows": 30336,
+      "chiplets_rows": 6952,
+      "eidos_compression_rows": 71552,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 8976,
-        "bitwise_rows": 1408,
-        "memory_rows": 1548,
+        "hasher_rows": 5104,
+        "bitwise_rows": 202,
+        "memory_rows": 1644,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "consume PSWAP note (partial fill, network account)": {
-    "prologue": 4146,
-    "total_cycles": 30989,
-    "notes_processing": 10221,
+    "provenance": "producer_measured",
+    "prologue": 4592,
+    "total_cycles": 35556,
+    "notes_processing": 10351,
     "note_execution": [
       {
         "note": "PSWAP",
-        "cycles": 10179
+        "cycles": 10309
       }
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 16581,
-      "auth_procedure": 10922
+      "total": 20572,
+      "auth_procedure": 12899
     },
     "trace": {
-      "core_rows": 31035,
-      "chiplets_rows": 13829,
-      "poseidon2_permutation_rows": 33760,
-      "range_rows": 2189,
+      "core_rows": 35602,
+      "chiplets_rows": 8041,
+      "eidos_compression_rows": 77280,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 10288,
-        "bitwise_rows": 1800,
-        "memory_rows": 1739,
+        "hasher_rows": 5952,
+        "bitwise_rows": 251,
+        "memory_rows": 1836,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "consume PSWAP note (full fill, public payback, network account)": {
-    "prologue": 4137,
-    "total_cycles": 27399,
-    "notes_processing": 7972,
+    "provenance": "producer_measured",
+    "prologue": 4495,
+    "total_cycles": 31460,
+    "notes_processing": 8188,
     "note_execution": [
       {
         "note": "PSWAP",
-        "cycles": 7930
+        "cycles": 8146
       }
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 15249,
-      "auth_procedure": 10718
+      "total": 18736,
+      "auth_procedure": 12695
     },
     "trace": {
-      "core_rows": 27445,
-      "chiplets_rows": 12132,
-      "poseidon2_permutation_rows": 32400,
-      "range_rows": 2081,
+      "core_rows": 31506,
+      "chiplets_rows": 7172,
+      "eidos_compression_rows": 74528,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 9128,
-        "bitwise_rows": 1432,
-        "memory_rows": 1570,
+        "hasher_rows": 5296,
+        "bitwise_rows": 205,
+        "memory_rows": 1669,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "consume PSWAP note (partial fill, public payback, network account)": {
-    "prologue": 4137,
-    "total_cycles": 31700,
-    "notes_processing": 10941,
+    "provenance": "producer_measured",
+    "prologue": 4495,
+    "total_cycles": 36697,
+    "notes_processing": 11058,
     "note_execution": [
       {
         "note": "PSWAP",
-        "cycles": 10899
+        "cycles": 11016
       }
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 16581,
-      "auth_procedure": 10922
+      "total": 21103,
+      "auth_procedure": 12899
     },
     "trace": {
-      "core_rows": 31746,
-      "chiplets_rows": 14017,
-      "poseidon2_permutation_rows": 34224,
-      "range_rows": 2181,
+      "core_rows": 36743,
+      "chiplets_rows": 8259,
+      "eidos_compression_rows": 80096,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 10432,
-        "bitwise_rows": 1824,
-        "memory_rows": 1759,
+        "hasher_rows": 6144,
+        "bitwise_rows": 254,
+        "memory_rows": 1859,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "consume MINT note (fungible faucet, network account)": {
-    "prologue": 5879,
-    "total_cycles": 36650,
-    "notes_processing": 10365,
+    "provenance": "producer_measured",
+    "prologue": 6219,
+    "total_cycles": 36931,
+    "notes_processing": 7555,
     "note_execution": [
       {
         "note": "MINT",
-        "cycles": 10323
+        "cycles": 7513
       }
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 20365,
-      "auth_procedure": 10473
+      "total": 23116,
+      "auth_procedure": 12526
     },
     "trace": {
-      "core_rows": 36696,
-      "chiplets_rows": 14259,
-      "poseidon2_permutation_rows": 29856,
-      "range_rows": 3137,
+      "core_rows": 36977,
+      "chiplets_rows": 8258,
+      "eidos_compression_rows": 70848,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 10744,
-        "bitwise_rows": 1272,
-        "memory_rows": 2241,
+        "hasher_rows": 5768,
+        "bitwise_rows": 186,
+        "memory_rows": 2302,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "consume MINT note (non-fungible faucet, network account)": {
-    "prologue": 6393,
-    "total_cycles": 40734,
-    "notes_processing": 12441,
+    "provenance": "producer_measured",
+    "prologue": 6737,
+    "total_cycles": 39432,
+    "notes_processing": 8123,
     "note_execution": [
       {
         "note": "MINT",
-        "cycles": 12399
+        "cycles": 8081
       }
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 21859,
-      "auth_procedure": 10554
+      "total": 24531,
+      "auth_procedure": 12607
     },
     "trace": {
-      "core_rows": 40780,
-      "chiplets_rows": 15696,
-      "poseidon2_permutation_rows": 31904,
-      "range_rows": 3421,
+      "core_rows": 39478,
+      "chiplets_rows": 8925,
+      "eidos_compression_rows": 75296,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 12048,
-        "bitwise_rows": 1176,
-        "memory_rows": 2470,
+        "hasher_rows": 6248,
+        "bitwise_rows": 174,
+        "memory_rows": 2501,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "consume BURN note (network account)": {
-    "prologue": 6482,
-    "total_cycles": 31005,
-    "notes_processing": 5378,
+    "provenance": "producer_measured",
+    "prologue": 6836,
+    "total_cycles": 32513,
+    "notes_processing": 4387,
     "note_execution": [
       {
         "note": "BURN",
-        "cycles": 5336
+        "cycles": 4345
       }
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 19104,
-      "auth_procedure": 10271
+      "total": 21249,
+      "auth_procedure": 12324
     },
     "trace": {
-      "core_rows": 31051,
-      "chiplets_rows": 12487,
-      "poseidon2_permutation_rows": 28800,
-      "range_rows": 2869,
+      "core_rows": 32559,
+      "chiplets_rows": 7395,
+      "eidos_compression_rows": 66080,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 9496,
-        "bitwise_rows": 992,
-        "memory_rows": 1997,
+        "hasher_rows": 5168,
+        "bitwise_rows": 150,
+        "memory_rows": 2075,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "consume FAUCET_POLICY_CONFIG note (network account)": {
-    "prologue": 5814,
-    "total_cycles": 28368,
-    "notes_processing": 3562,
+    "provenance": "producer_measured",
+    "prologue": 6070,
+    "total_cycles": 30801,
+    "notes_processing": 3584,
     "note_execution": [
       {
         "note": "FAUCET_POLICY_CONFIG",
-        "cycles": 3520
+        "cycles": 3542
       }
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 18951,
-      "auth_procedure": 10262
+      "total": 21106,
+      "auth_procedure": 12315
     },
     "trace": {
-      "core_rows": 28414,
-      "chiplets_rows": 10914,
-      "poseidon2_permutation_rows": 27488,
-      "range_rows": 2653,
+      "core_rows": 30847,
+      "chiplets_rows": 6767,
+      "eidos_compression_rows": 63296,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 8392,
-        "bitwise_rows": 664,
-        "memory_rows": 1856,
+        "hasher_rows": 4704,
+        "bitwise_rows": 109,
+        "memory_rows": 1952,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "consume FAUCET_METADATA_CONFIG note (network account)": {
-    "prologue": 5265,
-    "total_cycles": 29104,
-    "notes_processing": 6258,
+    "provenance": "producer_measured",
+    "prologue": 5609,
+    "total_cycles": 32130,
+    "notes_processing": 6688,
     "note_execution": [
       {
         "note": "FAUCET_METADATA_CONFIG",
-        "cycles": 6216
+        "cycles": 6646
       }
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 17540,
-      "auth_procedure": 10181
+      "total": 19792,
+      "auth_procedure": 12234
     },
     "trace": {
-      "core_rows": 29150,
-      "chiplets_rows": 11059,
-      "poseidon2_permutation_rows": 26800,
-      "range_rows": 2575,
+      "core_rows": 32176,
+      "chiplets_rows": 6945,
+      "eidos_compression_rows": 62048,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 8456,
-        "bitwise_rows": 672,
-        "memory_rows": 1929,
+        "hasher_rows": 4800,
+        "bitwise_rows": 110,
+        "memory_rows": 2033,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "consume MIN_BURN_AMOUNT_CONFIG note (network account)": {
-    "prologue": 5871,
-    "total_cycles": 27601,
-    "notes_processing": 2585,
+    "provenance": "producer_measured",
+    "prologue": 6113,
+    "total_cycles": 30099,
+    "notes_processing": 2696,
     "note_execution": [
       {
         "note": "MIN_BURN_AMOUNT_CONFIG",
-        "cycles": 2543
+        "cycles": 2654
       }
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 19104,
-      "auth_procedure": 10271
+      "total": 21249,
+      "auth_procedure": 12324
     },
     "trace": {
-      "core_rows": 27647,
-      "chiplets_rows": 10576,
-      "poseidon2_permutation_rows": 26096,
-      "range_rows": 2665,
+      "core_rows": 30145,
+      "chiplets_rows": 6590,
+      "eidos_compression_rows": 60576,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 8096,
-        "bitwise_rows": 664,
-        "memory_rows": 1814,
+        "hasher_rows": 4568,
+        "bitwise_rows": 109,
+        "memory_rows": 1911,
+        "kernel_rom_rows": 1,
+        "ace_rows": 0
+      }
+    }
+  },
+  "consume ENCRYPTED_ASSETS_ISSUER_KEY_CONFIG note (network account)": {
+    "provenance": "producer_measured",
+    "prologue": 6184,
+    "total_cycles": 30726,
+    "notes_processing": 3084,
+    "note_execution": [
+      {
+        "note": "ENCRYPTED_ASSETS_ISSUER_KEY_CONFIG",
+        "cycles": 3042
+      }
+    ],
+    "tx_script_processing": 41,
+    "epilogue": {
+      "total": 21417,
+      "auth_procedure": 12333
+    },
+    "trace": {
+      "core_rows": 30772,
+      "chiplets_rows": 6710,
+      "eidos_compression_rows": 59968,
+      "byte_pair_lookup_rows": 65536,
+      "chiplets_shape": {
+        "hasher_rows": 4640,
+        "bitwise_rows": 109,
+        "memory_rows": 1959,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "consume ALLOWLIST_CONFIG note (network account)": {
-    "prologue": 5871,
-    "total_cycles": 28347,
-    "notes_processing": 3152,
+    "provenance": "producer_measured",
+    "prologue": 6113,
+    "total_cycles": 30855,
+    "notes_processing": 3262,
     "note_execution": [
       {
         "note": "ALLOWLIST_CONFIG",
-        "cycles": 3110
+        "cycles": 3220
       }
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 19283,
-      "auth_procedure": 10271
+      "total": 21439,
+      "auth_procedure": 12324
     },
     "trace": {
-      "core_rows": 28393,
-      "chiplets_rows": 11202,
-      "poseidon2_permutation_rows": 28640,
-      "range_rows": 2671,
+      "core_rows": 30901,
+      "chiplets_rows": 6946,
+      "eidos_compression_rows": 65760,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 8648,
-        "bitwise_rows": 664,
-        "memory_rows": 1888,
+        "hasher_rows": 4848,
+        "bitwise_rows": 109,
+        "memory_rows": 1987,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "consume BLOCKLIST_CONFIG note (network account)": {
-    "prologue": 5871,
-    "total_cycles": 28347,
-    "notes_processing": 3152,
+    "provenance": "producer_measured",
+    "prologue": 6113,
+    "total_cycles": 30855,
+    "notes_processing": 3262,
     "note_execution": [
       {
         "note": "BLOCKLIST_CONFIG",
-        "cycles": 3110
+        "cycles": 3220
       }
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 19283,
-      "auth_procedure": 10271
+      "total": 21439,
+      "auth_procedure": 12324
     },
     "trace": {
-      "core_rows": 28393,
-      "chiplets_rows": 11202,
-      "poseidon2_permutation_rows": 28464,
-      "range_rows": 2683,
+      "core_rows": 30901,
+      "chiplets_rows": 6946,
+      "eidos_compression_rows": 65344,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 8648,
-        "bitwise_rows": 664,
-        "memory_rows": 1888,
+        "hasher_rows": 4848,
+        "bitwise_rows": 109,
+        "memory_rows": 1987,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "consume PAUSE_CONFIG note (network account)": {
-    "prologue": 3741,
-    "total_cycles": 20079,
-    "notes_processing": 2600,
+    "provenance": "producer_measured",
+    "prologue": 3997,
+    "total_cycles": 22941,
+    "notes_processing": 2711,
     "note_execution": [
       {
         "note": "PAUSE_CONFIG",
-        "cycles": 2558
+        "cycles": 2669
       }
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 13697,
-      "auth_procedure": 9956
+      "total": 16192,
+      "auth_procedure": 12009
     },
     "trace": {
-      "core_rows": 20125,
-      "chiplets_rows": 8244,
-      "poseidon2_permutation_rows": 24896,
-      "range_rows": 1699,
+      "core_rows": 22987,
+      "chiplets_rows": 5145,
+      "eidos_compression_rows": 58176,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 6328,
-        "bitwise_rows": 664,
-        "memory_rows": 1250,
+        "hasher_rows": 3688,
+        "bitwise_rows": 109,
+        "memory_rows": 1346,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "consume OWNER_CONFIG note (network account)": {
-    "prologue": 3581,
-    "total_cycles": 19641,
-    "notes_processing": 2628,
+    "provenance": "producer_measured",
+    "prologue": 3833,
+    "total_cycles": 22519,
+    "notes_processing": 2739,
     "note_execution": [
       {
         "note": "OWNER_CONFIG",
-        "cycles": 2586
+        "cycles": 2697
       }
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 13391,
-      "auth_procedure": 9938
+      "total": 15906,
+      "auth_procedure": 11991
     },
     "trace": {
-      "core_rows": 19687,
-      "chiplets_rows": 8123,
-      "poseidon2_permutation_rows": 24736,
-      "range_rows": 1619,
+      "core_rows": 22565,
+      "chiplets_rows": 5058,
+      "eidos_compression_rows": 57888,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 6224,
-        "bitwise_rows": 680,
-        "memory_rows": 1217,
+        "hasher_rows": 3632,
+        "bitwise_rows": 111,
+        "memory_rows": 1313,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "consume RBAC_CONFIG note (network account)": {
-    "prologue": 3779,
-    "total_cycles": 23655,
-    "notes_processing": 5596,
+    "provenance": "producer_measured",
+    "prologue": 4031,
+    "total_cycles": 26578,
+    "notes_processing": 5753,
     "note_execution": [
       {
         "note": "RBAC_CONFIG",
-        "cycles": 5554
+        "cycles": 5711
       }
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 14239,
-      "auth_procedure": 9965
+      "total": 16753,
+      "auth_procedure": 12018
     },
     "trace": {
-      "core_rows": 23701,
-      "chiplets_rows": 10614,
-      "poseidon2_permutation_rows": 31344,
-      "range_rows": 2011,
+      "core_rows": 26624,
+      "chiplets_rows": 6476,
+      "eidos_compression_rows": 71072,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 8400,
-        "bitwise_rows": 680,
-        "memory_rows": 1532,
+        "hasher_rows": 4728,
+        "bitwise_rows": 111,
+        "memory_rows": 1635,
+        "kernel_rom_rows": 1,
+        "ace_rows": 0
+      }
+    }
+  },
+  "consume SUPPLY_RESTRICTION_CONFIG note (network account)": {
+    "provenance": "producer_measured",
+    "prologue": 5489,
+    "total_cycles": 30033,
+    "notes_processing": 4521,
+    "note_execution": [
+      {
+        "note": "SUPPLY_RESTRICTION_CONFIG",
+        "cycles": 4479
+      }
+    ],
+    "tx_script_processing": 41,
+    "epilogue": {
+      "total": 19982,
+      "auth_procedure": 12234
+    },
+    "trace": {
+      "core_rows": 30079,
+      "chiplets_rows": 6790,
+      "eidos_compression_rows": 65984,
+      "byte_pair_lookup_rows": 65536,
+      "chiplets_shape": {
+        "hasher_rows": 4792,
+        "bitwise_rows": 111,
+        "memory_rows": 1885,
+        "kernel_rom_rows": 1,
+        "ace_rows": 0
+      }
+    }
+  },
+  "consume AUTHORITY_CONFIG note (network account)": {
+    "provenance": "producer_measured",
+    "prologue": 3908,
+    "total_cycles": 23034,
+    "notes_processing": 3036,
+    "note_execution": [
+      {
+        "note": "AUTHORITY_CONFIG",
+        "cycles": 2994
+      }
+    ],
+    "tx_script_processing": 41,
+    "epilogue": {
+      "total": 16049,
+      "auth_procedure": 12000
+    },
+    "trace": {
+      "core_rows": 23080,
+      "chiplets_rows": 5165,
+      "eidos_compression_rows": 57920,
+      "byte_pair_lookup_rows": 65536,
+      "chiplets_shape": {
+        "hasher_rows": 3696,
+        "bitwise_rows": 109,
+        "memory_rows": 1358,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "consume NETWORK_ACCOUNT_CONFIG note (network account)": {
-    "prologue": 3656,
-    "total_cycles": 20532,
-    "notes_processing": 3125,
+    "provenance": "producer_measured",
+    "prologue": 3908,
+    "total_cycles": 23410,
+    "notes_processing": 3235,
     "note_execution": [
       {
         "note": "NETWORK_ACCOUNT_CONFIG",
-        "cycles": 3083
+        "cycles": 3193
       }
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 13710,
-      "auth_procedure": 9947
+      "total": 16226,
+      "auth_procedure": 12000
     },
     "trace": {
-      "core_rows": 20578,
-      "chiplets_rows": 8777,
-      "poseidon2_permutation_rows": 27360,
-      "range_rows": 1711,
+      "core_rows": 23456,
+      "chiplets_rows": 5432,
+      "eidos_compression_rows": 63264,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 6816,
-        "bitwise_rows": 664,
-        "memory_rows": 1295,
+        "hasher_rows": 3928,
+        "bitwise_rows": 109,
+        "memory_rows": 1393,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "consume UPGRADE note (network account)": {
-    "prologue": 3675,
-    "total_cycles": 20887,
-    "notes_processing": 3810,
+    "provenance": "producer_measured",
+    "prologue": 3931,
+    "total_cycles": 23890,
+    "notes_processing": 4135,
     "note_execution": [
       {
         "note": "UPGRADE",
-        "cycles": 3768
+        "cycles": 4093
       }
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 13361,
-      "auth_procedure": 9782
+      "total": 15783,
+      "auth_procedure": 11759
     },
     "trace": {
-      "core_rows": 20933,
-      "chiplets_rows": 8751,
-      "poseidon2_permutation_rows": 26032,
-      "range_rows": 1667,
+      "core_rows": 23936,
+      "chiplets_rows": 5447,
+      "eidos_compression_rows": 60480,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 6696,
-        "bitwise_rows": 712,
-        "memory_rows": 1341,
+        "hasher_rows": 3888,
+        "bitwise_rows": 115,
+        "memory_rows": 1442,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "consume CONSTANT_FEE_POLICY_CONFIG note (network account)": {
-    "prologue": 3741,
-    "total_cycles": 21469,
-    "notes_processing": 3824,
+    "provenance": "producer_measured",
+    "prologue": 4085,
+    "total_cycles": 24517,
+    "notes_processing": 4022,
     "note_execution": [
       {
         "note": "CONSTANT_FEE_POLICY_CONFIG",
-        "cycles": 3782
+        "cycles": 3980
       }
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 13863,
-      "auth_procedure": 9956
+      "total": 16369,
+      "auth_procedure": 12009
     },
     "trace": {
-      "core_rows": 21515,
-      "chiplets_rows": 9071,
-      "poseidon2_permutation_rows": 27536,
-      "range_rows": 1845,
+      "core_rows": 24563,
+      "chiplets_rows": 5638,
+      "eidos_compression_rows": 63552,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 7032,
-        "bitwise_rows": 664,
-        "memory_rows": 1373,
+        "hasher_rows": 4056,
+        "bitwise_rows": 109,
+        "memory_rows": 1471,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "consume FEE_SPONSORSHIP note with feature note (network account)": {
-    "prologue": 5375,
-    "total_cycles": 22877,
-    "notes_processing": 1155,
+    "provenance": "producer_measured",
+    "prologue": 5627,
+    "total_cycles": 26093,
+    "notes_processing": 1412,
     "note_execution": [
       {
         "note": "UNKNOWN",
-        "cycles": 456
+        "cycles": 732
       },
       {
         "note": "FEE_SPONSORSHIP",
-        "cycles": 648
+        "cycles": 629
       }
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 16306,
-      "auth_procedure": 13015
+      "total": 19013,
+      "auth_procedure": 15257
     },
     "trace": {
-      "core_rows": 22923,
-      "chiplets_rows": 10157,
-      "poseidon2_permutation_rows": 27216,
-      "range_rows": 1713,
+      "core_rows": 26139,
+      "chiplets_rows": 6046,
+      "eidos_compression_rows": 63104,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 7816,
-        "bitwise_rows": 1024,
-        "memory_rows": 1315,
+        "hasher_rows": 4480,
+        "bitwise_rows": 151,
+        "memory_rows": 1413,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "consume FEE_SPONSORSHIP note (reclaim)": {
-    "prologue": 4023,
-    "total_cycles": 17736,
-    "notes_processing": 2865,
+    "provenance": "producer_measured",
+    "prologue": 4374,
+    "total_cycles": 20353,
+    "notes_processing": 3110,
     "note_execution": [
       {
         "note": "FEE_SPONSORSHIP",
-        "cycles": 2823
+        "cycles": 3068
       }
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 10807,
-      "auth_procedure": 8373
+      "total": 12828,
+      "auth_procedure": 10027
     },
     "trace": {
-      "core_rows": 17782,
-      "chiplets_rows": 8034,
-      "poseidon2_permutation_rows": 24112,
-      "range_rows": 1555,
+      "core_rows": 20399,
+      "chiplets_rows": 4660,
+      "eidos_compression_rows": 57472,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 5944,
-        "bitwise_rows": 1176,
-        "memory_rows": 912,
+        "hasher_rows": 3488,
+        "bitwise_rows": 173,
+        "memory_rows": 997,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "consume CLAIM note (L1 to Miden, with fee payment)": {
-    "prologue": 5086,
-    "total_cycles": 55471,
-    "notes_processing": 28228,
+    "provenance": "producer_measured",
+    "prologue": 5440,
+    "total_cycles": 60220,
+    "notes_processing": 28339,
     "note_execution": [
       {
         "note": "CLAIM",
-        "cycles": 28186
+        "cycles": 28297
       }
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 22116,
-      "auth_procedure": 15270
+      "total": 26400,
+      "auth_procedure": 18452
     },
     "trace": {
-      "core_rows": 55517,
-      "chiplets_rows": 22836,
-      "poseidon2_permutation_rows": 47696,
-      "range_rows": 3817,
+      "core_rows": 60266,
+      "chiplets_rows": 13756,
+      "eidos_compression_rows": 107904,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 15168,
-        "bitwise_rows": 3184,
-        "memory_rows": 4482,
+        "hasher_rows": 8736,
+        "bitwise_rows": 422,
+        "memory_rows": 4596,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "consume CLAIM note (L2 to Miden, with fee payment)": {
-    "prologue": 5086,
-    "total_cycles": 65441,
-    "notes_processing": 38198,
+    "provenance": "producer_measured",
+    "prologue": 5440,
+    "total_cycles": 69774,
+    "notes_processing": 37893,
     "note_execution": [
       {
         "note": "CLAIM",
-        "cycles": 38156
+        "cycles": 37851
       }
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 22116,
-      "auth_procedure": 15270
+      "total": 26400,
+      "auth_procedure": 18452
     },
     "trace": {
-      "core_rows": 65487,
-      "chiplets_rows": 25394,
-      "poseidon2_permutation_rows": 49840,
-      "range_rows": 4033,
+      "core_rows": 69820,
+      "chiplets_rows": 15442,
+      "eidos_compression_rows": 113056,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 16528,
-        "bitwise_rows": 3440,
-        "memory_rows": 5424,
+        "hasher_rows": 9448,
+        "bitwise_rows": 454,
+        "memory_rows": 5538,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "consume B2AGG note (bridge-out, with fee payment)": {
-    "prologue": 5393,
-    "total_cycles": 153710,
-    "notes_processing": 116371,
+    "provenance": "producer_measured",
+    "prologue": 5751,
+    "total_cycles": 159304,
+    "notes_processing": 117121,
     "note_execution": [
       {
         "note": "B2AGG",
-        "cycles": 116329
+        "cycles": 117079
       }
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 31905,
-      "auth_procedure": 15355
+      "total": 36391,
+      "auth_procedure": 18481
     },
     "trace": {
-      "core_rows": 153756,
-      "chiplets_rows": 73258,
-      "poseidon2_permutation_rows": 118208,
-      "range_rows": 5977,
+      "core_rows": 159350,
+      "chiplets_rows": 41700,
+      "eidos_compression_rows": 248064,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 58728,
-        "bitwise_rows": 3984,
-        "memory_rows": 10544,
+        "hasher_rows": 30432,
+        "bitwise_rows": 522,
+        "memory_rows": 10744,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "consume B2AGG note (bridge-out, 2^31-1 leaves, with fee payment)": {
-    "prologue": 5393,
-    "total_cycles": 88922,
-    "notes_processing": 60511,
+    "provenance": "producer_measured",
+    "prologue": 5751,
+    "total_cycles": 94039,
+    "notes_processing": 61032,
     "note_execution": [
       {
         "note": "B2AGG",
-        "cycles": 60469
+        "cycles": 60990
       }
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 22977,
-      "auth_procedure": 15355
+      "total": 27215,
+      "auth_procedure": 18481
     },
     "trace": {
-      "core_rows": 88968,
-      "chiplets_rows": 42421,
-      "poseidon2_permutation_rows": 55952,
-      "range_rows": 4947,
+      "core_rows": 94085,
+      "chiplets_rows": 24193,
+      "eidos_compression_rows": 122592,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 31704,
-        "bitwise_rows": 3984,
-        "memory_rows": 6731,
+        "hasher_rows": 16800,
+        "bitwise_rows": 522,
+        "memory_rows": 6869,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "consume CONFIG_AGG_BRIDGE note (with fee payment)": {
-    "prologue": 4773,
-    "total_cycles": 35965,
-    "notes_processing": 13770,
+    "provenance": "producer_measured",
+    "prologue": 5117,
+    "total_cycles": 38765,
+    "notes_processing": 13842,
     "note_execution": [
       {
         "note": "CONFIG_AGG_BRIDGE",
-        "cycles": 13728
+        "cycles": 13800
       }
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 17381,
-      "auth_procedure": 10109
+      "total": 19765,
+      "auth_procedure": 12162
     },
     "trace": {
-      "core_rows": 36011,
-      "chiplets_rows": 15905,
-      "poseidon2_permutation_rows": 38704,
-      "range_rows": 2809,
+      "core_rows": 38811,
+      "chiplets_rows": 9590,
+      "eidos_compression_rows": 85696,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 12728,
-        "bitwise_rows": 712,
-        "memory_rows": 2463,
+        "hasher_rows": 6912,
+        "bitwise_rows": 115,
+        "memory_rows": 2561,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "consume DEREGISTER_AGG_FAUCET note (with fee payment)": {
-    "prologue": 4814,
-    "total_cycles": 35018,
-    "notes_processing": 12782,
+    "provenance": "producer_measured",
+    "prologue": 5071,
+    "total_cycles": 37592,
+    "notes_processing": 12715,
     "note_execution": [
       {
         "note": "DEREGISTER_AGG_FAUCET",
-        "cycles": 12740
+        "cycles": 12673
       }
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 17381,
-      "auth_procedure": 10109
+      "total": 19765,
+      "auth_procedure": 12162
     },
     "trace": {
-      "core_rows": 35064,
-      "chiplets_rows": 15560,
-      "poseidon2_permutation_rows": 37296,
-      "range_rows": 2689,
+      "core_rows": 37638,
+      "chiplets_rows": 9324,
+      "eidos_compression_rows": 82912,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 12544,
-        "bitwise_rows": 704,
-        "memory_rows": 2310,
+        "hasher_rows": 6800,
+        "bitwise_rows": 114,
+        "memory_rows": 2408,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "consume UPDATE_GER note (with fee payment)": {
-    "prologue": 4755,
-    "total_cycles": 25927,
-    "notes_processing": 4550,
+    "provenance": "producer_measured",
+    "prologue": 5011,
+    "total_cycles": 28670,
+    "notes_processing": 4701,
     "note_execution": [
       {
         "note": "UPDATE_GER",
-        "cycles": 4508
+        "cycles": 4659
       }
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 16581,
-      "auth_procedure": 10109
+      "total": 18917,
+      "auth_procedure": 12162
     },
     "trace": {
-      "core_rows": 25973,
-      "chiplets_rows": 10736,
-      "poseidon2_permutation_rows": 30864,
-      "range_rows": 2341,
+      "core_rows": 28716,
+      "chiplets_rows": 6638,
+      "eidos_compression_rows": 70176,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 8336,
-        "bitwise_rows": 656,
-        "memory_rows": 1742,
+        "hasher_rows": 4688,
+        "bitwise_rows": 108,
+        "memory_rows": 1840,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "consume REMOVE_GER note (with fee payment)": {
-    "prologue": 4814,
-    "total_cycles": 27054,
-    "notes_processing": 5582,
+    "provenance": "producer_measured",
+    "prologue": 5071,
+    "total_cycles": 29796,
+    "notes_processing": 5717,
     "note_execution": [
       {
         "note": "REMOVE_GER",
-        "cycles": 5540
+        "cycles": 5675
       }
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 16617,
-      "auth_procedure": 10109
+      "total": 18967,
+      "auth_procedure": 12162
     },
     "trace": {
-      "core_rows": 27100,
-      "chiplets_rows": 11044,
-      "poseidon2_permutation_rows": 31328,
-      "range_rows": 2395,
+      "core_rows": 29842,
+      "chiplets_rows": 6848,
+      "eidos_compression_rows": 71200,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 8560,
-        "bitwise_rows": 656,
-        "memory_rows": 1826,
+        "hasher_rows": 4808,
+        "bitwise_rows": 108,
+        "memory_rows": 1930,
+        "kernel_rom_rows": 1,
+        "ace_rows": 0
+      }
+    }
+  },
+  "consume xUSDC MINT note (empty hook data, network account)": {
+    "provenance": "producer_measured",
+    "prologue": 6711,
+    "total_cycles": 48199,
+    "notes_processing": 16907,
+    "note_execution": [
+      {
+        "note": "MINT",
+        "cycles": 16865
+      }
+    ],
+    "tx_script_processing": 41,
+    "epilogue": {
+      "total": 24540,
+      "auth_procedure": 12598
+    },
+    "trace": {
+      "core_rows": 48245,
+      "chiplets_rows": 10766,
+      "eidos_compression_rows": 86976,
+      "byte_pair_lookup_rows": 65536,
+      "chiplets_shape": {
+        "hasher_rows": 7352,
+        "bitwise_rows": 403,
+        "memory_rows": 3009,
+        "kernel_rom_rows": 1,
+        "ace_rows": 0
+      }
+    }
+  },
+  "consume xUSDC MINT note (max hook data, network account)": {
+    "provenance": "producer_measured",
+    "prologue": 6711,
+    "total_cycles": 66677,
+    "notes_processing": 35385,
+    "note_execution": [
+      {
+        "note": "MINT",
+        "cycles": 35343
+      }
+    ],
+    "tx_script_processing": 41,
+    "epilogue": {
+      "total": 24540,
+      "auth_procedure": 12598
+    },
+    "trace": {
+      "core_rows": 66723,
+      "chiplets_rows": 14606,
+      "eidos_compression_rows": 94720,
+      "byte_pair_lookup_rows": 65536,
+      "chiplets_shape": {
+        "hasher_rows": 8792,
+        "bitwise_rows": 403,
+        "memory_rows": 5409,
+        "kernel_rom_rows": 1,
+        "ace_rows": 0
+      }
+    }
+  },
+  "consume xUSDC BURN note (network account)": {
+    "provenance": "producer_measured",
+    "prologue": 7328,
+    "total_cycles": 37174,
+    "notes_processing": 7334,
+    "note_execution": [
+      {
+        "note": "BURN",
+        "cycles": 7292
+      }
+    ],
+    "tx_script_processing": 41,
+    "epilogue": {
+      "total": 22471,
+      "auth_procedure": 12396
+    },
+    "trace": {
+      "core_rows": 37220,
+      "chiplets_rows": 8352,
+      "eidos_compression_rows": 68832,
+      "byte_pair_lookup_rows": 65536,
+      "chiplets_shape": {
+        "hasher_rows": 5792,
+        "bitwise_rows": 163,
+        "memory_rows": 2395,
+        "kernel_rom_rows": 1,
+        "ace_rows": 0
+      }
+    }
+  },
+  "consume XRESERVE_SET_ATTESTER note (network account)": {
+    "provenance": "producer_measured",
+    "prologue": 6605,
+    "total_cycles": 33375,
+    "notes_processing": 4081,
+    "note_execution": [
+      {
+        "note": "XRESERVE_SET_ATTESTER",
+        "cycles": 4039
+      }
+    ],
+    "tx_script_processing": 41,
+    "epilogue": {
+      "total": 22648,
+      "auth_procedure": 12396
+    },
+    "trace": {
+      "core_rows": 33421,
+      "chiplets_rows": 7564,
+      "eidos_compression_rows": 71168,
+      "byte_pair_lookup_rows": 65536,
+      "chiplets_shape": {
+        "hasher_rows": 5264,
+        "bitwise_rows": 108,
+        "memory_rows": 2190,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }

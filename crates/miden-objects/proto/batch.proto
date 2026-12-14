@@ -32,4 +32,11 @@ message ProvenBatch {
   blockchain.BlockNumber expiration_block_num = 6;
   repeated TransactionHeader transactions = 7;
   primitives.ExecutionProof proof = 8;
+  PublicTransactionLogs public_logs = 9;
+  BatchCodePatch code_patch = 10;
+}
+
+// The merged code patch of the transactions of a batch.
+message BatchCodePatch {
+  primitives.MastForest mast = 1;
 }

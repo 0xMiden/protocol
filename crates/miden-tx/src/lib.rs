@@ -9,14 +9,17 @@ extern crate std;
 mod executor;
 pub use executor::{
     DataStore,
+    DefaultProgramExecutor,
     ExecutionOptions,
     FailedNote,
+    FeeError,
     MAX_NUM_CHECKER_NOTES,
     MastForestStore,
     NoteConsumptionChecker,
     NoteConsumptionInfo,
     NoteFailure,
     ProgramExecutor,
+    SponsorshipRejectionError,
     SuccessfulNote,
     TransactionExecutor,
     TransactionExecutorHost,
@@ -26,7 +29,7 @@ mod host;
 pub use host::{AccountProcedureIndexMap, LinkMap, MemoryViewer, ScriptMastForestStore};
 
 mod prover;
-pub use prover::{LocalTransactionProver, Prover, TransactionMastStore, TransactionProverHost};
+pub use prover::{LocalTransactionProver, Prover, TransactionMastStore};
 
 mod pricer;
 pub use pricer::{NetworkNotePricer, NotePricingError};
