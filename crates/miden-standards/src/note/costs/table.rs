@@ -11,7 +11,8 @@ pub const P2IDE_CONSUMPTION_CYCLES: u32 = 62501;
 /// Cycles of consuming a SWAP note: public payback 28029 (maximum), private payback 27047.
 pub const SWAP_CONSUMPTION_CYCLES: u32 = 28029;
 
-/// Cycles of consuming a PSWAP note: full fill, private payback 30290, partial fill, private payback 35556, full fill, public payback 31460, partial fill, public payback 36697 (maximum).
+/// Cycles of consuming a PSWAP note: full fill, private payback 30290, partial fill, private
+/// payback 35556, full fill, public payback 31460, partial fill, public payback 36697 (maximum).
 pub const PSWAP_CONSUMPTION_CYCLES: u32 = 36697;
 
 /// Cycles of consuming a MINT note: fungible faucet 36931, non-fungible faucet 39432 (maximum).
