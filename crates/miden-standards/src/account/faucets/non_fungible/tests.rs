@@ -36,7 +36,8 @@ use crate::account::faucets::test_utils::{
 };
 use crate::account::faucets::{NonFungibleFaucetError, TokenName};
 use crate::account::fees::FeePolicyManager;
-use crate::account::policies::TokenPolicyManager;
+use crate::account::policies::{BurnPolicy, MintNoteScriptOnly, MintPolicy, TokenPolicyManager};
+use crate::note::MintNote;
 use crate::testing::faucet::{user_faucet_guarded, user_faucet_multisig};
 use crate::utils::FixedWidthStringError;
 
@@ -171,13 +172,13 @@ fn faucets_from_every_factory(
 ) -> [Result<Account, NonFungibleFaucetError>; 4] {
     let approver = Approver::new(
         PublicKeyCommitment::from(Word::new([Felt::from(11_u32); 4])),
-        AuthScheme::Falcon512Poseidon2,
+        AuthScheme::Falcon512Eidos,
     );
     let approvers: Vec<_> = (1..=3_u32)
         .map(|i| {
             (
                 PublicKeyCommitment::from(Word::new([Felt::from(i); 4])),
-                AuthScheme::Falcon512Poseidon2,
+                AuthScheme::Falcon512Eidos,
             )
         })
         .collect();
@@ -242,6 +243,27 @@ fn non_fungible_faucet_factories_reject_min_burn_amount_policy(
     }
 }
 
+/// Every factory accepts the `note_script_only` mint policy, whose component stores the script
+/// root of the notes that may mint.
+#[test]
+fn non_fungible_faucet_factories_accept_note_script_only_mint_policy() {
+    let script_root = MintNote::script_root();
+    let token_policy_manager = TokenPolicyManager::builder()
+        .active_mint_policy(MintPolicy::note_script_only(script_root))
+        .active_burn_policy(BurnPolicy::allow_all())
+        .build();
+
+    for faucet in faucets_from_every_factory(token_policy_manager) {
+        let faucet = faucet.unwrap();
+
+        assert!(faucet.code().has_procedure(MintNoteScriptOnly::root().into()));
+        assert_eq!(
+            faucet.storage().get_item(MintNoteScriptOnly::slot_name()).unwrap(),
+            Word::from(script_root)
+        );
+    }
+}
+
 /// `compute_asset_commitment` is deterministic and salt-sensitive.
 #[test]
 fn compute_asset_commitment_is_salt_sensitive() {
@@ -262,7 +284,7 @@ fn compute_asset_commitment_is_salt_sensitive() {
 fn user_non_fungible_faucet_rejects_owner_only_mint_policy() {
     let auth_component = AuthSingleSig::new(Approver::new(
         Word::new([Felt::ONE; 4]).into(),
-        AuthScheme::Falcon512Poseidon2,
+        AuthScheme::Falcon512Eidos,
     ));
 
     let err = create_singlesig_user_non_fungible_faucet(

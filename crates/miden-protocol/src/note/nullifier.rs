@@ -4,17 +4,7 @@ use miden_core::WORD_SIZE;
 use miden_crypto::WordError;
 use miden_crypto_derive::WordWrapper;
 
-use super::{
-    ByteReader,
-    ByteWriter,
-    Deserializable,
-    DeserializationError,
-    Felt,
-    Hasher,
-    Serializable,
-    Word,
-    ZERO,
-};
+use super::{Felt, Hasher, Word, ZERO};
 use crate::note::{NoteDetails, NoteMetadata, NoteScriptRoot};
 
 // CONSTANTS
@@ -80,6 +70,10 @@ impl Nullifier {
     /// Returns the prefix of this nullifier.
     ///
     /// Nullifier prefix is defined as the 16 most significant bits of the nullifier value.
+    /// Eidos clears the high bit of each digest element, so a computed nullifier's prefix has
+    /// 15 varying bits and lies in `0x0000..=0x7fff`. Under pseudorandom hashing, an occupied
+    /// prefix bucket has about twice the expected population of a bucket from a uniform 64-bit
+    /// index. The prefix remains a filter; the full nullifier identifies the note being spent.
     pub fn prefix(&self) -> u16 {
         (self.as_word()[3].as_canonical_u64() >> NULLIFIER_PREFIX_SHIFT) as u16
     }
@@ -107,26 +101,6 @@ impl Display for Nullifier {
 impl Debug for Nullifier {
     fn fmt(&self, f: &mut Formatter<'_>) -> core::fmt::Result {
         Display::fmt(self, f)
-    }
-}
-
-// SERIALIZATION
-// ================================================================================================
-
-impl Serializable for Nullifier {
-    fn write_into<W: ByteWriter>(&self, target: &mut W) {
-        target.write_bytes(&self.0.to_bytes());
-    }
-
-    fn get_size_hint(&self) -> usize {
-        Word::SERIALIZED_SIZE
-    }
-}
-
-impl Deserializable for Nullifier {
-    fn read_from<R: ByteReader>(source: &mut R) -> Result<Self, DeserializationError> {
-        let nullifier = Word::read_from(source)?;
-        Ok(Self(nullifier))
     }
 }
 

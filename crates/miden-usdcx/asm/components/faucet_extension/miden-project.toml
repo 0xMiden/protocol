@@ -11,4 +11,4 @@ path      = "faucet_extension.masm"
 miden-core.workspace      = true
 miden-protocol.workspace  = true
 miden-standards.workspace = true
-xreserve.workspace        = true
+miden-usdcx.workspace     = true

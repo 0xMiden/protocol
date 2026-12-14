@@ -1,0 +1,49 @@
+use {AssetValue, NoteRecipient, NoteTag, NoteType} from miden::protocol::types
+# miden::standards::faucets::policies::mint::note_script_only
+#
+# `note_script_only` mint policy: accepts a mint only while the note being consumed has the
+# script root stored in this component's value slot.
+
+use miden::protocol::active_account
+use miden::protocol::active_note
+
+# CONSTANTS
+# =================================================================================================
+
+# Script root slot. Layout: [SCRIPT_ROOT]
+pub const SCRIPT_ROOT_SLOT = word("miden::standards::faucets::policies::mint::note_script_only::script_root")
+
+# ERRORS
+# =================================================================================================
+
+const ERR_MINT_NOTE_SCRIPT_NOT_ALLOWED = "the mint policy only accepts a mint by a note with the configured script root"
+
+# POLICY PROCEDURES
+# =================================================================================================
+
+#! Mint policy that accepts a mint only while the active note has the configured script root.
+#!
+#! Inputs:  [ASSET_VALUE, tag, note_type, RECIPIENT, pad(6)]
+#! Outputs: [ASSET_VALUE, tag, note_type, RECIPIENT, pad(6)]
+#!
+#! Panics if:
+#! - no note is being consumed.
+#! - the script root of the active note is not the configured script root.
+#!
+#! Invocation: call
+@account_procedure
+pub proc check_policy(
+    asset_value: AssetValue,
+    tag: NoteTag,
+    note_type: NoteType,
+    recipient: NoteRecipient
+) -> (AssetValue, NoteTag, NoteType, NoteRecipient)
+    exec.active_note::get_script_root
+    # => [SCRIPT_ROOT, ASSET_VALUE, tag, note_type, RECIPIENT, pad(6)]
+
+    push.SCRIPT_ROOT_SLOT[0..2] exec.active_account::get_item
+    # => [ALLOWED_SCRIPT_ROOT, SCRIPT_ROOT, ASSET_VALUE, tag, note_type, RECIPIENT, pad(6)]
+
+    assert_eqw.err=ERR_MINT_NOTE_SCRIPT_NOT_ALLOWED
+    # => [ASSET_VALUE, tag, note_type, RECIPIENT, pad(6)]
+end

@@ -32,6 +32,8 @@
 //! WARNING: Do not deposit with more than 3,840 bytes of `hookData`. The deposit cannot be claimed
 //! on Miden, and the USDC remains locked on the source chain.
 
+use alloc::vec::Vec;
+
 use miden_protocol::account::{AccountId, StorageMapKey};
 use miden_protocol::asset::AssetAmount;
 use miden_protocol::utils::bytes_to_packed_u32_elements;
@@ -63,7 +65,8 @@ pub const BYTES_PER_PACKED_FELT: usize = 4;
 /// AccountId as two big-endian u64s, an `AssetAmount` as a big-endian u64.
 pub const BYTES32_LEN: usize = 32;
 pub const ACCOUNT_ID_BYTES: usize = 16;
-pub const ASSET_AMOUNT_BYTES: usize = AssetAmount::SERIALIZED_SIZE;
+/// The asset amount is serialized as a u64.
+pub const ASSET_AMOUNT_BYTES: usize = core::mem::size_of::<u64>();
 
 /// A whole bytes32 as packed field elements — the form the mint note's carried payload uses.
 pub const BYTES32_PACKED_LIMBS: usize = BYTES32_LEN / BYTES_PER_PACKED_FELT;
@@ -567,6 +570,8 @@ fn write_bytes32(
 
 #[cfg(test)]
 mod tests {
+    use alloc::string::ToString;
+
     use assert_matches::assert_matches;
     use rstest::rstest;
 

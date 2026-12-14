@@ -1,4 +1,5 @@
 use alloc::collections::BTreeMap;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use anyhow::Context;
@@ -8,8 +9,8 @@ use miden_protocol::account::auth::AuthSecretKey;
 use miden_protocol::block::account_tree::AccountTree;
 use miden_protocol::block::nullifier_tree::NullifierTree;
 use miden_protocol::block::{BlockBody, BlockSignatures, Blockchain, ProvenBlock};
+use miden_protocol::code::CodeRegistry;
 use miden_protocol::note::Nullifier;
-use miden_protocol::transaction::OrderedTransactionHeaders;
 use miden_tx::auth::BasicAuthenticator;
 use proto::mock_chain as wire;
 
@@ -47,7 +48,7 @@ impl MockChain {
                 .map(|block| wire::ProvenBlock {
                     header: Some(block.header().into()),
                     body: Some(block.body().into()),
-                    signatures: block.signatures().as_signatures().iter().map(Into::into).collect(),
+                    signatures: block.signatures().as_slice().iter().map(Into::into).collect(),
                     proof: Some(block.proof().into()),
                 })
                 .collect(),
@@ -87,6 +88,7 @@ impl MockChain {
                 .map(|key| AuthSecretKey::EcdsaK256Keccak(key.clone()).into())
                 .collect(),
             protocol_config: Some((&self.protocol_config).into()),
+            code_registry: Some(self.code_registry.mast().as_ref().into()),
         }
     }
 
@@ -98,14 +100,21 @@ impl MockChain {
         for block in snapshot.blocks.into_inner() {
             let header = block.header.build_unchecked()?;
             // Trust the saved body, including MockChainBuilder's unchecked genesis fixtures.
-            let body = BlockBody::new_unchecked(
-                block.body.updated_accounts.verify()?,
-                block.body.output_note_batches.verify()?,
-                block.body.created_nullifiers.map(Nullifier::from_raw),
-                OrderedTransactionHeaders::new_unchecked(
-                    block.body.transactions.build_unchecked()?,
-                ),
-            );
+            let body = {
+                let embedded_headers = block.body.transactions.build_unchecked()?;
+                let embedded_logs = miden_objects::VerifyWith::verify_with(
+                    block.body.public_logs,
+                    embedded_headers.as_slice(),
+                )?;
+                BlockBody::new_unchecked(
+                    block.body.updated_accounts.verify()?,
+                    block.body.output_note_batches.verify()?,
+                    block.body.created_nullifiers.map(Nullifier::from_raw),
+                    embedded_headers,
+                    embedded_logs,
+                    block.body.code_patch.verify()?,
+                )
+            };
             let signatures = BlockSignatures::new(block.signatures.verify_infallible())?;
             let block = ProvenBlock::new_unchecked(header, body, signatures, block.proof);
             chain.push(block.header().commitment());
@@ -126,6 +135,8 @@ impl MockChain {
             .map(|entry| Ok((Nullifier::from_raw(entry.nullifier), entry.block_num.verify()?)))
             .collect::<anyhow::Result<Vec<_>>>()?;
         let nullifier_tree = NullifierTree::with_entries(nullifiers)?;
+        let code_registry = CodeRegistry::new(Arc::new(snapshot.code_registry.verify()?));
+        let code_tree = code_registry.to_code_tree();
         let committed_accounts = snapshot
             .committed_accounts
             .verify()?
@@ -168,6 +179,8 @@ impl MockChain {
             blocks,
             account_tree,
             nullifier_tree,
+            code_tree,
+            code_registry,
             pending_transactions: snapshot.pending_transactions.build_unchecked()?,
             pending_batches: snapshot.pending_batches.build_unchecked()?,
             committed_accounts,

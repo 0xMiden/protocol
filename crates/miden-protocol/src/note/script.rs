@@ -10,6 +10,7 @@ use miden_processor::LoadedMastForest;
 use super::Felt;
 use crate::assembly::Path;
 use crate::assembly::mast::{MastForest, MastNodeId};
+use crate::code::ProcedureRoot;
 use crate::crypto::utils::{bytes_to_elements_with_padding, padded_elements_to_bytes};
 use crate::errors::NoteError;
 use crate::script::MastForestScript;
@@ -39,26 +40,15 @@ impl From<NoteScriptRoot> for Word {
     }
 }
 
+impl From<NoteScriptRoot> for ProcedureRoot {
+    fn from(root: NoteScriptRoot) -> Self {
+        ProcedureRoot::from_raw(root.as_word())
+    }
+}
+
 impl Display for NoteScriptRoot {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         Display::fmt(&self.0, f)
-    }
-}
-
-impl Serializable for NoteScriptRoot {
-    fn write_into<W: ByteWriter>(&self, target: &mut W) {
-        target.write(self.0);
-    }
-
-    fn get_size_hint(&self) -> usize {
-        self.0.get_size_hint()
-    }
-}
-
-impl Deserializable for NoteScriptRoot {
-    fn read_from<R: ByteReader>(source: &mut R) -> Result<Self, DeserializationError> {
-        let word: Word = source.read()?;
-        Ok(Self::from_raw(word))
     }
 }
 
@@ -132,6 +122,15 @@ impl NoteScript {
         let script = MastForestScript::from_package_reference(package, path, NOTE_SCRIPT_ATTRIBUTE)
             .map_err(NoteError::MastForestScript)?;
         Ok(Self(script))
+    }
+
+    /// Returns a new [`NoteScript`] containing only a reference to the script with the provided
+    /// `root`.
+    ///
+    /// Like [`Self::from_package_reference`], this creates a minimal [`MastForest`] with a single
+    /// external node, so the script has the same root as the referenced script.
+    pub fn from_root(root: NoteScriptRoot) -> Self {
+        Self(MastForestScript::from_root(root.as_word()))
     }
 
     // PUBLIC ACCESSORS
@@ -256,6 +255,7 @@ mod tests {
     use super::{Felt, NoteScript};
     use crate::testing::assembler::assemble_test_package;
     use crate::testing::note::DEFAULT_NOTE_SCRIPT;
+    use crate::utils::serde::Serializable;
 
     #[test]
     fn test_note_script_to_from_mast_elements() -> anyhow::Result<()> {
@@ -269,6 +269,20 @@ mod tests {
         let encoded = note_script.to_elements();
         let decoded = NoteScript::try_from_elements(&encoded)?;
         assert_eq!(note_script, decoded);
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_note_script_size_hint() -> anyhow::Result<()> {
+        let package = assemble_test_package(
+            "test-note-script-size-hint",
+            "test::note_size_hint",
+            DEFAULT_NOTE_SCRIPT,
+        );
+        let note_script = NoteScript::from_package(&package)?;
+
+        assert_eq!(note_script.to_bytes().len(), note_script.get_size_hint());
 
         Ok(())
     }

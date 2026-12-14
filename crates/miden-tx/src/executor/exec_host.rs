@@ -5,7 +5,15 @@ use alloc::vec::Vec;
 
 use miden_processor::advice::AdviceMutation;
 use miden_processor::event::EventError;
-use miden_processor::{BaseHost, FutureMaybeSend, Host, LoadedMastForest, ProcessorState};
+use miden_processor::{
+    BaseHost,
+    FutureMaybeSend,
+    Host,
+    LoadedMastForest,
+    MastForestLoadError,
+    MastForestStore,
+    ProcessorState,
+};
 use miden_protocol::Word;
 use miden_protocol::account::auth::{BoundSignature, PublicKeyCommitment, SignatureKey};
 use miden_protocol::account::{
@@ -19,27 +27,24 @@ use miden_protocol::assembly::debuginfo::Location;
 use miden_protocol::assembly::{SourceFile, SourceManagerSync, SourceSpan};
 use miden_protocol::asset::{AssetId, AssetWitness};
 use miden_protocol::block::BlockNumber;
+use miden_protocol::block::code_tree::{CodeTreeRoot, CodeWitness, PartialCodeTree};
+use miden_protocol::code::ProcedureRoot;
 use miden_protocol::crypto::merkle::smt::SmtProof;
 use miden_protocol::errors::TransactionInputError;
-use miden_protocol::note::{
-    NoteRecipient,
-    NoteScript,
-    NoteScriptRoot,
-    NoteStorage,
-    PartialNoteMetadata,
-};
+use miden_protocol::note::NoteRecipient;
 use miden_protocol::transaction::{
     AccountInputs,
+    IesSealSeed,
     InputNote,
     InputNotes,
     RawOutputNote,
     TransactionAdviceInputs,
+    TransactionCodePatch,
     TransactionInputs,
     TransactionLogs,
     TransactionSummary,
 };
 use miden_protocol::vm::{AdviceMap, EventId, EventName};
-use miden_standards::note::StandardNote;
 
 use crate::auth::{SigningInputs, TransactionAuthenticator};
 use crate::errors::TransactionKernelError;
@@ -51,6 +56,7 @@ use crate::host::{
     TransactionProgress,
     TransactionProgressEvent,
     TxSummaryOrSignature,
+    code_patch_advice,
 };
 use crate::{AccountProcedureIndexMap, DataStore};
 
@@ -126,7 +132,10 @@ where
         authenticator: Option<&'auth AUTH>,
         ref_block: BlockNumber,
         block_commitments: BTreeMap<BlockNumber, Word>,
+        code_tree_root: CodeTreeRoot,
+        expected_output_note_recipients: Vec<NoteRecipient>,
         source_manager: Arc<dyn SourceManagerSync>,
+        ies_seal_seed: Option<IesSealSeed>,
     ) -> Result<Self, TransactionKernelError> {
         let base_host = TransactionBaseHost::new(
             account,
@@ -135,6 +144,9 @@ where
             mast_store,
             scripts_mast_store,
             acct_procedure_index_map,
+            PartialCodeTree::new(code_tree_root),
+            expected_output_note_recipients,
+            ies_seal_seed,
         )?;
 
         Ok(Self {
@@ -226,6 +238,111 @@ where
         Ok(vec![AdviceMutation::extend_advice_stack_with(encoded_signature)])
     }
 
+    /// Handles the load of the code patch by the kernel.
+    ///
+    /// The host starts without code witnesses. It requests the witnesses of the top-level roots,
+    /// gets the code to register of the absent ones from the data store, and then requests the
+    /// witnesses of the procedures of this code.
+    async fn on_code_patch_before_loaded(
+        &mut self,
+    ) -> Result<Vec<AdviceMutation>, TransactionKernelError> {
+        self.fetch_code_witnesses(self.base_host.code_patch_top_level_roots()).await?;
+
+        let absent_roots = self.base_host.absent_top_level_roots()?;
+        let code_to_register = if absent_roots.is_empty() {
+            Vec::new()
+        } else {
+            self.base_host
+                .store()
+                .get_code_to_register(absent_roots)
+                .await
+                .map_err(TransactionKernelError::GetCodeToRegister)?
+        };
+
+        let source = self.base_host.code_patch_source(&code_to_register)?;
+        self.fetch_code_witnesses(source.procedure_roots()).await?;
+
+        let code_patch = self.base_host.build_code_patch(&source)?;
+        let mut advice_mutations = self.base_host.code_patch_witness_advice(&code_patch)?;
+        advice_mutations.push(code_patch_advice(&code_patch));
+        self.record_code_witnesses(
+            code_patch.created_procedures().into_iter().chain(code_patch.dependencies()),
+        )?;
+        self.base_host.set_code_patch(code_patch);
+
+        Ok(advice_mutations)
+    }
+
+    /// Handles the verification of a top-level procedure root that the code patch does not create.
+    ///
+    /// The host has the witnesses of the top-level roots that it knew at the load. It does not know
+    /// the script root of a note that the auth procedure creates, so it requests the witness now.
+    async fn on_code_patch_before_witness_verified(
+        &mut self,
+        procedure_root: ProcedureRoot,
+    ) -> Result<Vec<AdviceMutation>, TransactionKernelError> {
+        self.fetch_code_witnesses([procedure_root]).await?;
+        self.record_code_witnesses([procedure_root])?;
+
+        self.base_host.on_code_patch_before_witness_verified(procedure_root)
+    }
+
+    /// Requests the code witnesses of the procedure roots that the host does not track yet from the
+    /// data store, and adds them to the available witnesses.
+    ///
+    /// The host can fetch more witnesses than the kernel verifies, because it does not know which
+    /// procedures the code patch reaches before it builds the patch. Only the verified witnesses go
+    /// into the transaction inputs (see [`Self::record_code_witnesses`]).
+    async fn fetch_code_witnesses(
+        &mut self,
+        procedure_roots: impl IntoIterator<Item = ProcedureRoot>,
+    ) -> Result<(), TransactionKernelError> {
+        let procedure_roots = procedure_roots
+            .into_iter()
+            .filter(|procedure_root| !self.base_host.code_tree().is_tracked(procedure_root))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+        if procedure_roots.is_empty() {
+            return Ok(());
+        }
+
+        let code_tree_root = self.base_host.code_tree().root();
+        let witnesses = self
+            .base_host
+            .store()
+            .get_code_witnesses(code_tree_root, procedure_roots)
+            .await
+            .map_err(|source| TransactionKernelError::GetCodeWitnesses {
+                code_tree_root,
+                source,
+            })?;
+
+        self.base_host.add_code_witnesses(witnesses)?;
+
+        Ok(())
+    }
+
+    /// Records the code witnesses of the procedure roots that the kernel verifies, so that a
+    /// re-execution can build the same code patch.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the code witness of a procedure root is not available.
+    fn record_code_witnesses(
+        &mut self,
+        procedure_roots: impl IntoIterator<Item = ProcedureRoot>,
+    ) -> Result<(), TransactionKernelError> {
+        for procedure_root in procedure_roots {
+            let witness = self.base_host.code_tree().open(&procedure_root).map_err(|source| {
+                TransactionKernelError::MissingCodeWitness { procedure_root, source }
+            })?;
+            self.lazy_loaded_data.code_witnesses.insert(procedure_root, witness);
+        }
+
+        Ok(())
+    }
+
     /// Handles a request for a storage map witness by querying the data store for a merkle path.
     ///
     /// Note that we request witnesses against the _initial_ map root of the accounts. See also
@@ -298,18 +415,14 @@ where
     /// witnesses for the initial vault root.
     async fn on_account_vault_asset_witness_requested(
         &mut self,
-        active_account_id: AccountId,
+        account_id: AccountId,
         vault_root: Word,
         asset_id: AssetId,
     ) -> Result<Vec<AdviceMutation>, TransactionKernelError> {
         let asset_witnesses = self
             .base_host
             .store()
-            .get_vault_asset_witnesses(
-                active_account_id,
-                vault_root,
-                BTreeSet::from_iter([asset_id]),
-            )
+            .get_vault_asset_witnesses(account_id, vault_root, BTreeSet::from_iter([asset_id]))
             .await
             .map_err(|err| TransactionKernelError::GetVaultAssetWitness {
                 vault_root,
@@ -319,84 +432,9 @@ where
 
         self.lazy_loaded_data
             .asset_witnesses
-            .extend(asset_witnesses.iter().cloned().map(|witness| (active_account_id, witness)));
+            .extend(asset_witnesses.iter().cloned().map(|witness| (account_id, witness)));
 
         Ok(asset_witnesses.into_iter().flat_map(asset_witness_to_advice_mutation).collect())
-    }
-
-    /// Handles a request for a [`NoteScript`] during transaction execution when the script is not
-    /// already in the advice provider.
-    ///
-    /// Standard note scripts (P2ID, etc.) are resolved directly from [`StandardNote`], avoiding a
-    /// data store round-trip. Non-standard scripts are fetched from the [`DataStore`].
-    ///
-    /// The resolved script is used to build a [`NoteRecipient`], which is then used to create
-    /// an [`OutputNoteBuilder`]. This function is only called for notes where the script is not
-    /// already in the advice provider.
-    ///
-    /// # Errors
-    /// Returns an error if:
-    /// - The note is public and the script is not found in the data store.
-    /// - Constructing the recipient with the fetched script does not match the expected recipient
-    ///   digest.
-    /// - The data store returns an error when fetching the script.
-    async fn on_note_script_requested(
-        &mut self,
-        note_idx: usize,
-        recipient_digest: Word,
-        script_root: Word,
-        metadata: PartialNoteMetadata,
-        note_storage: NoteStorage,
-        serial_num: Word,
-    ) -> Result<Vec<AdviceMutation>, TransactionKernelError> {
-        // Resolve standard note scripts directly, avoiding a data store round-trip.
-        let script_root = NoteScriptRoot::from_raw(script_root);
-        let note_script: Option<NoteScript> =
-            if let Some(standard_note) = StandardNote::from_script_root(script_root) {
-                Some(standard_note.script())
-            } else {
-                self.base_host.store().get_note_script(script_root).await.map_err(|err| {
-                    TransactionKernelError::other_with_source(
-                        "failed to retrieve note script from data store",
-                        err,
-                    )
-                })?
-            };
-
-        match note_script {
-            Some(note_script) => {
-                let script_felts = note_script.to_elements();
-                self.lazy_loaded_data.note_scripts.push(note_script.clone());
-                let recipient = NoteRecipient::new(serial_num, note_script, note_storage);
-
-                if recipient.digest() != recipient_digest {
-                    return Err(TransactionKernelError::other(format!(
-                        "recipient digest is {recipient_digest}, but recipient constructed from raw inputs has digest {}",
-                        recipient.digest()
-                    )));
-                }
-
-                self.base_host.output_note_from_recipient(note_idx, metadata, recipient)?;
-
-                Ok(vec![AdviceMutation::extend_map(AdviceMap::from_iter([(
-                    Word::from(script_root),
-                    script_felts,
-                )]))])
-            },
-            None if metadata.is_private() => {
-                self.base_host.output_note_from_recipient_digest(
-                    note_idx,
-                    metadata,
-                    recipient_digest,
-                )?;
-
-                Ok(Vec::new())
-            },
-            None => Err(TransactionKernelError::other(format!(
-                "note script with root {} not found in data store for public note",
-                Word::from(script_root),
-            ))),
-        }
     }
 
     /// Consumes `self` and returns the account delta, input and output notes, logs, transaction
@@ -411,8 +449,10 @@ where
         TransactionLogs,
         TransactionProgress,
         LazyLoadedData,
+        TransactionCodePatch,
     ) {
-        let (account_patch, input_notes, output_notes, logs) = self.base_host.into_parts();
+        let (account_patch, input_notes, output_notes, logs, code_patch) =
+            self.base_host.into_parts();
 
         (
             account_patch,
@@ -421,6 +461,7 @@ where
             logs,
             self.tx_progress,
             self.lazy_loaded_data,
+            code_patch.expect("code patch should have been built"),
         )
     }
 
@@ -439,15 +480,12 @@ where
 
 /// The data the host loaded lazily during transaction execution.
 ///
-/// Adding it to the [`TransactionInputs`] lets the transaction be re-executed (e.g. to prove it)
-/// without fetching the data again.
+/// Adding it to the [`TransactionInputs`] lets the transaction be re-executed without fetching the
+/// data again.
 #[derive(Debug, Default)]
 pub(crate) struct LazyLoadedData {
     /// The foreign accounts the transaction accessed.
     foreign_accounts: Vec<AccountInputs>,
-
-    /// The scripts of output notes whose script was not in the advice provider.
-    note_scripts: Vec<NoteScript>,
 
     /// The signatures the authenticator generated.
     signatures: Vec<BoundSignature>,
@@ -461,6 +499,9 @@ pub(crate) struct LazyLoadedData {
     ///
     /// They are fetched against the initial map roots, so they fit the initial partial accounts.
     storage_map_witnesses: Vec<(AccountId, StorageMapWitness)>,
+
+    /// The code witnesses that the kernel verified.
+    code_witnesses: BTreeMap<ProcedureRoot, CodeWitness>,
 }
 
 impl LazyLoadedData {
@@ -476,9 +517,6 @@ impl LazyLoadedData {
         for foreign_account in self.foreign_accounts {
             tx_inputs.add_foreign_account(foreign_account)?;
         }
-        for note_script in self.note_scripts {
-            tx_inputs.add_note_script(note_script);
-        }
         for signature in self.signatures {
             tx_inputs.add_signature(signature)?;
         }
@@ -489,6 +527,7 @@ impl LazyLoadedData {
         for (account_id, witness) in self.storage_map_witnesses {
             tx_inputs.add_storage_map_witnesses(account_id, [witness])?;
         }
+        tx_inputs.add_code_witnesses(self.code_witnesses.into_values())?;
 
         Ok(())
     }
@@ -525,9 +564,21 @@ where
     fn get_mast_forest(
         &self,
         node_digest: &Word,
-    ) -> impl FutureMaybeSend<Option<LoadedMastForest>> {
-        let mast_forest = self.base_host.get_mast_forest(node_digest);
-        async move { mast_forest }
+    ) -> impl FutureMaybeSend<Result<Option<LoadedMastForest>, MastForestLoadError>> {
+        let script_forest = self.base_host.scripts_mast_store().get(node_digest);
+        let procedure_root = ProcedureRoot::from_raw(*node_digest);
+
+        async move {
+            if script_forest.is_some() {
+                return Ok(script_forest);
+            }
+
+            self.base_host
+                .store()
+                .get_mast_forest(procedure_root)
+                .await
+                .map_err(|error| Box::new(error) as MastForestLoadError)
+        }
     }
 
     fn on_event(
@@ -575,6 +626,14 @@ where
                     self.base_host.on_account_on_asset_delta_computation(update)
                 },
 
+                TransactionEvent::AccountPushPatchCommitmentBodyBlockCount => {
+                    self.base_host.on_account_push_patch_commitment_body_block_count()
+                },
+
+                TransactionEvent::AccountPushDeltaCommitmentBodyBlockCount => {
+                    self.base_host.on_account_push_delta_commitment_body_block_count()
+                },
+
                 TransactionEvent::AccountStorageAfterSetItem { slot_name, new_value } => {
                     self.base_host.on_account_storage_after_set_item(slot_name, new_value)
                 },
@@ -592,16 +651,12 @@ where
                 ),
 
                 TransactionEvent::AccountVaultBeforeAssetAccess {
-                    active_account_id,
+                    account_id,
                     vault_root,
                     asset_id,
                 } => {
-                    self.on_account_vault_asset_witness_requested(
-                        active_account_id,
-                        vault_root,
-                        asset_id,
-                    )
-                    .await
+                    self.on_account_vault_asset_witness_requested(account_id, vault_root, asset_id)
+                        .await
                 },
 
                 TransactionEvent::AccountStorageBeforeMapItemAccess {
@@ -644,22 +699,6 @@ where
                         RecipientData::Recipient(note_recipient) => self
                             .base_host
                             .output_note_from_recipient(note_idx, metadata, note_recipient),
-                        RecipientData::ScriptMissing {
-                            recipient_digest,
-                            serial_num,
-                            script_root,
-                            note_storage,
-                        } => {
-                            self.on_note_script_requested(
-                                note_idx,
-                                recipient_digest,
-                                script_root,
-                                metadata,
-                                note_storage,
-                                serial_num,
-                            )
-                            .await
-                        },
                     }
                 },
 
@@ -678,6 +717,12 @@ where
 
                 TransactionEvent::InputNoteIndexLookup { note_id } => {
                     Ok(self.base_host.on_input_note_index_lookup(note_id))
+                },
+
+                TransactionEvent::CodePatchBeforeLoaded => self.on_code_patch_before_loaded().await,
+
+                TransactionEvent::CodePatchBeforeWitnessVerified { procedure_root } => {
+                    self.on_code_patch_before_witness_verified(procedure_root).await
                 },
 
                 TransactionEvent::AuthRequest {
@@ -699,6 +744,10 @@ where
                 // This always returns an error to abort the transaction.
                 TransactionEvent::Unauthorized { tx_summary } => {
                     Err(TransactionKernelError::Unauthorized(Box::new(tx_summary)))
+                },
+
+                TransactionEvent::IesEcgfp5EidosSeal(request) => {
+                    self.base_host.on_ies_seal_requested(request)
                 },
 
                 TransactionEvent::LinkMapSet { advice_mutation } => Ok(advice_mutation),

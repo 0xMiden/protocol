@@ -20,6 +20,15 @@ pub enum TransactionLogDetails {
 }
 
 impl TransactionLogDetails {
+    /// Returns the log details that a transaction against the provided native account submits.
+    pub fn new(native_account_id: AccountId, logs: TransactionLogs) -> Self {
+        if native_account_id.is_public() {
+            Self::Public(logs)
+        } else {
+            Self::Private(logs.commitment())
+        }
+    }
+
     /// Returns the cached public or supplied private transaction logs commitment.
     pub fn commitment(&self) -> Word {
         match self {

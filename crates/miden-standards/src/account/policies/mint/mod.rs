@@ -4,12 +4,15 @@
 use alloc::vec::Vec;
 
 use miden_protocol::account::{AccountComponent, AccountProcedureRoot};
+use miden_protocol::note::NoteScriptRoot;
 use thiserror::Error;
 
 mod allow_all;
+mod note_script_only;
 mod owner_only;
 
 pub use allow_all::MintAllowAll;
+pub use note_script_only::MintNoteScriptOnly;
 pub use owner_only::MintOwnerOnly;
 
 // MINT POLICY ERROR
@@ -34,8 +37,9 @@ pub enum MintPolicyError {
 /// Binds the procedure root the manager dispatches to (via `dyncall`) with any companion
 /// [`AccountComponent`]s that must be installed for the procedure to work.
 ///
-/// Construct via [`Self::allow_all`], [`Self::owner_only`], or [`Self::custom`]. Pass to the
-/// [`super::TokenPolicyManager`] builder via `active_mint_policy` or `allowed_mint_policy`.
+/// Construct via [`Self::allow_all`], [`Self::owner_only`], [`Self::note_script_only`], or
+/// [`Self::custom`]. Pass to the [`super::TokenPolicyManager`] builder via `active_mint_policy` or
+/// `allowed_mint_policy`.
 ///
 /// # Policy interface
 ///
@@ -67,6 +71,22 @@ impl MintPolicy {
         Self {
             root: MintOwnerOnly::root(),
             components: vec![MintOwnerOnly.into()],
+        }
+    }
+
+    /// Returns a mint policy that accepts a mint only while the account consumes a note with
+    /// `script_root`.
+    ///
+    /// The policy restricts how the account mints, not who creates the notes it mints through: it
+    /// is only as restrictive as the note script, which has to enforce the conditions of a mint
+    /// itself.
+    ///
+    /// The script root is written to the [`MintNoteScriptOnly`] component's storage slot, so an
+    /// account can allow one script root only.
+    pub fn note_script_only(script_root: NoteScriptRoot) -> Self {
+        Self {
+            root: MintNoteScriptOnly::root(),
+            components: vec![MintNoteScriptOnly::new(script_root).into()],
         }
     }
 

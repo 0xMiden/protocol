@@ -1,4 +1,5 @@
 use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use anyhow::Context;
@@ -18,10 +19,10 @@ const DEFAULT_VALIDATOR_COUNT: usize = 3;
 // ================================================================================================
 
 use itertools::Itertools;
-use miden_processor::crypto::random::RandomCoin;
 use miden_protocol::account::{
     Account,
     AccountBuilder,
+    AccountCode,
     AccountComponent,
     AccountId,
     AccountPatch,
@@ -29,12 +30,14 @@ use miden_protocol::account::{
     AccountUpdateDetails,
     StorageSlot,
 };
+use miden_protocol::assembly::mast::MastForestError;
 use miden_protocol::asset::{Asset, AssetAmount, AssetId, FungibleAsset, TokenSymbol};
 use miden_protocol::block::account_tree::AccountTree;
 use miden_protocol::block::nullifier_tree::NullifierTree;
 use miden_protocol::block::{
     BlockAccountUpdate,
     BlockBody,
+    BlockCodePatch,
     BlockHeader,
     BlockNoteTree,
     BlockNumber,
@@ -45,15 +48,19 @@ use miden_protocol::block::{
     ProvenBlock,
     ValidatorConfig,
 };
+use miden_protocol::code::CodeRegistry;
 use miden_protocol::crypto::dsa::ecdsa_k256_keccak::SigningKey;
 use miden_protocol::crypto::merkle::smt::Smt;
+use miden_protocol::crypto::rand::EidosRandomCoin;
 use miden_protocol::errors::NoteError;
 use miden_protocol::note::{Note, NoteDetails, NoteScriptRoot, NoteType};
 use miden_protocol::protocol_config::ProtocolConfig;
 use miden_protocol::testing::account_id::ACCOUNT_ID_FEE_FAUCET;
 use miden_protocol::testing::random_secret_key::random_secret_key;
-use miden_protocol::transaction::{OrderedTransactionHeaders, RawOutputNote};
-use miden_protocol::{MAX_OUTPUT_NOTES_PER_BATCH, Word};
+use miden_protocol::transaction::{RawOutputNote, TransactionKernel};
+use miden_protocol::utils::sync::LazyLock;
+use miden_protocol::{CoreLibrary, MAX_OUTPUT_NOTES_PER_BATCH, MastForest, ProtocolLib, Word};
+use miden_standards::StandardsLib;
 use miden_standards::account::access::{AccessControl, Authority, Pausable, PausableManager};
 use miden_standards::account::auth::{AuthNetworkAccount, SponsorshipPolicy};
 use miden_standards::account::faucets::{FungibleFaucet, NonFungibleFaucet, TokenName};
@@ -62,8 +69,9 @@ use miden_standards::account::note_creator::NoteCreator;
 use miden_standards::account::policies::{
     BurnPolicy,
     MintPolicy,
+    ReceivePolicy,
+    SendPolicy,
     TokenPolicyManager,
-    TransferPolicy,
 };
 use miden_standards::account::wallets::BasicWallet;
 use miden_standards::note::{BurnNote, MintNote, P2idNote, P2ideNote, SwapNote, TxFeeNote};
@@ -122,7 +130,7 @@ pub struct MockChainBuilder {
     accounts: BTreeMap<AccountId, Account>,
     account_authenticators: BTreeMap<AccountId, AccountAuthenticator>,
     notes: Vec<RawOutputNote>,
-    rng: RandomCoin,
+    rng: EidosRandomCoin,
     validator_signing_keys: Option<Vec<SigningKey>>,
     // Fee parameters.
     fee_faucet_id: AccountId,
@@ -149,7 +157,7 @@ impl MockChainBuilder {
             accounts: BTreeMap::new(),
             account_authenticators: BTreeMap::new(),
             notes: Vec::new(),
-            rng: RandomCoin::new(Default::default()),
+            rng: EidosRandomCoin::new(Default::default()),
             validator_signing_keys: None,
             fee_faucet_id,
             verification_base_fee: 0,
@@ -209,6 +217,14 @@ impl MockChainBuilder {
 
     /// Consumes the builder, creates the genesis block of the chain and returns the [`MockChain`].
     pub fn build(self) -> anyhow::Result<MockChain> {
+        let code_registry = genesis_code_registry(
+            self.accounts
+                .values()
+                .filter(|account| account.id().is_public())
+                .map(Account::code),
+        )?;
+        let code_tree = code_registry.to_code_tree();
+
         // Create the genesis block, consisting of the provided accounts and notes.
         let block_account_updates: Vec<BlockAccountUpdate> = self
             .accounts
@@ -246,11 +262,17 @@ impl MockChainBuilder {
             .map(|batch_notes| batch_notes.into_iter().enumerate().collect::<Vec<_>>())
             .collect();
 
-        let created_nullifiers = Vec::new();
-        let transactions = OrderedTransactionHeaders::new_unchecked(Vec::new());
-
         let note_tree = BlockNoteTree::from_note_batches(&output_note_batches)
             .context("failed to create block note tree")?;
+
+        let body = BlockBody::new_unchecked(
+            block_account_updates,
+            output_note_batches,
+            Vec::new(),
+            Vec::new(),
+            Default::default(),
+            BlockCodePatch::default(),
+        );
 
         let prev_block_commitment = Word::empty();
         let block_num = BlockNumber::from(0u32);
@@ -258,7 +280,7 @@ impl MockChainBuilder {
         let account_root = account_tree.root();
         let nullifier_root = NullifierTree::<Smt>::default().root();
         let note_root = note_tree.root();
-        let tx_commitment = transactions.commitment();
+        let tx_commitment = body.compute_transactions_commitment();
         let timestamp = MockChain::TIMESTAMP_START_SECS;
         let fee_parameters = FeeParameters::new(self.verification_base_fee);
         let protocol_config = ProtocolConfig::current(AssetId::new_fungible(self.fee_faucet_id))
@@ -280,44 +302,27 @@ impl MockChainBuilder {
             chain_commitment,
             account_root,
             nullifier_root,
+            code_tree.root(),
             note_root,
             tx_commitment,
-            validator_config.clone(),
+            validator_config,
             fee_parameters,
             protocol_config.to_commitment(),
             None,
             timestamp,
         );
 
-        let body = BlockBody::new_unchecked(
-            block_account_updates,
-            output_note_batches,
-            created_nullifiers,
-            transactions,
-        );
-
         // The genesis block is the trust root: it is self-signed by the validator set it commits
         // as the signer of block 1.
-        let signatures = BlockSignatures::new(
-            validator_config
-                .keys()
-                .iter()
-                .map(|key| {
-                    let signer = validator_secret_keys
-                        .iter()
-                        .find(|sk| &sk.public_key() == key)
-                        .expect("a signer should exist for every validator key");
-                    signer.sign(header.commitment())
-                })
-                .collect(),
-        )
-        .expect("signature count same as validator key count");
+        let signatures = BlockSignatures::sign(&validator_secret_keys, header.commitment());
         let block_proof = miden_protocol::testing::dummy_execution_proof();
         let genesis_block = ProvenBlock::new_unchecked(header, body, signatures, block_proof);
 
         MockChain::from_genesis_block(
             genesis_block,
             account_tree,
+            code_tree,
+            code_registry,
             self.account_authenticators,
             validator_secret_keys,
             protocol_config,
@@ -490,8 +495,8 @@ impl MockChainBuilder {
         let token_policy_manager = TokenPolicyManager::builder()
             .active_mint_policy(MintPolicy::allow_all())
             .active_burn_policy(BurnPolicy::allow_all())
-            .active_send_policy(TransferPolicy::allow_all())
-            .active_receive_policy(TransferPolicy::allow_all())
+            .active_send_policy(SendPolicy::allow_all())
+            .active_receive_policy(ReceivePolicy::allow_all())
             .build();
 
         let account_builder = AccountBuilder::new(self.rng.random())
@@ -565,8 +570,8 @@ impl MockChainBuilder {
         let token_policy_manager = TokenPolicyManager::builder()
             .active_mint_policy(mint_policy)
             .active_burn_policy(BurnPolicy::allow_all())
-            .active_send_policy(TransferPolicy::allow_all())
-            .active_receive_policy(TransferPolicy::allow_all())
+            .active_send_policy(SendPolicy::allow_all())
+            .active_receive_policy(ReceivePolicy::allow_all())
             .build();
 
         let allowed_script_roots: BTreeSet<NoteScriptRoot> = allowed_script_roots
@@ -599,10 +604,27 @@ impl MockChainBuilder {
         let token_policy_manager = TokenPolicyManager::builder()
             .active_mint_policy(MintPolicy::owner_only())
             .active_burn_policy(BurnPolicy::allow_all())
-            .active_send_policy(TransferPolicy::allow_all())
-            .active_receive_policy(TransferPolicy::allow_all())
+            .active_send_policy(SendPolicy::allow_all())
+            .active_receive_policy(ReceivePolicy::allow_all())
             .build();
 
+        self.add_existing_network_faucet_with_policies(
+            owner_account_id,
+            faucet,
+            allowed_script_roots,
+            token_policy_manager,
+        )
+    }
+
+    /// Same as [`Self::add_existing_network_faucet_with_metadata`], but installs the provided
+    /// `token_policy_manager` instead of the default policies.
+    pub fn add_existing_network_faucet_with_policies(
+        &mut self,
+        owner_account_id: AccountId,
+        faucet: FungibleFaucet,
+        allowed_script_roots: impl IntoIterator<Item = NoteScriptRoot>,
+        token_policy_manager: TokenPolicyManager,
+    ) -> anyhow::Result<Account> {
         let allowed_script_roots: BTreeSet<NoteScriptRoot> = allowed_script_roots
             .into_iter()
             .chain([MintNote::script_root(), BurnNote::script_root()])
@@ -954,7 +976,7 @@ impl MockChainBuilder {
     /// Returns a mutable reference to the builder's RNG.
     ///
     /// This can be used when creating accounts or notes and randomness is required.
-    pub fn rng_mut(&mut self) -> &mut RandomCoin {
+    pub fn rng_mut(&mut self) -> &mut EidosRandomCoin {
         &mut self.rng
     }
 
@@ -968,4 +990,58 @@ impl Default for MockChainBuilder {
     fn default() -> Self {
         Self::new()
     }
+}
+
+// HELPERS
+// ================================================================================================
+
+/// The code registry of the default libraries, cached because merging them is expensive.
+static DEFAULT_CODE_REGISTRY: LazyLock<Result<CodeRegistry, MastForestError>> =
+    LazyLock::new(|| {
+        let libraries = [
+            TransactionKernel::package(),
+            CoreLibrary::default().package(),
+            ProtocolLib::default().package(),
+            StandardsLib::default().package(),
+        ];
+        let (mast, _) =
+            MastForest::merge(libraries.iter().map(|library| library.mast_forest().as_ref()))?;
+
+        Ok(CodeRegistry::new(Arc::new(mast)))
+    });
+
+/// Returns the genesis code registry: the default libraries and the code of the public genesis
+/// accounts.
+///
+/// The genesis block creates the public accounts, so it carries only their
+/// [minimal](AccountCode::to_minimal) code, and the registry is the only source of their code.
+fn genesis_code_registry<'code>(
+    public_account_codes: impl Iterator<Item = &'code AccountCode>,
+) -> anyhow::Result<CodeRegistry> {
+    let default_registry = default_code_registry()?;
+    let account_forests: Vec<_> = public_account_codes.map(AccountCode::mast).collect();
+    // Merging rebuilds the large forest of the default libraries, so skip it if possible.
+    if account_forests.is_empty() {
+        return Ok(default_registry);
+    }
+
+    let (mast, _) = MastForest::merge(
+        core::iter::once(default_registry.mast().as_ref())
+            .chain(account_forests.iter().map(Arc::as_ref)),
+    )
+    .context("failed to merge the code of the genesis accounts into the code registry")?;
+
+    Ok(CodeRegistry::new(Arc::new(mast)))
+}
+
+/// Returns the code registry with the default libraries that other code can reference.
+///
+/// It contains all procedures of the transaction kernel, because code references
+/// `exec_kernel_proc` for each `syscall`. The genesis code tree is derived from its procedure
+/// roots, so the tree also contains all kernel procedures.
+fn default_code_registry() -> anyhow::Result<CodeRegistry> {
+    DEFAULT_CODE_REGISTRY
+        .as_ref()
+        .cloned()
+        .map_err(|error| anyhow::anyhow!("failed to merge the default libraries: {error}"))
 }

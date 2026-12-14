@@ -1,6 +1,9 @@
 mod header;
 pub use header::{BlockHeader, FeeParameters};
 
+mod code_patch;
+pub use code_patch::{BlockCodePatch, BlockCodePatchCommitment};
+
 mod block_body;
 pub use block_body::BlockBody;
 
@@ -20,7 +23,12 @@ mod validator_config;
 pub use validator_config::ValidatorConfig;
 
 mod block_signatures;
-pub use block_signatures::{BlockSignatures, SignatureVerificationError};
+pub use block_signatures::{
+    BlockSignatures,
+    BlockSignaturesError,
+    SignatureVerificationError,
+    ValidatorSignature,
+};
 
 mod signed_block;
 pub use signed_block::{SignedBlock, SignedBlockError};

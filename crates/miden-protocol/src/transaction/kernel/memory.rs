@@ -1,9 +1,10 @@
 use miden_core::program::KernelDescriptor;
 
 use crate::WORD_SIZE;
+use crate::account::AccountHeader;
+
 // TYPE ALIASES
 // ================================================================================================
-use crate::account::AccountHeader;
 
 pub type MemoryAddress = u32;
 pub type MemoryOffset = u32;
@@ -22,7 +23,7 @@ pub type StorageSlot = u8;
 // | Bookkeeping                 | 1_200         | 85               |                                             |
 // | Transaction logs            | 1_300         | 8                | Counters, dirty flag, commitment            |
 // | Global inputs               | 1_600         | 40               |                                             |
-// | Block header                | 2_000         | 44               |                                             |
+// | Block header                | 2_000         | 52               |                                             |
 // | Protocol config             | 2_200         | 24               |                                             |
 // | Partial blockchain          | 2_400         | 132              |                                             |
 // | Transaction log commitments | 3_000         | 256              | 64 individual transaction log commitments   |
@@ -32,6 +33,7 @@ pub type StorageSlot = u8;
 // | Input notes                 | 4_194_304     | 1_114_112        | nullifiers data segment (2^16 elements)     |
 // |                             |               |                  | + 1024 input notes max, 1024 elements each  |
 // | Output notes                | 16_777_216    | 1_048_576        | 1024 output notes max, 1024 elements each   |
+// | Code patch                  | 17_825_792    | 4_104            | 2 lists of 512 roots max + a num_roots word |
 // | Link Map Memory             | 33_554_432    | 33_554_432       | Enough for 2_097_151 key-value pairs        |
 
 // Relative layout of one account
@@ -228,26 +230,29 @@ pub const ACCT_DB_ROOT_PTR: MemoryAddress = 2012;
 /// The memory address at which the nullifier db root is store.
 pub const NULLIFIER_DB_ROOT_PTR: MemoryAddress = 2016;
 
+/// The memory address at which the code tree root is stored.
+pub const CODE_TREE_ROOT_PTR: MemoryAddress = 2020;
+
 /// The memory address at which the TX commitment is stored.
-pub const TX_COMMITMENT_PTR: MemoryAddress = 2020;
+pub const TX_COMMITMENT_PTR: MemoryAddress = 2024;
 
 /// The memory address at which the protocol config commitment is stored.
-pub const PROTOCOL_CONFIG_COMMITMENT_PTR: MemoryAddress = 2024;
+pub const PROTOCOL_CONFIG_COMMITMENT_PTR: MemoryAddress = 2028;
 
 /// The memory address at which the validator config commitment is stored.
-pub const VALIDATOR_CONFIG_COMMITMENT_PTR: MemoryAddress = 2028;
+pub const VALIDATOR_CONFIG_COMMITMENT_PTR: MemoryAddress = 2032;
 
 /// The memory address at which the next protocol config commitment is stored.
-pub const NEXT_PROTOCOL_CONFIG_COMMITMENT_PTR: MemoryAddress = 2032;
+pub const NEXT_PROTOCOL_CONFIG_COMMITMENT_PTR: MemoryAddress = 2036;
 
 /// The memory address at which the fee parameters are stored.
-pub const FEE_PARAMETERS_PTR: MemoryAddress = 2036;
+pub const FEE_PARAMETERS_PTR: MemoryAddress = 2040;
 
 /// The index of the verification base fee within the block fee parameters.
 pub const VERIFICATION_BASE_FEE_IDX: DataIndex = 0;
 
 /// The memory address at which the note root is stored.
-pub const NOTE_ROOT_PTR: MemoryAddress = 2040;
+pub const NOTE_ROOT_PTR: MemoryAddress = 2048;
 
 // PROTOCOL CONFIG
 // ------------------------------------------------------------------------------------------------
@@ -514,7 +519,8 @@ pub const INPUT_NOTE_ASSETS_OFFSET: MemoryOffset = 48;
 // Offsets are measured in field elements, where n = num_assets and 0 <= i < n.
 //
 // The sealed flag starts at zero. Once set to one, asset and attachment mutations are rejected; it is
-// excluded from note commitments and serialization.
+// excluded from note commitments and serialization. The epilogue requires it to be one for every
+// output note.
 //
 // The DIRTY_FLAG is the binary flag which specifies whether the assets commitment stored in this
 // note is outdated. It holds 1 if some changes were made to the note assets since the last

@@ -33,12 +33,13 @@ message BlockHeader {
   primitives.Word chain_commitment = 5;
   primitives.Word account_root = 6;
   primitives.Word nullifier_root = 7;
-  primitives.Word note_root = 8;
-  primitives.Word tx_commitment = 9;
-  ValidatorConfig validator_config = 10;
-  FeeParameters fee_parameters = 11;
-  primitives.Word protocol_config_commitment = 12;
-  optional NextProtocolConfig next_protocol_config = 13;
+  primitives.Word code_tree_root = 8;
+  primitives.Word note_root = 9;
+  primitives.Word tx_commitment = 10;
+  ValidatorConfig validator_config = 11;
+  FeeParameters fee_parameters = 12;
+  primitives.Word protocol_config_commitment = 13;
+  optional NextProtocolConfig next_protocol_config = 14;
 }
 
 message BlockAccountUpdate {
@@ -56,15 +57,33 @@ message OutputNoteBatch {
   repeated IndexedOutputNote notes = 1;
 }
 
+message BatchTransactions {
+  repeated transaction.TransactionHeader transactions = 1;
+}
+
 message BlockBody {
   repeated BlockAccountUpdate updated_accounts = 1;
   repeated OutputNoteBatch output_note_batches = 2;
   repeated primitives.Word created_nullifiers = 3;
-  repeated transaction.TransactionHeader transactions = 4;
+  repeated BatchTransactions transactions = 4;
+  transaction.PublicTransactionLogs public_logs = 5;
+  BlockCodePatch code_patch = 6;
+}
+
+// The merged code patch of the batches of a block.
+message BlockCodePatch {
+  primitives.MastForest mast = 1;
+}
+
+// A validator's signature over a block header and the public key of the validator that produced
+// it; authenticity is checked by its consumer.
+message ValidatorSignature {
+  primitives.PublicKey public_key = 1;
+  primitives.Signature signature = 2;
 }
 
 message SignedBlock {
   BlockHeader header = 1;
   BlockBody body = 2;
-  repeated primitives.Signature signatures = 3;
+  repeated ValidatorSignature signatures = 3;
 }
