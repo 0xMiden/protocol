@@ -24,10 +24,14 @@ pub type TokenRestrictionState = u8
 # ================================================================================================
 
 # Slot holding the per-faucet map of token restrictions.
-# Map entries: [token_id_suffix, token_id_prefix, 0, 0] =>
-#              [state, replacement_token_id_suffix, replacement_token_id_prefix, 0]
-# The replacement token ID is set only for a confiscated token.
+# Map entries: [token_id_suffix, token_id_prefix, 0, 0] => [state, 0, 0, 0]
 const RESTRICTIONS_SLOT = word("miden::standards::faucets::policies::transfer::token_restriction::restrictions")
+
+# Slot holding the per-faucet map of the replacement tokens issued by confiscations.
+# Map entries: [token_id_suffix, token_id_prefix, 0, 0] => REPLACEMENT_VALUE
+# where the key is the token ID of the confiscated token and REPLACEMENT_VALUE is the asset value
+# of its replacement token.
+const REPLACEMENTS_SLOT = word("miden::standards::faucets::policies::transfer::token_restriction::replacements")
 
 # Restriction states stored at element 0 of the restriction value. An unrestricted token has no
 # entry in the map.
@@ -70,7 +74,7 @@ pub proc get_restriction(token_id: TokenId) -> TokenRestrictionState
     # => [slot_suffix, slot_prefix, KEY]
 
     exec.active_account::get_map_item
-    # => [state, replacement_token_id_suffix, replacement_token_id_prefix, 0]
+    # => [state, 0, 0, 0]
 
     movdn.3 drop drop drop
     # => [state]
@@ -145,10 +149,10 @@ end
 #! Confiscates the token with the given token ID and issues its replacement token to a new output
 #! note.
 #!
-#! The token may be unrestricted or frozen. It becomes confiscated, which is final, and its
-#! restriction records the token ID of the replacement token. The replacement token's asset value
-#! is the hash of [token_id_suffix, token_id_prefix, 0, 0] followed by SALT under
-#! REPLACEMENT_TOKEN_DOMAIN. If that replacement token is already issued, the confiscation fails,
+#! The token may be unrestricted or frozen. It becomes confiscated, which is final, and the
+#! replacements map records the asset value of its replacement token, so that anyone can rebuild
+#! the replacement token from the faucet's storage. The replacement token's asset value is the hash
+#! of [token_id_suffix, token_id_prefix, 0, 0] followed by SALT under REPLACEMENT_TOKEN_DOMAIN. If that replacement token is already issued, the confiscation fails,
 #! and the token can be confiscated with another salt.
 #!
 #! The replacement token is issued with `non_fungible::issue`, which runs no mint policy. The
@@ -201,11 +205,25 @@ pub proc confiscate(
     dup.1 dup.1 exec.non_fungible::assert_issued
     # => [token_id_suffix, token_id_prefix, REPLACEMENT_VALUE, tag, note_type, RECIPIENT]
 
-    # build the restriction value [STATE_CONFISCATED, replacement_token_id_suffix,
-    # replacement_token_id_prefix, 0] from the first two elements of the replacement value
-    push.0 dup.4 dup.4 push.STATE_CONFISCATED
-    # => [STATE_CONFISCATED, replacement_token_id_suffix, replacement_token_id_prefix, 0,
-    #     token_id_suffix, token_id_prefix, REPLACEMENT_VALUE, tag, note_type, RECIPIENT]
+    # record the replacement token of the confiscated token
+    dup.5 dup.5 dup.5 dup.5
+    # => [REPLACEMENT_VALUE, token_id_suffix, token_id_prefix, REPLACEMENT_VALUE, tag, note_type,
+    #     RECIPIENT]
+
+    dup.5 dup.5 exec.build_restrictions_map_key
+    # => [KEY, REPLACEMENT_VALUE, token_id_suffix, token_id_prefix, REPLACEMENT_VALUE, tag,
+    #     note_type, RECIPIENT]
+
+    push.REPLACEMENTS_SLOT[0..2]
+    # => [slot_suffix, slot_prefix, KEY, REPLACEMENT_VALUE, token_id_suffix, token_id_prefix,
+    #     REPLACEMENT_VALUE, tag, note_type, RECIPIENT]
+
+    exec.native_account::set_map_item dropw
+    # => [token_id_suffix, token_id_prefix, REPLACEMENT_VALUE, tag, note_type, RECIPIENT]
+
+    push.0.0.0 push.STATE_CONFISCATED
+    # => [STATE_CONFISCATED, 0, 0, 0, token_id_suffix, token_id_prefix, REPLACEMENT_VALUE, tag,
+    #     note_type, RECIPIENT]
 
     exec.set_restriction
     # => [old_state, REPLACEMENT_VALUE, tag, note_type, RECIPIENT]
@@ -226,8 +244,7 @@ end
 #! Outputs: [old_state]
 #!
 #! Where:
-#! - VALUE is the new restriction value of the token, [state, replacement_token_id_suffix,
-#!   replacement_token_id_prefix, 0].
+#! - VALUE is the new restriction value of the token, [state, 0, 0, 0].
 #! - token_id_suffix, token_id_prefix are the first two elements of the asset value.
 #! - old_state is the restriction state of the token before this procedure.
 #!
@@ -240,13 +257,13 @@ proc set_restriction(value: word, token_id: TokenId) -> TokenRestrictionState
     # => [slot_suffix, slot_prefix, KEY, VALUE]
 
     exec.native_account::set_map_item
-    # => [old_state, old_replacement_token_id_suffix, old_replacement_token_id_prefix, 0]
+    # => [old_state, 0, 0, 0]
 
     movdn.3 drop drop drop
     # => [old_state]
 end
 
-#! Builds the restrictions map key for the given token ID.
+#! Builds the key of the given token ID in the restrictions and replacements maps.
 #!
 #! Inputs:  [token_id_suffix, token_id_prefix]
 #! Outputs: [KEY]

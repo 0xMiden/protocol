@@ -1470,7 +1470,7 @@ async fn originator_confiscates_bond() -> anyhow::Result<()> {
     assert_eq!(
         setup.bond_restriction(&mock_chain, bond)?,
         TokenRestriction::Confiscated {
-            replacement: replacement_bond.id().asset_class()
+            replacement_value: replacement_bond.to_value_word()
         }
     );
     let nft_faucet_account = mock_chain.committed_account(nft_faucet_id)?;

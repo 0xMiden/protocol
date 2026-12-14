@@ -923,7 +923,9 @@ async fn confiscation_issues_replacement_token(
     // the restriction of the token links the replacement token, which is issued and unrestricted
     assert_eq!(
         faucet.restriction(token)?,
-        TokenRestriction::Confiscated { replacement: token_id(replacement) }
+        TokenRestriction::Confiscated {
+            replacement_value: replacement.to_value_word()
+        }
     );
     assert_eq!(faucet.status(replacement)?, AssetStatus::Issued);
     assert_eq!(faucet.restriction(replacement)?, TokenRestriction::Unrestricted);
@@ -967,7 +969,9 @@ async fn confiscation_with_issued_replacement_token_needs_another_salt(
     let replacement = replacement(token, salt(2));
     assert_eq!(
         faucet.restriction(token)?,
-        TokenRestriction::Confiscated { replacement: token_id(replacement) }
+        TokenRestriction::Confiscated {
+            replacement_value: replacement.to_value_word()
+        }
     );
     assert_eq!(faucet.status(replacement)?, AssetStatus::Issued);
 

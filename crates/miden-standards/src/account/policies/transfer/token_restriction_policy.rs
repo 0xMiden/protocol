@@ -68,7 +68,7 @@ impl From<TokenRestrictionPolicy> for AccountComponent {
     fn from(_: TokenRestrictionPolicy) -> Self {
         AccountComponent::new(
             TokenRestrictionPolicy::code().clone(),
-            vec![TokenRestrictionStorage::empty_slot()],
+            TokenRestrictionStorage::empty_slots(),
             TokenRestrictionPolicy::component_metadata(),
         )
         .expect("token restriction policy component should be valid")

@@ -64,8 +64,8 @@ end
 #! Confiscates the token with the given token ID and issues its replacement token to a new output
 #! note.
 #!
-#! The replacement token is derived from the token ID and SALT, and is the one recorded in the
-#! token's restriction. If the derived replacement token is already issued, the confiscation
+#! The replacement token is derived from the token ID and SALT, and its asset value is recorded in
+#! the faucet's replacements map. If the derived replacement token is already issued, the confiscation
 #! fails, and the token can be confiscated with another salt.
 #!
 #! The note is left unsealed so the caller can add attachments; the caller must seal it. Sealing

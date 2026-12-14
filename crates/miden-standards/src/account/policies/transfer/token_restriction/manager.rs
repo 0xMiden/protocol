@@ -51,15 +51,15 @@ procedure_root!(
 ///
 /// `confiscate` makes a token's restriction final and issues a replacement token to an output
 /// note, without running the faucet's mint policy. The replacement token is derived from the token
-/// ID and a salt chosen by the authority (see [`Self::replacement_token`]), and is the one recorded
-/// in [`TokenRestriction::Confiscated`](super::TokenRestriction::Confiscated). If the derived
-/// replacement token is already issued, the confiscation fails, and the token can be confiscated
-/// with another salt. Confiscation fails while the faucet is paused, since sealing the output note
-/// runs the faucet's send policy callback.
+/// ID and a salt chosen by the authority (see [`Self::replacement_token`]), and its asset value is
+/// recorded in [`TokenRestriction::Confiscated`](super::TokenRestriction::Confiscated). If the
+/// derived replacement token is already issued, the confiscation fails, and the token can be
+/// confiscated with another salt. Confiscation fails while the faucet is paused, since sealing the
+/// output note runs the faucet's send policy callback.
 ///
 /// Companion components required:
-/// - [`crate::account::policies::TokenRestrictionPolicy`] - installs the restrictions storage map
-///   and enforces the restrictions.
+/// - [`crate::account::policies::TokenRestrictionPolicy`] - installs the restrictions and
+///   replacements storage maps and enforces the restrictions.
 /// - [`crate::account::access::Authority`] - provides the auth dispatch.
 /// - [`crate::account::faucets::NonFungibleFaucet`] - provides the asset-status registry that
 ///   `freeze` and `confiscate` read, and in which `confiscate` issues the replacement token.
