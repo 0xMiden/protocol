@@ -538,13 +538,14 @@
     }
   },
   "consume PSWAP note (full fill, network account)": {
-    "prologue": 4146,
-    "total_cycles": 26681,
-    "notes_processing": 7245,
+    "provenance": "producer_measured",
+    "prologue": 4592,
+    "total_cycles": 30290,
+    "notes_processing": 7452,
     "note_execution": [
       {
         "note": "PSWAP",
-        "cycles": 7203
+        "cycles": 7410
       }
     ],
     "tx_script_processing": 41,
@@ -553,27 +554,28 @@
       "auth_procedure": 12695
     },
     "trace": {
-      "core_rows": 26727,
-      "chiplets_rows": 11934,
-      "poseidon2_permutation_rows": 31872,
-      "range_rows": 2043,
+      "core_rows": 30336,
+      "chiplets_rows": 6952,
+      "eidos_compression_rows": 71552,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 8976,
-        "bitwise_rows": 1408,
-        "memory_rows": 1548,
+        "hasher_rows": 5104,
+        "bitwise_rows": 202,
+        "memory_rows": 1644,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "consume PSWAP note (partial fill, network account)": {
-    "prologue": 4146,
-    "total_cycles": 30989,
-    "notes_processing": 10221,
+    "provenance": "producer_measured",
+    "prologue": 4592,
+    "total_cycles": 35556,
+    "notes_processing": 10351,
     "note_execution": [
       {
         "note": "PSWAP",
-        "cycles": 10179
+        "cycles": 10309
       }
     ],
     "tx_script_processing": 41,
@@ -582,72 +584,74 @@
       "auth_procedure": 12899
     },
     "trace": {
-      "core_rows": 31035,
-      "chiplets_rows": 13829,
-      "poseidon2_permutation_rows": 33760,
-      "range_rows": 2189,
+      "core_rows": 35602,
+      "chiplets_rows": 8041,
+      "eidos_compression_rows": 77280,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 10288,
-        "bitwise_rows": 1800,
-        "memory_rows": 1739,
+        "hasher_rows": 5952,
+        "bitwise_rows": 251,
+        "memory_rows": 1836,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "consume PSWAP note (full fill, public payback, network account)": {
-    "prologue": 4137,
-    "total_cycles": 27399,
-    "notes_processing": 7972,
+    "provenance": "producer_measured",
+    "prologue": 4495,
+    "total_cycles": 31460,
+    "notes_processing": 8188,
     "note_execution": [
       {
         "note": "PSWAP",
-        "cycles": 7930
+        "cycles": 8146
       }
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 15249,
-      "auth_procedure": 10718
+      "total": 18736,
+      "auth_procedure": 12695
     },
     "trace": {
-      "core_rows": 27445,
-      "chiplets_rows": 12132,
-      "poseidon2_permutation_rows": 32400,
-      "range_rows": 2081,
+      "core_rows": 31506,
+      "chiplets_rows": 7172,
+      "eidos_compression_rows": 74528,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 9128,
-        "bitwise_rows": 1432,
-        "memory_rows": 1570,
+        "hasher_rows": 5296,
+        "bitwise_rows": 205,
+        "memory_rows": 1669,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
     }
   },
   "consume PSWAP note (partial fill, public payback, network account)": {
-    "prologue": 4137,
-    "total_cycles": 31700,
-    "notes_processing": 10941,
+    "provenance": "producer_measured",
+    "prologue": 4495,
+    "total_cycles": 36697,
+    "notes_processing": 11058,
     "note_execution": [
       {
         "note": "PSWAP",
-        "cycles": 10899
+        "cycles": 11016
       }
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 16581,
-      "auth_procedure": 10922
+      "total": 21103,
+      "auth_procedure": 12899
     },
     "trace": {
-      "core_rows": 31746,
-      "chiplets_rows": 14017,
-      "poseidon2_permutation_rows": 34224,
-      "range_rows": 2181,
+      "core_rows": 36743,
+      "chiplets_rows": 8259,
+      "eidos_compression_rows": 80096,
+      "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 10432,
-        "bitwise_rows": 1824,
-        "memory_rows": 1759,
+        "hasher_rows": 6144,
+        "bitwise_rows": 254,
+        "memory_rows": 1859,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
