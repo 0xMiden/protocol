@@ -1,0 +1,28 @@
+[package]
+name              = "miden-standards-faucets-policies-transfer-token-restriction-manager"
+version.workspace = true
+
+[lib]
+kind      = "account-component"
+namespace = "miden::standards::components::faucets::policies::transfer::token_restriction::manager"
+path      = "manager.masm"
+
+[dependencies]
+miden-core.workspace      = true
+miden-protocol.workspace  = true
+miden-standards.workspace = true
+
+[package.metadata.account-component]
+description = "Authority-gated freezing of non-fungible tokens by token ID"
+name        = "miden::standards::faucets::policies::transfer::token_restriction::manager"
+version     = "1.0.0"
+
+[[package.metadata.account-component.storage.slots]]
+description = "Restriction state per token ID"
+name = "miden::standards::faucets::policies::transfer::token_restriction::restrictions"
+type = { key = "word", value = [
+  { name = "state", type = "felt" },
+  { type = "void" },
+  { type = "void" },
+  { type = "void" },
+] }

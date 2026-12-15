@@ -178,6 +178,29 @@ pub proc get_asset_status(token_id: TokenId) -> TokenStatus
     # => [status, pad(15)]
 end
 
+#! Asserts that a token ID is in the issued state.
+#!
+#! Inputs:  [token_id_suffix, token_id_prefix]
+#! Outputs: []
+#!
+#! Where:
+#! - token_id_suffix, token_id_prefix are the first two elements of the asset value.
+#!
+#! Panics if:
+#! - the token ID is not in the issued state.
+#!
+#! Invocation: exec
+pub proc assert_issued(token_id: TokenId)
+    exec.create_status_key
+    # => [STATUS_KEY]
+
+    exec.get_status_by_key
+    # => [status]
+
+    eq.STATUS_ISSUED assert.err=ERR_NFT_NOT_ISSUED
+    # => []
+end
+
 # =================================================================================================
 # MINT AND SEND
 # =================================================================================================
