@@ -1,15 +1,14 @@
 use {Uint64} from miden::standards::types
-use {AccountId, Asset, AssetAmount, Bool, NoteArgs, NoteSerialNumber, NoteTag, NoteType} from miden::protocol::types
+use {AccountId, Asset, AssetAmount, NoteArgs, NoteSerialNumber, NoteTag, NoteType} from miden::protocol::types
 use miden::core::math::u64
 use miden::core::math::u128
-use miden::protocol::account_id
-use miden::protocol::active_account
 use miden::protocol::active_note
 use miden::protocol::asset
 use miden::protocol::note
 use miden::protocol::output_note
 use miden::standards::assets::fungible_asset
 use {MAX_AMOUNT as FUNGIBLE_ASSET_MAX_AMOUNT} from miden::standards::assets::fungible_asset
+use miden::standards::note::note_reclaim
 use miden::standards::note::note_tag
 use miden::standards::notes::p2id
 use miden::standards::wallets::basic as wallet
@@ -480,19 +479,6 @@ proc create_remainder_note(
     # => []
 end
 
-#! Checks if the currently consuming account is the creator of the note.
-#!
-#! Inputs: [creator_id_suffix, creator_id_prefix]
-#! Outputs: [is_creator]
-#!
-proc is_consumer_creator(creator_id: AccountId) -> Bool
-    exec.active_account::get_id
-    # => [acct_id_suffix, acct_id_prefix, creator_id_suffix, creator_id_prefix]
-
-    exec.account_id::eq
-    # => [is_creator]
-end
-
 #! Loads the note's single offered asset, asserting it equals the amount the note was created with.
 #!
 #! Inputs: []
@@ -914,7 +900,8 @@ pub proc main(note_args: NoteArgs)
     mem_load.PSWAP_CREATOR_PREFIX_ITEM mem_load.PSWAP_CREATOR_SUFFIX_ITEM
     # => [creator_id_suffix, creator_id_prefix, account_fill_amount, note_fill_amount]
 
-    exec.is_consumer_creator
+    # the creator of the note reclaims it instead of filling it
+    exec.note_reclaim::is_reclaimer
     # => [is_creator, account_fill_amount, note_fill_amount]
 
     if.true

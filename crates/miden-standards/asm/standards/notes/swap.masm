@@ -1,6 +1,4 @@
 use {NoteArgs, OutputNoteIndex} from miden::protocol::types
-use miden::protocol::account_id
-use miden::protocol::active_account
 use miden::protocol::active_note
 use miden::protocol::asset
 use miden::protocol::note
@@ -305,11 +303,7 @@ pub proc main(args: NoteArgs)
         mem_load.RECLAIMER_PREFIX_PTR mem_load.RECLAIMER_SUFFIX_PTR
         # => [reclaimer_id_suffix, reclaimer_id_prefix, num_storage_items]
 
-        exec.active_account::get_id
-        # => [account_id_suffix, account_id_prefix, reclaimer_id_suffix, reclaimer_id_prefix,
-        #     num_storage_items]
-
-        exec.account_id::eq
+        exec.note_reclaim::is_reclaimer
         # => [is_reclaim, num_storage_items]
     else
         push.0
@@ -325,10 +319,7 @@ pub proc main(args: NoteArgs)
         mem_load.RECLAIMER_PREFIX_PTR mem_load.RECLAIMER_SUFFIX_PTR mem_load.RECLAIM_HEIGHT_PTR
         # => [reclaim_block_height, reclaimer_id_suffix, reclaimer_id_prefix]
 
-        exec.note_reclaim::assert_reclaimable
-        # => []
-
-        exec.wallet::move_note_assets_to_account
+        exec.note_reclaim::reclaim
         # => []
     else
         exec.fill
