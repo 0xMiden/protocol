@@ -2,11 +2,11 @@
 // Values are maxima across the benchmarked paths; see `miden_standards::note::costs` for the
 // caveats on what they do and do not cover.
 
-/// Cycles of consuming an XUSDC_MINT note: empty hook data 48199, max hook data 66677 (maximum).
-pub const XUSDC_MINT_CONSUMPTION_CYCLES: u32 = 66677;
+/// Cycles of consuming an XUSDC_MINT note: empty hook data 48159, max hook data 66637 (maximum).
+pub const XUSDC_MINT_CONSUMPTION_CYCLES: u32 = 66637;
 
 /// Cycles of consuming an XUSDC_BURN note (single benchmarked path).
-pub const XUSDC_BURN_CONSUMPTION_CYCLES: u32 = 37174;
+pub const XUSDC_BURN_CONSUMPTION_CYCLES: u32 = 37134;
 
 /// Cycles of consuming an XRESERVE_SET_ATTESTER note (single benchmarked path).
-pub const XRESERVE_SET_ATTESTER_CONSUMPTION_CYCLES: u32 = 33375;
+pub const XRESERVE_SET_ATTESTER_CONSUMPTION_CYCLES: u32 = 33339;
