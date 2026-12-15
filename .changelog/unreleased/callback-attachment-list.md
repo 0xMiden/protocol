@@ -1,1 +1,0 @@
-seal-time-note-callback
