@@ -31,6 +31,12 @@
 //!
 //! A fifth test shows how the originator tracks the bond while it changes hands privately between
 //! issuance and repayment.
+//!
+//! A sixth test shows how the originator freezes the bond, so that its holder cannot transfer it
+//! until the originator unfreezes it.
+//!
+//! A seventh test shows how the originator confiscates the bond and issues its replacement bond to
+//! a recovery account.
 
 use anyhow::Context;
 use miden_protocol::account::auth::{AuthScheme, AuthSecretKey};
@@ -59,14 +65,14 @@ use miden_protocol::transaction::{
     RawOutputNote,
 };
 use miden_protocol::{Felt, Hasher, Word};
-use miden_standards::account::access::AccessControl;
+use miden_standards::account::access::pausable::{Pausable, PausableManager};
+use miden_standards::account::access::{AccessControl, Authority};
 use miden_standards::account::auth::{Approver, AuthSingleSig};
 use miden_standards::account::faucets::{
     AssetStatus,
     FungibleFaucet,
     NonFungibleFaucet,
     TokenName,
-    create_singlesig_user_non_fungible_faucet,
 };
 use miden_standards::account::policies::{
     BasicBlocklist,
@@ -79,13 +85,18 @@ use miden_standards::account::policies::{
     SupplyRestrictionPolicy,
     SupplyRestrictionStorage,
     TokenPolicyManager,
+    TokenRestriction,
+    TokenRestrictionManager,
+    TokenRestrictionStorage,
 };
 use miden_standards::account::wallets::BasicWallet;
+use miden_standards::code_builder::CodeBuilder;
 use miden_standards::errors::standards::{
     ERR_ACCOUNT_IS_BLOCKED,
     ERR_ESCROW_WRONG_NUMBER_OF_INPUT_NOTES,
     ERR_MINT_ON_PAYMENT_WRONG_NUMBER_OF_INPUT_NOTES,
     ERR_SUPPLY_RESTRICTION_TRANSFER_EXCEEDS_UNRESTRICTED_BALANCE,
+    ERR_TOKEN_RESTRICTION_POLICY_SENT_TOKEN_IS_RESTRICTED,
 };
 use miden_standards::note::config::{
     BlocklistConfig,
@@ -358,14 +369,16 @@ fn compute_interest(principal: AssetAmount, interest_percent: u8) -> anyhow::Res
 
 /// The accounts of the flow and the loan the originator and the borrower agreed on.
 ///
-/// `creditor`, `borrower` and `other_fund` are the parties' own copies of their private account
-/// states, which [`commit_private`] keeps current. The other fund is a second creditor, to which
-/// the creditor can transfer the bond. The originator signs the transactions of the NFT faucet
-/// with the key in `nft_faucet_authenticator`.
+/// `creditor`, `borrower`, `other_fund` and `recovery` are the parties' own copies of their
+/// private account states, which [`commit_private`] keeps current. The other fund is a second
+/// creditor, to which the creditor can transfer the bond. The recovery account receives the
+/// replacement of a bond the originator confiscates. The originator signs the transactions of the
+/// NFT faucet with the key in `nft_faucet_authenticator`.
 struct TestSetup {
     creditor: Account,
     borrower: Account,
     other_fund: Account,
+    recovery: Account,
     nft_faucet: Account,
     nft_faucet_authenticator: BasicAuthenticator,
     stablecoin_asset_id: AssetId,
@@ -415,6 +428,7 @@ impl TestSetup {
             ],
         )?;
         let other_fund = add_private_wallet(&mut builder, [fee_asset(INITIAL_FEE_BALANCE)?])?;
+        let recovery = add_private_wallet(&mut builder, [fee_asset(INITIAL_FEE_BALANCE)?])?;
         let (nft_faucet, nft_faucet_authenticator) =
             create_nft_faucet(builder.rng_mut().random(), bond_send_policy)?;
         // the faucet is funded with the fee asset by a `P2ID` note, consumed when it is deployed
@@ -450,6 +464,7 @@ impl TestSetup {
             creditor,
             borrower,
             other_fund,
+            recovery,
             nft_faucet,
             nft_faucet_authenticator,
             stablecoin_asset_id: AssetId::new_fungible(stablecoin_faucet_id),
@@ -469,6 +484,145 @@ impl TestSetup {
             .build_transaction(self.nft_faucet.id())
             .authenticator(Some(self.nft_faucet_authenticator.clone()))
             .native_fee_auth_args()
+    }
+
+    /// Executes the issuance of the bond and returns the bond: the borrower sends its
+    /// `MINT_ON_PAYMENT` note, the creditor its `ESCROW` note, the faucet consumes both notes, and
+    /// the creditor takes the bond from the bond note.
+    async fn issue_bond(&mut self, mock_chain: &mut MockChain) -> anyhow::Result<NonFungibleAsset> {
+        let nft_faucet_id = self.nft_faucet.id();
+
+        let mint_note =
+            send_note(mock_chain, &mut self.borrower, self.loan.mint_note()?, []).await?;
+        let mint_note_storage = MintOnPaymentNoteStorage::try_from(mint_note.storage().items())?;
+        let (escrow_note, bond_note) = creditor_escrow_note(
+            self.creditor.id(),
+            nft_faucet_id,
+            &self.loan.terms(),
+            self.loan.principal()?,
+            mint_note_storage,
+        )?;
+        let escrow_note = send_note(mock_chain, &mut self.creditor, escrow_note.into(), []).await?;
+
+        let issue_tx = self
+            .issue_transaction(mock_chain, mint_note, escrow_note)
+            .build()?
+            .execute()
+            .await?;
+        commit(mock_chain, &issue_tx)?;
+
+        // Adding the bond to the vault invokes the faucet's asset callback, so the faucet is a
+        // foreign account of this transaction.
+        consume_note(mock_chain, &mut self.creditor, bond_note, [nft_faucet_id]).await?;
+
+        let bond = mint_note_storage.asset();
+        assert_eq!(self.creditor.vault().get(bond.id()), Some(bond.into()));
+
+        Ok(bond)
+    }
+
+    /// Executes a transaction of the NFT faucet, signed by the originator, that calls the
+    /// `procedure` of the token restriction manager for the bond, and adds it to the chain.
+    async fn originator_restricts_bond(
+        &self,
+        mock_chain: &mut MockChain,
+        procedure: &str,
+        bond: NonFungibleAsset,
+    ) -> anyhow::Result<()> {
+        let token_id = bond.id().asset_class();
+        let tx_script = CodeBuilder::default()
+            .with_dynamically_linked_package(TokenRestrictionManager::code())?
+            .compile_tx_script(format!(
+                "
+                @transaction_script
+                pub proc main
+                    push.{prefix} push.{suffix}
+                    # => [token_id_suffix, token_id_prefix]
+
+                    call.::miden::standards::components::faucets::policies::transfer::token_restriction::manager::{procedure}
+                    # => [pad(16), pad(2)]
+
+                    drop drop
+                    # => [pad(16)]
+                end
+                ",
+                prefix = token_id.prefix(),
+                suffix = token_id.suffix(),
+            ))?;
+
+        let restrict_tx = self
+            .nft_faucet_transaction(mock_chain)
+            .tx_script(tx_script)
+            .build()?
+            .execute()
+            .await?;
+        commit(mock_chain, &restrict_tx)
+    }
+
+    /// Executes a transaction of the NFT faucet, signed by the originator, that confiscates the
+    /// bond and issues its replacement bond, derived with `salt`, into the private
+    /// `replacement_note`, and adds it to the chain.
+    async fn originator_confiscates_bond(
+        &self,
+        mock_chain: &mut MockChain,
+        bond: NonFungibleAsset,
+        salt: Word,
+        replacement_note: &Note,
+    ) -> anyhow::Result<()> {
+        let bond_id = bond.id().asset_class();
+        let tx_script = CodeBuilder::default()
+            .with_dynamically_linked_package(TokenRestrictionManager::code())?
+            .compile_tx_script(format!(
+                "
+                use miden::protocol::output_note
+
+                @transaction_script
+                pub proc main
+                    push.{recipient} push.{note_type} push.{tag} push.{salt}
+                    push.{bond_id_prefix} push.{bond_id_suffix}
+                    # => [bond_id_suffix, bond_id_prefix, SALT, tag, note_type, RECIPIENT]
+
+                    call.::miden::standards::components::faucets::policies::transfer::token_restriction::manager::confiscate
+                    # => [note_idx, pad(15), pad(12)]
+
+                    exec.output_note::seal
+                    # => [pad(27)]
+
+                    exec.::miden::core::sys::truncate_stack
+                    # => [pad(16)]
+                end
+                ",
+                recipient = replacement_note.recipient().digest(),
+                note_type = replacement_note.metadata().note_type() as u8,
+                tag = replacement_note.metadata().tag(),
+                bond_id_suffix = bond_id.suffix(),
+                bond_id_prefix = bond_id.prefix(),
+            ))?;
+
+        let confiscate_tx = self
+            .nft_faucet_transaction(mock_chain)
+            .tx_script(tx_script)
+            .build()?
+            .execute()
+            .await?;
+        let [created_note] = non_fee_output_notes(&confiscate_tx)[..] else {
+            anyhow::bail!("confiscating must create exactly the replacement note");
+        };
+        assert_eq!(created_note.id(), replacement_note.id());
+        commit(mock_chain, &confiscate_tx)
+    }
+
+    /// Returns the restriction of the bond in the latest committed state of the NFT faucet.
+    fn bond_restriction(
+        &self,
+        mock_chain: &MockChain,
+        bond: NonFungibleAsset,
+    ) -> anyhow::Result<TokenRestriction> {
+        let nft_faucet = mock_chain.committed_account(self.nft_faucet.id())?;
+        Ok(TokenRestrictionStorage::get_restriction(
+            nft_faucet.storage(),
+            bond.id().asset_class(),
+        )?)
     }
 
     /// Returns the builder of the transaction in which the NFT faucet issues the bond.
@@ -1212,6 +1366,148 @@ async fn issuer_tracks_private_bond_transfers() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The originator freezes the bond while the creditor holds it, e.g. while a dispute over the loan
+/// is resolved, so that the creditor cannot transfer it. Once the originator unfreezes the bond,
+/// the creditor transfers it to the other fund.
+///
+/// The NFT faucet's send policy rejects every note holding a frozen bond. The originator freezes
+/// and unfreezes the bond in transactions of the faucet that it signs.
+#[tokio::test]
+async fn originator_freezes_bond() -> anyhow::Result<()> {
+    let (mut mock_chain, mut setup) =
+        TestSetup::new(None, Some(SendPolicy::token_restriction())).await?;
+    let nft_faucet_id = setup.nft_faucet.id();
+
+    // STEP 1: the faucet issues the bond to the creditor
+    // --------------------------------------------------------------------------------------------
+
+    let bond = setup.issue_bond(&mut mock_chain).await?;
+    assert_eq!(setup.bond_restriction(&mock_chain, bond)?, TokenRestriction::Unrestricted);
+
+    // STEP 2: the originator freezes the bond
+    // --------------------------------------------------------------------------------------------
+
+    setup.originator_restricts_bond(&mut mock_chain, "freeze", bond).await?;
+    assert_eq!(setup.bond_restriction(&mock_chain, bond)?, TokenRestriction::Frozen);
+
+    // STEP 3: the creditor cannot transfer the frozen bond to the other fund
+    // --------------------------------------------------------------------------------------------
+
+    let transfer_note: Note = P2idNote::builder()
+        .sender(setup.creditor.id())
+        .target(setup.other_fund.id())
+        .assets([Asset::from(bond)])
+        .note_type(NoteType::Private)
+        .serial_number(rand::rng().random())
+        .build()?
+        .into();
+    let result =
+        execute_send_note(&mock_chain, &setup.creditor, transfer_note.clone(), [nft_faucet_id])
+            .await?;
+    assert_transaction_executor_error!(
+        result,
+        ERR_TOKEN_RESTRICTION_POLICY_SENT_TOKEN_IS_RESTRICTED
+    );
+
+    // STEP 4: the originator unfreezes the bond, and the creditor transfers it to the other fund
+    // --------------------------------------------------------------------------------------------
+
+    setup.originator_restricts_bond(&mut mock_chain, "unfreeze", bond).await?;
+    assert_eq!(setup.bond_restriction(&mock_chain, bond)?, TokenRestriction::Unrestricted);
+
+    let transfer_note =
+        send_note(&mut mock_chain, &mut setup.creditor, transfer_note, [nft_faucet_id]).await?;
+    consume_note(&mut mock_chain, &mut setup.other_fund, transfer_note, [nft_faucet_id]).await?;
+    assert_eq!(setup.creditor.vault().get(bond.id()), None);
+    assert_eq!(setup.other_fund.vault().get(bond.id()), Some(bond.into()));
+
+    Ok(())
+}
+
+/// The originator confiscates the bond while the creditor holds it, e.g. because the creditor lost
+/// access to its keys, and issues the replacement bond to a recovery account.
+///
+/// The originator first freezes the bond, so that the creditor cannot move it in the meantime.
+/// Confiscating is final: the creditor still holds the confiscated bond but can never transfer
+/// it. The replacement bond is derived from the bond's token ID and a salt the originator picks,
+/// and the confiscated bond's restriction records which bond replaces it.
+#[tokio::test]
+async fn originator_confiscates_bond() -> anyhow::Result<()> {
+    let (mut mock_chain, mut setup) =
+        TestSetup::new(None, Some(SendPolicy::token_restriction())).await?;
+    let nft_faucet_id = setup.nft_faucet.id();
+
+    // STEP 1: the faucet issues the bond to the creditor
+    // --------------------------------------------------------------------------------------------
+
+    let bond = setup.issue_bond(&mut mock_chain).await?;
+
+    // STEP 2: the originator freezes the bond
+    // --------------------------------------------------------------------------------------------
+
+    setup.originator_restricts_bond(&mut mock_chain, "freeze", bond).await?;
+    assert_eq!(setup.bond_restriction(&mock_chain, bond)?, TokenRestriction::Frozen);
+
+    // STEP 3: the originator confiscates the bond and issues the replacement bond to the recovery
+    // account in a private `P2ID` note
+    // --------------------------------------------------------------------------------------------
+
+    let salt: Word = rand::rng().random();
+    let replacement_bond =
+        TokenRestrictionManager::replacement_token(nft_faucet_id, bond.id().asset_class(), salt);
+    let replacement_note: Note = P2idNote::builder()
+        .sender(nft_faucet_id)
+        .target(setup.recovery.id())
+        .assets([Asset::from(replacement_bond)])
+        .note_type(NoteType::Private)
+        .serial_number(rand::rng().random())
+        .build()?
+        .into();
+    setup
+        .originator_confiscates_bond(&mut mock_chain, bond, salt, &replacement_note)
+        .await?;
+
+    assert_eq!(
+        setup.bond_restriction(&mock_chain, bond)?,
+        TokenRestriction::Confiscated {
+            replacement_value: replacement_bond.to_value_word()
+        }
+    );
+    let nft_faucet_account = mock_chain.committed_account(nft_faucet_id)?;
+    assert_eq!(
+        NonFungibleFaucet::get_asset_status(
+            nft_faucet_account.storage(),
+            replacement_bond.to_value_word()
+        )?,
+        AssetStatus::Issued,
+    );
+
+    // STEP 4: the recovery account takes the replacement bond
+    // --------------------------------------------------------------------------------------------
+
+    // The originator shares the replacement note with the recovery account off-chain.
+    consume_note(&mut mock_chain, &mut setup.recovery, replacement_note, [nft_faucet_id]).await?;
+    assert_eq!(setup.recovery.vault().get(replacement_bond.id()), Some(replacement_bond.into()));
+
+    // the creditor still holds the confiscated bond, but cannot transfer it
+    let transfer_note: Note = P2idNote::builder()
+        .sender(setup.creditor.id())
+        .target(setup.other_fund.id())
+        .assets([Asset::from(bond)])
+        .note_type(NoteType::Private)
+        .serial_number(rand::rng().random())
+        .build()?
+        .into();
+    let result =
+        execute_send_note(&mock_chain, &setup.creditor, transfer_note, [nft_faucet_id]).await?;
+    assert_transaction_executor_error!(
+        result,
+        ERR_TOKEN_RESTRICTION_POLICY_SENT_TOKEN_IS_RESTRICTED
+    );
+
+    Ok(())
+}
+
 // HELPERS
 // ================================================================================================
 
@@ -1223,7 +1519,8 @@ fn fee_asset(amount: u64) -> anyhow::Result<Asset> {
 /// Creates a new public non-fungible faucet authenticated by a signature, and returns it with the
 /// authenticator holding its key.
 ///
-/// The faucet mints only through `MINT_ON_PAYMENT` notes, and anyone can burn. It is also a basic
+/// The faucet mints only through `MINT_ON_PAYMENT` notes, and anyone can burn. The originator can
+/// freeze and unfreeze bonds through the token restriction manager. The faucet is also a basic
 /// wallet, through whose vault the `ESCROW` note pays the principal.
 fn create_nft_faucet(
     init_seed: [u8; 32],
@@ -1245,13 +1542,17 @@ fn create_nft_faucet(
         .maybe_active_send_policy(send_policy)
         .build();
 
-    let nft_faucet = create_singlesig_user_non_fungible_faucet(
-        init_seed,
-        faucet,
-        auth_component,
-        token_policy_manager,
-        AccountType::Public,
-    )?;
+    let nft_faucet = AccountBuilder::new(init_seed)
+        .account_type(AccountType::Public)
+        .with_component(auth_component)
+        .with_component(faucet)
+        .with_component(BasicWallet)
+        .with_component(Authority::AuthControlled)
+        .with_components(token_policy_manager)
+        .with_component(Pausable::unpaused())
+        .with_component(PausableManager)
+        .with_component(TokenRestrictionManager)
+        .build()?;
 
     Ok((nft_faucet, BasicAuthenticator::new(&[secret_key])))
 }
@@ -1428,6 +1729,23 @@ async fn send_note(
     note: Note,
     policy_faucet_ids: impl IntoIterator<Item = AccountId>,
 ) -> anyhow::Result<Note> {
+    let send_tx = execute_send_note(mock_chain, sender, note, policy_faucet_ids).await??;
+    let [RawOutputNote::Full(sent_note)] = non_fee_output_notes(&send_tx)[..] else {
+        anyhow::bail!("the transaction must create exactly the full note");
+    };
+    let sent_note = sent_note.clone();
+    commit_private(mock_chain, sender, &send_tx)?;
+
+    Ok(sent_note)
+}
+
+/// Executes the transaction of [`send_note`] without adding it to the chain.
+async fn execute_send_note(
+    mock_chain: &MockChain,
+    sender: &Account,
+    note: Note,
+    policy_faucet_ids: impl IntoIterator<Item = AccountId>,
+) -> anyhow::Result<Result<ExecutedTransaction, TransactionExecutorError>> {
     let send_notes_script = SendNotesTransactionScript::new(
         &sender.code_interface(),
         &[PartialNote::from(note.clone())],
@@ -1437,7 +1755,7 @@ async fn send_note(
         .map(|faucet_id| mock_chain.get_foreign_account_inputs(faucet_id))
         .collect::<anyhow::Result<Vec<_>>>()?;
 
-    let send_tx = mock_chain
+    Ok(mock_chain
         .build_transaction(sender.clone())
         .send_notes_script(&send_notes_script)
         .expected_output_note(RawOutputNote::Full(note))
@@ -1445,14 +1763,7 @@ async fn send_note(
         .native_fee_auth_args()
         .build()?
         .execute()
-        .await?;
-    let [RawOutputNote::Full(sent_note)] = non_fee_output_notes(&send_tx)[..] else {
-        anyhow::bail!("the transaction must create exactly the full note");
-    };
-    let sent_note = sent_note.clone();
-    commit_private(mock_chain, sender, &send_tx)?;
-
-    Ok(sent_note)
+        .await)
 }
 
 /// Executes a transaction in which the private `account` consumes the private `note`, and adds it
