@@ -1,7 +1,6 @@
 use miden_protocol::account::component::{AccountComponentCode, AccountComponentMetadata};
 use miden_protocol::account::{AccountComponent, AccountProcedureRoot};
 
-use super::TokenRestrictionStorage;
 use crate::account::account_component_package;
 use crate::procedure_root;
 
@@ -36,14 +35,14 @@ procedure_root!(
 // ================================================================================================
 
 /// Account component of a non-fungible faucet that maintains the restrictions of its tokens in the
-/// [`TokenRestrictionStorage`].
+/// [`TokenRestrictionStorage`](super::TokenRestrictionStorage).
 ///
-/// The component installs the restrictions storage map and exposes `freeze` and `unfreeze` admin
-/// procedures gated by the account-wide [`Authority`](crate::account::access::Authority)
-/// component. It only records the restrictions: it does not stop a frozen token from being sent or
-/// burned.
+/// The component exposes `freeze` and `unfreeze` admin procedures gated by the account-wide
+/// [`Authority`](crate::account::access::Authority) component.
 ///
 /// Companion components required:
+/// - [`crate::account::policies::TokenRestrictionPolicy`] - installs the restrictions storage map
+///   and enforces the restrictions.
 /// - [`crate::account::access::Authority`] - provides the auth dispatch.
 /// - [`crate::account::faucets::NonFungibleFaucet`] - provides the asset-status registry that
 ///   `freeze` reads.
@@ -87,7 +86,7 @@ impl From<TokenRestrictionManager> for AccountComponent {
     fn from(_: TokenRestrictionManager) -> Self {
         AccountComponent::new(
             TokenRestrictionManager::code().clone(),
-            vec![TokenRestrictionStorage::empty_slot()],
+            vec![],
             TokenRestrictionManager::component_metadata(),
         )
         .expect("token restriction manager component should be valid")

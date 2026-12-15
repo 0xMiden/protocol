@@ -66,6 +66,7 @@ pub use transfer::{
     TokenRestriction,
     TokenRestrictionError,
     TokenRestrictionManager,
+    TokenRestrictionPolicy,
     TokenRestrictionStorage,
     TransferAllowAll,
     TransferPolicyError,
