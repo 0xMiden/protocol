@@ -39,6 +39,7 @@ pub enum ExecutionBenchmark {
     ConsumeOwnerConfigNetwork,
     ConsumeRbacConfigNetwork,
     ConsumeSupplyRestrictionConfigNetwork,
+    ConsumeTokenRestrictionConfigNetwork,
     ConsumeAuthorityConfigNetwork,
     ConsumeNetworkAccountConfigNetwork,
     ConsumeUpgradeNetwork,
@@ -92,6 +93,7 @@ impl ExecutionBenchmark {
             ExecutionBenchmark::ConsumeOwnerConfigNetwork,
             ExecutionBenchmark::ConsumeRbacConfigNetwork,
             ExecutionBenchmark::ConsumeSupplyRestrictionConfigNetwork,
+            ExecutionBenchmark::ConsumeTokenRestrictionConfigNetwork,
             ExecutionBenchmark::ConsumeAuthorityConfigNetwork,
             ExecutionBenchmark::ConsumeNetworkAccountConfigNetwork,
             ExecutionBenchmark::ConsumeUpgradeNetwork,
@@ -211,6 +213,9 @@ impl fmt::Display for ExecutionBenchmark {
             },
             ExecutionBenchmark::ConsumeSupplyRestrictionConfigNetwork => {
                 write!(f, "consume SUPPLY_RESTRICTION_CONFIG note (network account)")
+            },
+            ExecutionBenchmark::ConsumeTokenRestrictionConfigNetwork => {
+                write!(f, "consume TOKEN_RESTRICTION_CONFIG note (network account)")
             },
             ExecutionBenchmark::ConsumeAuthorityConfigNetwork => {
                 write!(f, "consume AUTHORITY_CONFIG note (network account)")

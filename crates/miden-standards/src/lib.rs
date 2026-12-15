@@ -24,6 +24,8 @@ pub use domain_registry::{
     MintOnPaymentSenderCommitmentDomain,
     MultisigSmartCancelProposalDomain,
     StandardsDomainRegistry,
+    TOKEN_RESTRICTION_REPLACEMENT_TOKEN_DOMAIN,
+    TokenRestrictionReplacementTokenDomain,
 };
 pub use standards_lib::StandardsLib;
 

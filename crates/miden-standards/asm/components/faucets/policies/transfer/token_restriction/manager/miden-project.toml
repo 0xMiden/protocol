@@ -1,0 +1,18 @@
+[package]
+name              = "miden-standards-faucets-policies-transfer-token-restriction-manager"
+version.workspace = true
+
+[lib]
+kind      = "account-component"
+namespace = "miden::standards::components::faucets::policies::transfer::token_restriction::manager"
+path      = "manager.masm"
+
+[dependencies]
+miden-core.workspace      = true
+miden-protocol.workspace  = true
+miden-standards.workspace = true
+
+[package.metadata.account-component]
+description = "Authority-gated freezing and confiscation of non-fungible tokens"
+name        = "miden::standards::faucets::policies::transfer::token_restriction::manager"
+version     = "1.0.0"

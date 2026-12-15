@@ -20,5 +20,6 @@ pub mod pswap
 pub mod rbac_config
 pub mod supply_restriction_config
 pub mod swap
+pub mod token_restriction_config
 pub mod tx_fee
 pub mod upgrade

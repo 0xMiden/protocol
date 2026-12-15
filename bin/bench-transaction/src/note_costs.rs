@@ -53,6 +53,7 @@ impl PricedNote {
             PricedNote::Standard(StandardNote::OWNER_CONFIG),
             PricedNote::Standard(StandardNote::RBAC_CONFIG),
             PricedNote::Standard(StandardNote::SUPPLY_RESTRICTION_CONFIG),
+            PricedNote::Standard(StandardNote::TOKEN_RESTRICTION_CONFIG),
             PricedNote::Standard(StandardNote::AUTHORITY_CONFIG),
             PricedNote::Standard(StandardNote::NETWORK_ACCOUNT_CONFIG),
             PricedNote::Standard(StandardNote::UPGRADE),
@@ -126,6 +127,9 @@ impl PricedNote {
             },
             PricedNote::Standard(StandardNote::SUPPLY_RESTRICTION_CONFIG) => {
                 &[ExecutionBenchmark::ConsumeSupplyRestrictionConfigNetwork]
+            },
+            PricedNote::Standard(StandardNote::TOKEN_RESTRICTION_CONFIG) => {
+                &[ExecutionBenchmark::ConsumeTokenRestrictionConfigNetwork]
             },
             PricedNote::Standard(StandardNote::AUTHORITY_CONFIG) => {
                 &[ExecutionBenchmark::ConsumeAuthorityConfigNetwork]
