@@ -1,0 +1,1 @@
+Added confiscation of non-fungible tokens to the `TokenRestrictionManager` and the `TOKEN_RESTRICTION_CONFIG` note, which marks a token as confiscated, records the asset value of its replacement token and issues the replacement token to a new note.

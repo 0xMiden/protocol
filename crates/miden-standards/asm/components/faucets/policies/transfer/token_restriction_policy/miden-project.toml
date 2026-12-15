@@ -26,3 +26,8 @@ type = { key = "word", value = [
   { type = "void" },
   { type = "void" },
 ] }
+
+[[package.metadata.account-component.storage.slots]]
+description = "Asset value of the replacement token per confiscated token ID"
+name        = "miden::standards::faucets::policies::transfer::token_restriction::replacements"
+type        = { key = "word", value = "word" }
