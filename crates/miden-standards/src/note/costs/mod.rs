@@ -43,6 +43,7 @@ use crate::note::config::{
     PauseConfigNote,
     RbacConfigNote,
     SupplyRestrictionConfigNote,
+    TokenRestrictionConfigNote,
 };
 use crate::note::{
     BurnNote,
@@ -150,6 +151,9 @@ impl StandardNote {
             StandardNote::SUPPLY_RESTRICTION_CONFIG => {
                 Some(NoteCost::of::<SupplyRestrictionConfigNote>())
             },
+            StandardNote::TOKEN_RESTRICTION_CONFIG => {
+                Some(NoteCost::of::<TokenRestrictionConfigNote>())
+            },
             StandardNote::AUTHORITY_CONFIG => Some(NoteCost::of::<AuthorityConfigNote>()),
             StandardNote::NETWORK_ACCOUNT_CONFIG => {
                 Some(NoteCost::of::<NetworkAccountConfigNote>())
@@ -206,6 +210,10 @@ mod tests {
             (
                 SupplyRestrictionConfigNote::script_root(),
                 SUPPLY_RESTRICTION_CONFIG_CONSUMPTION_CYCLES,
+            ),
+            (
+                TokenRestrictionConfigNote::script_root(),
+                TOKEN_RESTRICTION_CONFIG_CONSUMPTION_CYCLES,
             ),
             (AuthorityConfigNote::script_root(), AUTHORITY_CONFIG_CONSUMPTION_CYCLES),
             (
