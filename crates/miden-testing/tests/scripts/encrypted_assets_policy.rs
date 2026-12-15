@@ -641,6 +641,7 @@ async fn swap_with_private_payback_cannot_be_filled() -> anyhow::Result<()> {
         offered_asset,
         requested_asset,
         NoteType::Private,
+        None,
     )?;
     let mock_chain = builder.build()?;
 
