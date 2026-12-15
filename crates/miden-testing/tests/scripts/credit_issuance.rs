@@ -10,7 +10,7 @@
 //!   into a private `P2ID` loan note for the borrower.
 //! - repayment: a private `SWAP` created by the borrower offers the principal plus interest to the
 //!   NFT holder in exchange for the NFT, which goes back to the faucet in a public `BURN` payback
-//!   note.
+//!   note. The borrower can reclaim the `SWAP` from a block height on, e.g. to repay another bond.
 //!
 //! The terms include neither the borrower nor a creditor. The bond commits to its borrower through
 //! the sender commitment in its value, which the `MINT_ON_PAYMENT` script checks against the
@@ -37,6 +37,10 @@
 //!
 //! A seventh test shows how the originator confiscates the bond and issues its replacement bond to
 //! a recovery account.
+//!
+//! An eighth test shows how the borrower repays a loan whose bond was confiscated: it reclaims the
+//! repayment `SWAP`, which no holder can fill anymore, and offers the repayment for the replacement
+//! bond instead.
 
 use anyhow::Context;
 use miden_protocol::account::auth::{AuthScheme, AuthSecretKey};
@@ -49,6 +53,7 @@ use miden_protocol::asset::{
     NonFungibleAsset,
     TokenSymbol,
 };
+use miden_protocol::block::BlockNumber;
 use miden_protocol::block::account_tree::AccountIdKey;
 use miden_protocol::crypto::ecdh::ecgfp5::SecretKey;
 use miden_protocol::note::{Note, NoteAssets, NoteDetails, NoteTag, NoteType, PartialNote};
@@ -116,6 +121,7 @@ use miden_standards::note::{
     P2idNote,
     P2idNoteStorage,
     SwapNote,
+    SwapReclaim,
     TxFeeNote,
 };
 use miden_standards::tx_script::SendNotesTransactionScript;
@@ -145,6 +151,9 @@ const VERIFICATION_BASE_FEE: u32 = 500;
 
 /// The fee asset every account starts with, enough to pay for all of its transactions.
 const INITIAL_FEE_BALANCE: u64 = 1_000_000;
+
+/// The block height from which the borrower can reclaim a repayment note that no holder filled.
+const REPAYMENT_RECLAIM_HEIGHT: u32 = 50;
 
 // AGREED TERMS
 // ================================================================================================
@@ -281,6 +290,9 @@ impl Loan {
     /// Returns the private `SWAP` note the borrower repays the loan with: the holder of `bond`
     /// takes the principal plus interest and sends the bond to the faucet in a public `BURN`
     /// payback note.
+    ///
+    /// The borrower can reclaim the note from [`REPAYMENT_RECLAIM_HEIGHT`] on, e.g. if the bond is
+    /// confiscated before a holder fills the note.
     fn repayment_note(&self, bond: NonFungibleAsset) -> anyhow::Result<Note> {
         // the recipient and the tag of the `BURN` note are the same whoever holds the bond
         let burn_note = self.burn_note(self.borrower_id, bond)?;
@@ -294,6 +306,10 @@ impl Loan {
             .payback_note_type(NoteType::Public)
             .payback_recipient(burn_note.recipient().clone())
             .payback_tag(burn_note.metadata().tag())
+            .reclaim(SwapReclaim::new(
+                self.borrower_id,
+                BlockNumber::from(REPAYMENT_RECLAIM_HEIGHT),
+            )?)
             .build()?;
 
         Ok(repayment_note.into())
@@ -487,8 +503,11 @@ impl TestSetup {
     }
 
     /// Executes the issuance of the bond and returns the bond: the borrower sends its
-    /// `MINT_ON_PAYMENT` note, the creditor its `ESCROW` note, the faucet consumes both notes, and
-    /// the creditor takes the bond from the bond note.
+    /// `MINT_ON_PAYMENT` note, the creditor its `ESCROW` note, the faucet consumes both notes, the
+    /// creditor takes the bond from the bond note and the borrower the principal from the loan
+    /// note.
+    ///
+    /// The stablecoin must be issued by a faucet without transfer policies.
     async fn issue_bond(&mut self, mock_chain: &mut MockChain) -> anyhow::Result<NonFungibleAsset> {
         let nft_faucet_id = self.nft_faucet.id();
 
@@ -505,11 +524,18 @@ impl TestSetup {
         let escrow_note = send_note(mock_chain, &mut self.creditor, escrow_note.into(), []).await?;
 
         let issue_tx = self
-            .issue_transaction(mock_chain, mint_note, escrow_note)
+            .issue_transaction(mock_chain, mint_note.clone(), escrow_note)
             .build()?
             .execute()
             .await?;
         commit(mock_chain, &issue_tx)?;
+
+        let loan_note = borrower_finds_loan_note(
+            mock_chain,
+            &mint_note,
+            self.loan.loan_note_details(&mint_note)?,
+        )?;
+        consume_note(mock_chain, &mut self.borrower, loan_note, []).await?;
 
         // Adding the bond to the vault invokes the faucet's asset callback, so the faucet is a
         // foreign account of this transaction.
@@ -1503,6 +1529,138 @@ async fn originator_confiscates_bond() -> anyhow::Result<()> {
     assert_transaction_executor_error!(
         result,
         ERR_TOKEN_RESTRICTION_POLICY_SENT_TOKEN_IS_RESTRICTED
+    );
+
+    Ok(())
+}
+
+/// The borrower repays a loan whose bond the originator confiscated before the creditor filled the
+/// repayment note.
+///
+/// The creditor cannot fill the repayment note anymore, since the `BURN` payback note would hold
+/// the confiscated bond. The borrower reclaims the repayment note once its reclaim height is
+/// reached, and offers the repayment for the replacement bond in a new repayment note, which the
+/// recovery account fills. The faucet burns the replacement bond.
+#[tokio::test]
+async fn borrower_repays_after_confiscation() -> anyhow::Result<()> {
+    let (mut mock_chain, mut setup) =
+        TestSetup::new(None, Some(SendPolicy::token_restriction())).await?;
+    let nft_faucet_id = setup.nft_faucet.id();
+    let repayment_amount = setup.loan.repayment_amount()?;
+
+    // STEP 1: the faucet issues the bond to the creditor, and the borrower repays the loan with a
+    // private repayment `SWAP` note
+    // --------------------------------------------------------------------------------------------
+
+    let bond = setup.issue_bond(&mut mock_chain).await?;
+    let repayment_note =
+        send_note(&mut mock_chain, &mut setup.borrower, setup.loan.repayment_note(bond)?, [])
+            .await?;
+    assert_eq!(
+        setup.borrower.vault().get_balance(setup.stablecoin_asset_id)?,
+        AssetAmount::ZERO
+    );
+
+    // STEP 2: the originator confiscates the bond and issues the replacement bond to the recovery
+    // account, which takes it
+    // --------------------------------------------------------------------------------------------
+
+    let salt: Word = rand::rng().random();
+    let replacement_bond =
+        TokenRestrictionManager::replacement_token(nft_faucet_id, bond.id().asset_class(), salt);
+    let replacement_note: Note = P2idNote::builder()
+        .sender(nft_faucet_id)
+        .target(setup.recovery.id())
+        .assets([Asset::from(replacement_bond)])
+        .note_type(NoteType::Private)
+        .serial_number(rand::rng().random())
+        .build()?
+        .into();
+    setup
+        .originator_confiscates_bond(&mut mock_chain, bond, salt, &replacement_note)
+        .await?;
+    consume_note(&mut mock_chain, &mut setup.recovery, replacement_note, [nft_faucet_id]).await?;
+
+    // STEP 3: the creditor cannot fill the repayment note with the confiscated bond
+    // --------------------------------------------------------------------------------------------
+
+    let result = mock_chain
+        .build_transaction(setup.creditor.clone())
+        .authenticated_input_note(repayment_note.clone())
+        .foreign_accounts([mock_chain.get_foreign_account_inputs(nft_faucet_id)?])
+        .native_fee_auth_args()
+        .build()?
+        .execute()
+        .await;
+    assert_transaction_executor_error!(
+        result,
+        ERR_TOKEN_RESTRICTION_POLICY_SENT_TOKEN_IS_RESTRICTED
+    );
+
+    // STEP 4: the borrower reclaims the repayment note once its reclaim height is reached
+    // --------------------------------------------------------------------------------------------
+
+    // The borrower sees on the faucet that the bond was confiscated, and rebuilds the replacement
+    // bond from the faucet's record.
+    let TokenRestriction::Confiscated { replacement_value } =
+        setup.bond_restriction(&mock_chain, bond)?
+    else {
+        anyhow::bail!("the bond must be confiscated");
+    };
+    let borrower_replacement_bond = NonFungibleAsset::from_parts(nft_faucet_id, replacement_value);
+    assert_eq!(borrower_replacement_bond, replacement_bond);
+
+    let reclaim_height = BlockNumber::from(REPAYMENT_RECLAIM_HEIGHT);
+    if mock_chain.latest_block_header().block_num() < reclaim_height {
+        mock_chain.prove_until_block(reclaim_height)?;
+    }
+    consume_note(&mut mock_chain, &mut setup.borrower, repayment_note, []).await?;
+    assert_eq!(setup.borrower.vault().get_balance(setup.stablecoin_asset_id)?, repayment_amount);
+
+    // STEP 5: the borrower offers the repayment for the replacement bond, and the recovery account
+    // fills the new repayment note
+    // --------------------------------------------------------------------------------------------
+
+    let replacement_repayment_note = send_note(
+        &mut mock_chain,
+        &mut setup.borrower,
+        setup.loan.repayment_note(borrower_replacement_bond)?,
+        [],
+    )
+    .await?;
+    let fill_tx = consume_note(
+        &mut mock_chain,
+        &mut setup.recovery,
+        replacement_repayment_note,
+        [nft_faucet_id],
+    )
+    .await?;
+    assert_eq!(setup.recovery.vault().get(replacement_bond.id()), None);
+    assert_eq!(setup.recovery.vault().get_balance(setup.stablecoin_asset_id)?, repayment_amount);
+
+    // STEP 6: the faucet burns the replacement bond
+    // --------------------------------------------------------------------------------------------
+
+    let [RawOutputNote::Full(burn_note)] = non_fee_output_notes(&fill_tx)[..] else {
+        anyhow::bail!("filling the repayment note must create exactly the full `BURN` note");
+    };
+    assert_eq!(burn_note, &setup.loan.burn_note(setup.recovery.id(), replacement_bond)?);
+
+    let consume_burn_note_tx = setup
+        .nft_faucet_transaction(&mock_chain)
+        .authenticated_input_note(burn_note.id())
+        .build()?
+        .execute()
+        .await?;
+    commit(&mut mock_chain, &consume_burn_note_tx)?;
+
+    let nft_faucet_account = mock_chain.committed_account(nft_faucet_id)?;
+    assert_eq!(
+        NonFungibleFaucet::get_asset_status(
+            nft_faucet_account.storage(),
+            replacement_bond.to_value_word()
+        )?,
+        AssetStatus::Burned,
     );
 
     Ok(())
