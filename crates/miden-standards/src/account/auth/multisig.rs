@@ -175,9 +175,7 @@ impl AuthMultisigConfig {
 /// emits the total of the fee and the sponsorships as a transaction log under
 /// [`AuthMultisig::fee_paid_topic`]. A party that holds the summary but did not execute the
 /// transaction, such as another approver, reads the log from the proven transaction to derive
-/// the new account state. The log is emitted after the summary, so it is not among the
-/// summary's logs and it counts toward the transaction's log limits: a transaction whose other
-/// logs already reach a limit fails once it is signed.
+/// the new account state.
 ///
 /// # Expiration
 ///

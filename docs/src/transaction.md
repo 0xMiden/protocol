@@ -190,8 +190,8 @@ Emit all transaction logs before constructing the summary that authorizes them.
 
 A summary binds only the logs emitted before it is constructed. The standard multisig components emit
 one log after that point: the total fee they paid, which their summary caps with a max fee instead of
-binding it (see [Fees](fees.md)). It is the last log of the transaction and is bound by the transaction
-proof, not by the approvers' signatures.
+binding it (see [Fees](fees.md)). It is the last log of the transaction. The approvers' signatures
+cover only the max fee, while the transaction proof binds the exact amount.
 
 ### Visibility and privacy
 
