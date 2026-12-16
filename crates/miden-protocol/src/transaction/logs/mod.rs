@@ -263,8 +263,8 @@ const _: () = assert!(TransactionLogs::MAX_NUM_WORDS >= TransactionLog::MAX_NUM_
 pub struct TransactionLogsCollection(Vec<TransactionLogs>);
 
 impl TransactionLogsCollection {
-    /// The maximum combined content size, in words (1 MiB), of the logs of all transactions in a
-    /// batch or block, excluding log metadata.
+    /// The maximum combined content size, in words (32,768 words, or 1 MiB), of the logs of all
+    /// transactions in a batch or block, excluding log metadata.
     pub const MAX_NUM_WORDS: usize = 512 * TransactionLogs::MAX_NUM_WORDS;
 
     /// Creates a collection from the logs of each transaction, in transaction order.
