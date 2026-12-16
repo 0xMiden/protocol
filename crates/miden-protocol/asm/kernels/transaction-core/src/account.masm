@@ -8,11 +8,12 @@ use {
     StorageMapKey,
     StorageSlotId,
 } from miden::protocol_utils::types
-use {AccountData, Commitment, StorageSlot} from miden::tx_kernel_core::types
+use {AccountData, Commitment, LinkMapEntry, StorageSlot} from miden::tx_kernel_core::types
 use miden::tx_kernel_core::account_update
 use miden::protocol_utils::account_id
 use miden::tx_kernel_core::asset_vault
 use miden::tx_kernel_core::callbacks
+use miden::tx_kernel_core::link_map
 use miden::tx_kernel_core::memory
 use miden::core::collections::smt
 use miden::core::collections::sorted_array
@@ -22,6 +23,7 @@ use miden::core::word
 use {
     ACCOUNT_HEADER_NUM_ELEMENTS,
     ACCOUNT_PROCEDURE_DATA_LENGTH,
+    DOUBLE_WORD_NUM_ELEMENTS,
     EMPTY_SMT_ROOT,
     STORAGE_SLOT_TYPE_MAP,
     STORAGE_SLOT_TYPE_VALUE,
@@ -95,6 +97,12 @@ const ERR_ACCOUNT_STORAGE_COMMITMENT_MISMATCH =
 
 const ERR_ACCOUNT_STORAGE_MAP_ENTRIES_DO_NOT_MATCH_MAP_ROOT =
     "storage map entries provided as advice inputs do not have the same storage map root as the root of the map the new account commits to"
+
+const ERR_ACCOUNT_STORAGE_MAP_ENTRY_KEY_IS_DUPLICATE =
+    "storage map entries provided as advice inputs must not contain a key more than once"
+
+const ERR_ACCOUNT_STORAGE_MAP_ENTRY_VALUE_IS_EMPTY =
+    "storage map entries provided as advice inputs must not have an empty value"
 
 const ERR_FOREIGN_ACCOUNT_MAX_NUMBER_EXCEEDED =
     "maximum allowed number of foreign accounts to be loaded (63) was exceeded"
@@ -1588,8 +1596,16 @@ pub proc insert_new_storage()
         # => [is_map_slot_type, slot_idx]
 
         if.true
-            # add map entries to account storage
-            dup exec.insert_and_validate_storage_map
+            dup exec.slot_idx_to_ptr
+            # => [slot_ptr, slot_idx]
+
+            exec.get_item_raw
+            # => [MAP_ROOT, slot_idx]
+
+            dup.4 exec.memory::get_account_patch_storage_map_ptr
+            # => [link_map_ptr, MAP_ROOT, slot_idx]
+
+            exec.insert_and_validate_storage_map
             # => [slot_idx]
         end
         # => [slot_idx]
@@ -1603,96 +1619,118 @@ pub proc insert_new_storage()
     # => []
 end
 
-#! Inserts the entries of the provided storage map root into the account.
+#! Inserts the entries of the storage map with the provided root into the provided link map and
+#! validates that they match the root.
 #!
-#! These entries must be present in the advice provider with the map root as the key. Each entry is
-#! is inserted using set_map_item on an initially empty SMT root. This does two important things:
-#! - It allows checking whether the root of the SMT with all entries inserted matches the root of
-#!   the map the account commits to.
-#! - It inserts all entries into the in-kernel delta, where the initial value of each entry will
-#!   be set to the empty word so the delta for this map is computed as if the map had initially
-#!   been empty.
+#! The entries are inserted into an SMT that starts from the empty root, whose final root must match
+#! MAP_ROOT. Each entry is inserted into the link map with the empty word as its initial value, so
+#! the patch of the map is computed as if the map had initially been empty.
+#!
+#! The entries must have unique keys and non-empty values. Otherwise the executor could add entries
+#! that do not change the root, e.g. a duplicate entry, and so increase the cycle count and thus the
+#! fee of the transaction.
+#!
+#! Because it does not access any storage slot, this can validate the entries of a map that is not
+#! part of the active storage.
 #!
 #! Inputs:
-#!   Operand stack: [slot_idx]
+#!   Operand stack: [link_map_ptr, MAP_ROOT]
 #!   Advice map: { MAP_ROOT: [MAP_ENTRIES] }
-#! Outputs: []
-proc insert_and_validate_storage_map(slot_idx: u8)
-    mul.ACCOUNT_STORAGE_SLOT_DATA_LENGTH
-    exec.memory::get_native_account_active_storage_slots_ptr
-    add
-    # => [slot_ptr]
-
-    dup exec.get_item_raw
-    # => [MAP_ROOT, slot_ptr]
-
-    # overwrite the map root with the root of an empty SMT, so we can insert the entries of
-    # the map into an empty map and then check whether the resulting root matches MAP_ROOT.
-    push.EMPTY_SMT_ROOT
-    dup.8
-    # => [slot_ptr, EMPTY_SMT_ROOT, MAP_ROOT, slot_ptr]
-
-    exec.set_item_raw
-    # => [MAP_ROOT, slot_ptr]
+#! Outputs:
+#!   Operand stack: []
+#!
+#! Where:
+#! - link_map_ptr is the pointer to the link map into which the entries are inserted.
+#! - MAP_ROOT is the root of the storage map.
+#! - MAP_ENTRIES are the key-value pairs of the storage map.
+#!
+#! Panics if:
+#! - the number of MAP_ENTRIES elements is not a multiple of 8.
+#! - MAP_ENTRIES contain a key more than once.
+#! - any value in MAP_ENTRIES is the empty word.
+#! - the root of the SMT with all MAP_ENTRIES inserted does not match MAP_ROOT.
+proc insert_and_validate_storage_map(link_map_ptr: ptr<ptr<LinkMapEntry>>, map_root: word)
+    movdn.4
+    # => [MAP_ROOT, link_map_ptr]
 
     adv.push_mapvaln
-    # OS => [MAP_ROOT, slot_ptr]
+    # OS => [MAP_ROOT, link_map_ptr]
     # AS => [num_elements, [MAP_ENTRIES]]
 
     movup.4
-    # OS => [slot_ptr, MAP_ROOT]
+    # OS => [link_map_ptr, MAP_ROOT]
     # AS => [num_elements, [MAP_ENTRIES]]
 
     adv_push
-    # OS => [num_elements, slot_ptr, MAP_ROOT]
+    # OS => [num_elements, link_map_ptr, MAP_ROOT]
     # AS => [[MAP_ENTRIES]]
 
-    push.8 u32assert2.err="number of storage map elements should fit into a u32"
-    # OS => [8, num_elements, slot_ptr, MAP_ROOT]
+    push.DOUBLE_WORD_NUM_ELEMENTS
+    u32assert2.err="number of storage map elements should fit into a u32"
+    # OS => [DOUBLE_WORD_NUM_ELEMENTS, num_elements, link_map_ptr, MAP_ROOT]
     # AS => [[MAP_ENTRIES]]
 
     # check that num_elements % 8 = 0 so we can use an equality check for the loop condition
-    # this also computes number_entries which is num_elements / 8.
+    # this also computes num_entries which is num_elements / 8.
     u32divmod eq.0 assert.err="number of storage map elements must be a multiple of 8"
-    # OS => [num_entries, slot_ptr, MAP_ROOT]
+    # OS => [num_entries, link_map_ptr, MAP_ROOT]
     # AS => [[MAP_ENTRIES]]
 
-    # loop if there are more than 0 storage map elements
-    dup neq.0
-    # OS => [should_loop, num_entries, slot_ptr, MAP_ROOT]
+    # insert the entries into an empty SMT, whose root must match MAP_ROOT afterwards
+    push.EMPTY_SMT_ROOT
+    # OS => [CURRENT_ROOT, remaining_entries, link_map_ptr, MAP_ROOT]
+    # AS => [[MAP_ENTRIES]]
+
+    # loop if there are more than 0 storage map entries
+    dup.4 neq.0
+    # OS => [should_loop, CURRENT_ROOT, remaining_entries, link_map_ptr, MAP_ROOT]
     # AS => [[MAP_ENTRIES]]
 
     while.true
-        sub.1
-        # => [remaining_entries, slot_ptr, MAP_ROOT]
-
         # push a key-value pair (8 felts) to the operand stack
-        padw adv_loadw padw adv_loadw
-        # => [KEY, VALUE, remaining_entries, slot_ptr, MAP_ROOT]
+        padw adv_loadw
+        # => [VALUE, CURRENT_ROOT, remaining_entries, link_map_ptr, MAP_ROOT]
 
-        dup.9
-        # => [slot_ptr, KEY, VALUE, remaining_entries, slot_ptr, MAP_ROOT]
+        exec.word::testz assertz.err=ERR_ACCOUNT_STORAGE_MAP_ENTRY_VALUE_IS_EMPTY
+        # => [VALUE, CURRENT_ROOT, remaining_entries, link_map_ptr, MAP_ROOT]
 
-        # insert the key-value pair into account storage
-        # this could be optimized to avoid reading and writing the root on every call
-        exec.set_map_item_raw dropw
-        # => [remaining_entries, slot_ptr, MAP_ROOT]
+        padw adv_loadw
+        # => [KEY, VALUE, CURRENT_ROOT, remaining_entries, link_map_ptr, MAP_ROOT]
 
-        dup neq.0
-        # => [should_continue, remaining_entries, slot_ptr, MAP_ROOT]
+        movupw.2 dupw.2 dupw.2
+        # => [KEY, VALUE, CURRENT_ROOT, KEY, VALUE, remaining_entries, link_map_ptr, MAP_ROOT]
+
+        # see hash_map_key's docs for why this is done
+        exec.hash_map_key swapw
+        # => [VALUE, HASHED_KEY, CURRENT_ROOT, KEY, VALUE, remaining_entries, link_map_ptr,
+        #     MAP_ROOT]
+
+        exec.smt::set dropw movdnw.2
+        # => [KEY, VALUE, NEW_ROOT, remaining_entries, link_map_ptr, MAP_ROOT]
+
+        # insert the entry into the link map with the empty word as its initial value
+        # copy link_map_ptr below VALUE first, since it is too deep to reach after the empty word
+        # is pushed
+        dup.13 movdn.8
+        # => [KEY, VALUE, link_map_ptr, NEW_ROOT, remaining_entries, link_map_ptr, MAP_ROOT]
+
+        swapw padw movupw.2 movup.12
+        # => [link_map_ptr, KEY, EMPTY_WORD, VALUE, NEW_ROOT, remaining_entries, link_map_ptr,
+        #     MAP_ROOT]
+
+        exec.link_map::set assert.err=ERR_ACCOUNT_STORAGE_MAP_ENTRY_KEY_IS_DUPLICATE
+        # => [NEW_ROOT, remaining_entries, link_map_ptr, MAP_ROOT]
+
+        movup.4 sub.1 dup movdn.5 neq.0
+        # => [should_continue, NEW_ROOT, remaining_entries, link_map_ptr, MAP_ROOT]
     end
-    # OS => [remaining_entries, slot_ptr, MAP_ROOT]
+    # OS => [CURRENT_ROOT, remaining_entries, link_map_ptr, MAP_ROOT]
     # AS => []
 
-    drop
-    # => [slot_ptr, MAP_ROOT]
+    movup.4 drop movup.4 drop
+    # => [CURRENT_ROOT, MAP_ROOT]
 
-    # load the root after all entries have been inserted
-    exec.get_item_raw
-    # => [CURRENT_MAP_ROOT, MAP_ROOT]
-
-    # after inserting all entries, the storage map root must match the map root that was committed
-    # to as part of account creation
+    # after inserting all entries, the root must match the map root that the caller committed to
     assert_eqw.err=ERR_ACCOUNT_STORAGE_MAP_ENTRIES_DO_NOT_MATCH_MAP_ROOT
     # => []
 end
@@ -2048,6 +2086,23 @@ proc get_storage_slot_ptr(
     # => [is_found, slot_ptr]
 
     assert.err=ERR_ACCOUNT_UNKNOWN_STORAGE_SLOT_NAME
+    # => [slot_ptr]
+end
+
+#! Computes the slot ptr from a given slot index.
+#!
+#! WARNING: The slot index is assumed to be in bounds of the native account's storage slots.
+#!
+#! Inputs:  [slot_idx]
+#! Outputs: [slot_ptr]
+#!
+#! Where:
+#! - slot_idx is the index of the storage slot.
+#! - slot_ptr is the pointer to the "current" storage slot in the native account's memory section.
+proc slot_idx_to_ptr(slot_idx: u8) -> ptr<StorageSlot>
+    mul.ACCOUNT_STORAGE_SLOT_DATA_LENGTH
+    exec.memory::get_native_account_active_storage_slots_ptr
+    add
     # => [slot_ptr]
 end
 
