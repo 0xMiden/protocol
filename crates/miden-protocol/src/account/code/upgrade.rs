@@ -22,9 +22,8 @@ use crate::{ACCOUNT_CODE_UPGRADES_COMMITMENT_DOMAIN, Felt, Hasher, Word};
 ///
 /// The upgrade removes procedures from and adds procedures to the procedures that follow the
 /// authentication procedure, and optionally replaces the authentication procedure. It carries only
-/// procedure roots, so the code of the procedures it adds must be available to the transaction
-/// executor (see [`AccountCode::apply_upgrade`]). The upgraded code keeps the procedures that the
-/// upgrade does not remove.
+/// procedure roots (see [`AccountCode::apply_upgrade`]). The upgraded code keeps the procedures
+/// that the upgrade does not remove.
 ///
 /// # Warning
 ///
@@ -359,7 +358,7 @@ mod tests {
     ) -> anyhow::Result<()> {
         let upgrade = AccountCodeUpgrade::from_code_diff(&current_code, &new_code);
 
-        let upgraded_code = current_code.apply_upgrade(&upgrade, &[new_code.mast()])?;
+        let upgraded_code = current_code.apply_upgrade(&upgrade)?;
 
         assert_eq!(upgraded_code.procedures(), new_code.procedures());
         assert_eq!(upgraded_code.commitment(), new_code.commitment());
@@ -455,8 +454,7 @@ mod tests {
         );
     }
 
-    /// An upgrade that does not fit the code it is applied to, or whose added code is missing, is
-    /// rejected.
+    /// An upgrade that does not fit the code it is applied to is rejected.
     #[rstest::rstest]
     #[case::removed_procedure_not_in_code(
         AccountCodeUpgrade::from_code_diff(&AccountCode::mock(), &add_code(NoopAuthComponent.into())),
@@ -474,12 +472,6 @@ mod tests {
             matches!(err, AccountCodeUpgradeError::AddedProcedureAlreadyInCode(_))
         },
     )]
-    #[case::procedure_code_missing(
-        AccountCodeUpgrade::from_code_diff(&add_code(NoopAuthComponent.into()), &AccountCode::mock()),
-        |err: &AccountCodeUpgradeError| {
-            matches!(err, AccountCodeUpgradeError::ProcedureCodeMissing(_))
-        },
-    )]
     #[case::invalid_upgraded_code(
         AccountCodeUpgrade::new(
             non_auth_procedures(&add_code(NoopAuthComponent.into())),
@@ -494,15 +486,15 @@ mod tests {
         #[case] upgrade: AccountCodeUpgrade,
         #[case] is_expected_error: fn(&AccountCodeUpgradeError) -> bool,
     ) -> anyhow::Result<()> {
-        let result = add_code(NoopAuthComponent.into()).apply_upgrade(&upgrade, &[]);
+        let result = add_code(NoopAuthComponent.into()).apply_upgrade(&upgrade);
 
         assert!(result.as_ref().is_err_and(is_expected_error), "unexpected result: {result:?}");
 
         Ok(())
     }
 
-    /// An upgrade that swaps the authentication procedure with another procedure of the code does
-    /// not need any other code.
+    /// An upgrade that swaps the authentication procedure with another procedure of the code keeps
+    /// the code of both procedures.
     #[test]
     fn apply_upgrade_takes_code_from_current_code() -> anyhow::Result<()> {
         let code = add_code(NoopAuthComponent.into());
@@ -514,10 +506,15 @@ mod tests {
             Some(procedure),
         )?;
 
-        let upgraded_code = code.apply_upgrade(&upgrade, &[])?;
+        let upgraded_code = code.apply_upgrade(&upgrade)?;
 
         assert_eq!(upgraded_code.procedures()[0], procedure);
         assert!(upgraded_code.procedures()[1..].contains(&auth_procedure));
+        let mast = upgraded_code.mast();
+        for procedure in [procedure, auth_procedure] {
+            let node_id = mast.find_procedure_root(procedure.as_word());
+            assert!(node_id.is_some_and(|node_id| !mast[node_id].is_external()));
+        }
 
         Ok(())
     }

@@ -33,6 +33,7 @@ use miden_protocol::account::{
 use miden_protocol::assembly::diagnostics::reporting::PrintDiagnostic;
 use miden_protocol::assembly::{DefaultSourceManager, Linkage, ModuleKind, ModuleParser, Path};
 use miden_protocol::asset::{Asset, AssetId, FungibleAsset};
+use miden_protocol::errors::MasmError;
 use miden_protocol::errors::tx_kernel::{
     ERR_ACCOUNT_AUTH_PROCEDURE_MUST_NOT_BE_DUPLICATED,
     ERR_ACCOUNT_ID_SUFFIX_LEAST_SIGNIFICANT_BYTE_MUST_BE_ZERO,
@@ -56,7 +57,6 @@ use miden_protocol::errors::tx_kernel::{
     ERR_ACCOUNT_UPGRADE_TOO_MANY_PROCEDURE_ROOTS,
     ERR_MEM_WORDS_NOT_STRICTLY_SORTED,
 };
-use miden_protocol::errors::{AccountCodeUpgradeError, MasmError};
 use miden_protocol::field::PrimeField64;
 use miden_protocol::note::NoteType;
 use miden_protocol::testing::account_id::{
@@ -1527,8 +1527,7 @@ async fn test_account_upgrade_rejects_upgrade_in_auth_procedure() -> anyhow::Res
 }
 
 /// Tests that the host rejects an upgrade that the advice map does not provide, that does not
-/// decode, that does not match the commitment, or that adds a procedure whose code neither the
-/// current code nor the data store provides.
+/// decode, or that does not match the commitment.
 #[rstest::rstest]
 #[case::missing_upgrade(None, |err: &TransactionKernelError| {
     matches!(err, TransactionKernelError::AccountCodeUpgradeMissing(_))
@@ -1548,17 +1547,6 @@ async fn test_account_upgrade_rejects_upgrade_in_auth_procedure() -> anyhow::Res
     ),
     |err: &TransactionKernelError| {
         matches!(err, TransactionKernelError::AccountCodeUpgradeCommitmentMismatch { .. })
-    },
-)]
-#[case::procedure_without_code(
-    Some(mock_code_upgrade()?.to_advice_map_entry().1),
-    |err: &TransactionKernelError| {
-        matches!(
-            err,
-            TransactionKernelError::AccountCodeUpgradeFailed(
-                AccountCodeUpgradeError::ProcedureCodeMissing(_)
-            )
-        )
     },
 )]
 #[tokio::test]

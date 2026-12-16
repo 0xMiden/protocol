@@ -34,7 +34,6 @@ use miden_protocol::testing::account_id::{
 };
 use miden_protocol::testing::add_component::AddComponent;
 use miden_protocol::transaction::{RawOutputNote, TransactionScript};
-use miden_protocol::vm::AdviceMap;
 use miden_protocol::{CoreLibrary, Felt, ProtocolLib, Word};
 use miden_standards::StandardsLib;
 use miden_standards::account::wallets::BasicWallet;
@@ -534,13 +533,13 @@ async fn upgrade_procedures_are_top_level_roots_if_public(
     }
     let mock_chain = builder.build()?;
 
-    // The data store provides the upgraded code only for execution, so the code patch takes the
-    // code of the absent procedures from the upgraded code.
+    // The data store provides the upgraded code as code to register, so the code patch takes the
+    // code of the absent procedures from it.
     let executed_tx = mock_chain
         .build_transaction(account.clone())
         .tx_script(upgrade_tx_script(code_upgrade.commitment())?)
         .account_code_upgrade(code_upgrade)
-        .add_mast_forest(upgraded_code.mast())
+        .register_code(upgraded_code.mast())
         .build()?
         .execute()
         .await?;
@@ -559,52 +558,6 @@ async fn upgrade_procedures_are_top_level_roots_if_public(
             account_type.is_public()
         );
     }
-
-    Ok(())
-}
-
-/// The code tree does not store advice, so a code upgrade of a public account is rejected if its
-/// upgraded code has advice map entries, like the code of a new public account.
-#[tokio::test]
-async fn public_upgrade_with_advice_is_rejected() -> anyhow::Result<()> {
-    let account = AccountBuilder::new([5; 32])
-        .account_type(AccountType::Public)
-        .with_component(IncrNonceAuthComponent)
-        .with_component(MockAccountComponent::with_empty_slots())
-        .build_existing()?;
-    let upgraded_code = AccountCode::from_components(&[
-        IncrNonceAuthComponent.into(),
-        MockAccountComponent::with_empty_slots().into(),
-        AddComponent.into(),
-    ])?;
-    let code_upgrade = AccountCodeUpgrade::from_code_diff(account.code(), &upgraded_code);
-    let upgraded_code_forest = upgraded_code
-        .mast()
-        .as_ref()
-        .clone()
-        .with_advice_map(AdviceMap::from_iter([(Word::from([9, 9, 9, 9u32]), vec![Felt::ONE])]));
-
-    let mut builder = MockChain::builder();
-    builder.add_account(account.clone())?;
-    let mock_chain = builder.build()?;
-
-    let result = mock_chain
-        .build_transaction(account.clone())
-        .tx_script(upgrade_tx_script(code_upgrade.commitment())?)
-        .account_code_upgrade(code_upgrade)
-        .add_mast_forest(Arc::new(upgraded_code_forest))
-        .build()?
-        .execute()
-        .await;
-
-    assert_transaction_executor_error!(
-        result,
-        matches ProcessorError::Event { source: ref event_err, .. }
-            if matches!(
-                event_err.downcast_ref::<TransactionKernelError>(),
-                Some(TransactionKernelError::CodePatchAdvice)
-            )
-    );
 
     Ok(())
 }

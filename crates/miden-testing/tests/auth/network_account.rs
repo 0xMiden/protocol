@@ -1179,12 +1179,12 @@ async fn test_auth_network_account_rejects_upgrade_adding_absent_procedure() -> 
     builder.add_output_note(RawOutputNote::Full(upgrade_note.clone()));
     let mock_chain = builder.build()?;
 
-    // The data store provides the code of the added procedure, so that the upgrade succeeds and the
-    // code patch creates the procedure.
+    // The data store provides the code of the added procedure as code to register, so that the code
+    // patch creates the procedure.
     let result = mock_chain
         .build_transaction(account.id())
         .authenticated_input_note(upgrade_note.id())
-        .add_mast_forest(upgraded_code.mast())
+        .register_code(upgraded_code.mast())
         .build()?
         .execute()
         .await;

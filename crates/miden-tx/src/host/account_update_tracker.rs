@@ -1,6 +1,3 @@
-use alloc::sync::Arc;
-
-use miden_processor::mast::MastForest;
 use miden_protocol::Felt;
 use miden_protocol::account::{
     AccountCode,
@@ -76,9 +73,6 @@ impl AccountUpdateTracker {
     /// An upgrade that results in the current code is not recorded, matching the kernel, which
     /// treats it as a no-op.
     ///
-    /// `procedure_forests` must contain the code of the procedures that `code_upgrade` adds (see
-    /// [`AccountCode::apply_upgrade`]).
-    ///
     /// # Errors
     ///
     /// Returns an error if:
@@ -88,12 +82,11 @@ impl AccountUpdateTracker {
     pub fn record_code_upgrade(
         &mut self,
         code_upgrade: &AccountCodeUpgrade,
-        procedure_forests: &[Arc<MastForest>],
     ) -> Result<(), TransactionKernelError> {
         match &self.code {
             AccountCodeState::Unchanged(code) => {
                 let upgraded_code = code
-                    .apply_upgrade(code_upgrade, procedure_forests)
+                    .apply_upgrade(code_upgrade)
                     .map_err(TransactionKernelError::AccountCodeUpgradeFailed)?;
                 if upgraded_code.commitment() != code.commitment() {
                     self.code = AccountCodeState::Upgraded {
@@ -112,11 +105,11 @@ impl AccountUpdateTracker {
         }
     }
 
-    /// Returns the upgraded code and the code upgrade that results in it, or `None` if the
-    /// transaction does not upgrade the code.
-    pub(crate) fn code_upgrade(&self) -> Option<(&AccountCode, &AccountCodeUpgrade)> {
+    /// Returns the code upgrade of the transaction, or `None` if the transaction does not upgrade
+    /// the code.
+    pub(crate) fn code_upgrade(&self) -> Option<&AccountCodeUpgrade> {
         match &self.code {
-            AccountCodeState::Upgraded { code, code_upgrade } => Some((code, code_upgrade)),
+            AccountCodeState::Upgraded { code_upgrade, .. } => Some(code_upgrade),
             AccountCodeState::Unchanged(_) | AccountCodeState::New(_) => None,
         }
     }
@@ -224,8 +217,8 @@ impl AccountUpdateTracker {
 
 /// The account code that the resulting [`AccountCodePatch`] carries.
 ///
-/// New accounts and code upgrades both put the full code into the patch, but they are kept
-/// separate because only an existing account can upgrade its code.
+/// New accounts and code upgrades both put their code into the patch, but they are kept separate
+/// because only an existing account can upgrade its code.
 #[derive(Debug, Clone)]
 enum AccountCodeState {
     /// The code of an existing account, which the transaction does not change.

@@ -405,7 +405,10 @@ mod tests {
 
         update.merge_proven_tx(&upgrade_tx)?;
 
-        assert_eq!(update.details().unwrap_public().code().as_code(), Some(&upgraded_code));
+        assert_eq!(
+            update.details().unwrap_public().code().as_code(),
+            Some(&upgraded_code.to_minimal())
+        );
         update.validate()?;
 
         Ok(())

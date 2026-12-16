@@ -363,8 +363,6 @@ pub enum AccountCodeUpgradeError {
     NewAuthProcedureAdded(AccountProcedureRoot),
     #[error("new auth procedure of the account code upgrade is the empty word")]
     EmptyNewAuthProcedure,
-    #[error("code of procedure {0} that the account code upgrade adds is not available")]
-    ProcedureCodeMissing(AccountProcedureRoot),
     #[error("procedure {0} removed by the account code upgrade is not part of the account code")]
     RemovedProcedureNotInCode(AccountProcedureRoot),
     #[error("procedure {0} added by the account code upgrade is already part of the account code")]

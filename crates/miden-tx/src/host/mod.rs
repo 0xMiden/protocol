@@ -561,18 +561,14 @@ impl<'store, STORE> TransactionBaseHost<'store, STORE> {
 
     /// Handles the before code upgrade event by recording the upgraded code in the update tracker.
     ///
-    /// `procedure_forests` must contain the code of the procedures that `code_upgrade` adds (see
-    /// [`AccountCodeUpgrade::new_procedures`]).
-    ///
     /// # Errors
     ///
     /// Returns an error if the update tracker rejects the upgrade.
     pub fn on_account_before_code_upgrade(
         &mut self,
         code_upgrade: AccountCodeUpgrade,
-        procedure_forests: &[Arc<MastForest>],
     ) -> Result<Vec<AdviceMutation>, TransactionKernelError> {
-        self.update_tracker.record_code_upgrade(&code_upgrade, procedure_forests)?;
+        self.update_tracker.record_code_upgrade(&code_upgrade)?;
 
         Ok(Vec::new())
     }
@@ -824,9 +820,8 @@ impl<'store, STORE> TransactionBaseHost<'store, STORE> {
         Ok(absent_roots)
     }
 
-    /// Returns the source of the code patch: the code of the new public account, the upgraded code
-    /// of the public account, the expected scripts of the public output notes and the provided
-    /// code to register (see
+    /// Returns the source of the code patch: the code of the new public account, the expected
+    /// scripts of the public output notes and the provided code to register (see
     /// [`DataStore::get_code_to_register`](crate::DataStore::get_code_to_register)).
     ///
     /// The scripts of public output notes are references to their roots, so their code comes from
@@ -844,13 +839,10 @@ impl<'store, STORE> TransactionBaseHost<'store, STORE> {
             .public_output_note_scripts()
             .filter_map(|note_script| self.expected_output_note_script(note_script.root()))
             .map(NoteScript::mast);
-        let upgraded_code_forest =
-            self.public_code_upgrade().map(|(upgraded_code, _)| upgraded_code.mast());
         let mast_forests = self
             .new_public_account_code
             .iter()
             .map(AccountCode::mast)
-            .chain(upgraded_code_forest)
             .chain(note_script_forests)
             .chain(code_to_register.iter().cloned())
             .collect::<Vec<_>>();
@@ -911,7 +903,7 @@ impl<'store, STORE> TransactionBaseHost<'store, STORE> {
         let upgrade_roots = self
             .public_code_upgrade()
             .into_iter()
-            .flat_map(|(_, code_upgrade)| code_upgrade.new_procedures())
+            .flat_map(AccountCodeUpgrade::new_procedures)
             .map(Word::from);
 
         self.new_public_account_code
@@ -923,9 +915,9 @@ impl<'store, STORE> TransactionBaseHost<'store, STORE> {
             .collect()
     }
 
-    /// Returns the upgraded code and the code upgrade of the native account if the account is
-    /// public and the transaction upgrades its code.
-    fn public_code_upgrade(&self) -> Option<(&AccountCode, &AccountCodeUpgrade)> {
+    /// Returns the code upgrade of the native account if the account is public and the transaction
+    /// upgrades its code.
+    fn public_code_upgrade(&self) -> Option<&AccountCodeUpgrade> {
         if !self.native_account_id().is_public() {
             return None;
         }

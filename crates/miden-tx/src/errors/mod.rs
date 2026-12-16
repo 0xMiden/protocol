@@ -7,7 +7,7 @@ use miden_processor::ExecutionError;
 use miden_processor::mast::MastForestError;
 use miden_processor::serde::DeserializationError;
 use miden_protocol::account::auth::{PublicKeyCommitment, Signature};
-use miden_protocol::account::{AccountId, AccountProcedureRoot, StorageMapKey, StorageSlotName};
+use miden_protocol::account::{AccountId, StorageMapKey, StorageSlotName};
 use miden_protocol::assembly::diagnostics::reporting::PrintDiagnostic;
 use miden_protocol::asset::AssetId;
 use miden_protocol::block::BlockNumber;
@@ -248,14 +248,6 @@ pub enum TransactionKernelError {
         "transaction initialized account code upgrade {expected} but the advice map provides upgrade {actual}"
     )]
     AccountCodeUpgradeCommitmentMismatch { expected: Word, actual: Word },
-    #[error(
-        "failed to get the code of procedure {procedure_root} added by the account code upgrade from data store"
-    )]
-    GetUpgradeProcedureCode {
-        procedure_root: AccountProcedureRoot,
-        // thiserror will return this when calling Error::source on TransactionKernelError.
-        source: DataStoreError,
-    },
     #[error("account code upgrade cannot be applied to the account code")]
     AccountCodeUpgradeFailed(#[source] AccountCodeUpgradeError),
     #[error("account code upgrade is not allowed for new accounts")]

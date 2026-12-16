@@ -17,7 +17,6 @@ use miden_processor::{
 use miden_protocol::Word;
 use miden_protocol::account::auth::{BoundSignature, PublicKeyCommitment, SignatureKey};
 use miden_protocol::account::{
-    AccountCodeUpgrade,
     AccountId,
     AccountPatch,
     PartialAccount,
@@ -237,33 +236,6 @@ where
         self.lazy_loaded_data.signatures.push(signature);
 
         Ok(vec![AdviceMutation::extend_advice_stack_with(encoded_signature)])
-    }
-
-    /// Handles the initialization of a code upgrade by the kernel.
-    ///
-    /// The upgrade carries only procedure roots, so the host gets the code of the procedures it
-    /// adds from the data store to build the upgraded code. A procedure whose code the data store
-    /// does not provide must already be part of the current code, which the update tracker checks
-    /// when it applies the upgrade.
-    async fn on_account_before_code_upgrade(
-        &mut self,
-        code_upgrade: AccountCodeUpgrade,
-    ) -> Result<Vec<AdviceMutation>, TransactionKernelError> {
-        let mut procedure_forests = Vec::new();
-        for procedure_root in code_upgrade.new_procedures() {
-            let forest = self
-                .base_host
-                .store()
-                .get_mast_forest(ProcedureRoot::from_raw(procedure_root.into()))
-                .await
-                .map_err(|source| TransactionKernelError::GetUpgradeProcedureCode {
-                    procedure_root,
-                    source,
-                })?;
-            procedure_forests.extend(forest.map(|forest| forest.mast_forest().clone()));
-        }
-
-        self.base_host.on_account_before_code_upgrade(code_upgrade, &procedure_forests)
     }
 
     /// Handles the load of the code patch by the kernel.
@@ -709,7 +681,7 @@ where
                 },
 
                 TransactionEvent::AccountBeforeCodeUpgrade { code_upgrade } => {
-                    self.on_account_before_code_upgrade(code_upgrade).await
+                    self.base_host.on_account_before_code_upgrade(code_upgrade)
                 },
 
                 TransactionEvent::NoteBeforeCreated { note_idx, metadata, recipient_data } => {
