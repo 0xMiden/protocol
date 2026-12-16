@@ -693,13 +693,7 @@ end
 #! - index is the location in memory of the storage slot.
 #! - slot_type is the type of the storage slot.
 pub proc get_native_storage_slot_type(index: u8) -> u8
-    # convert the index into a memory offset
-    mul.ACCOUNT_STORAGE_SLOT_DATA_LENGTH
-    # => [offset]
-
-    # compute storage slot ptr
-    exec.memory::get_native_account_active_storage_slots_ptr
-    add
+    exec.slot_idx_to_ptr
     # => [slot_ptr]
 
     # load the slot type
@@ -1753,33 +1747,23 @@ end
 #! - INITIAL_VALUE is the initial value of the item at the beginning of the transaction.
 #! - CURRENT_VALUE is the current value of the item.
 pub proc get_item_patch(index: u8) -> (word, word, StorageSlotId)
-    # convert the index into a memory offset
-    mul.ACCOUNT_STORAGE_SLOT_DATA_LENGTH
-    # => [offset]
-
-    # get account storage slots section offset
-    exec.memory::get_native_account_active_storage_slots_ptr
-    # => [storage_slots_ptr, offset]
-
-    dup.1 add dup
-    # => [slot_ptr, slot_ptr, offset]
+    dup exec.slot_idx_to_ptr dup
+    # => [slot_ptr, slot_ptr, index]
 
     # load the slot ID
     add.ACCOUNT_SLOT_ID_PREFIX_OFFSET mem_load
-    # => [slot_id_prefix, slot_ptr, offset]
+    # => [slot_id_prefix, slot_ptr, index]
 
     dup.1 add.ACCOUNT_SLOT_ID_SUFFIX_OFFSET mem_load
-    # => [slot_id_suffix, slot_id_prefix, slot_ptr, offset]
+    # => [slot_id_suffix, slot_id_prefix, slot_ptr, index]
 
     # load the current value
     movup.2 exec.get_item_raw
-    # => [CURRENT_VALUE, slot_id_suffix, slot_id_prefix, offset]
+    # => [CURRENT_VALUE, slot_id_suffix, slot_id_prefix, index]
 
-    # get native account initial storage slots section offset
-    exec.memory::get_native_account_initial_storage_slots_ptr
-    # => [init_storage_slots_ptr, CURRENT_VALUE, slot_id_suffix, slot_id_prefix, offset]
-
-    movup.7 add
+    # convert the index into a memory offset in the initial storage slots section
+    movup.6 mul.ACCOUNT_STORAGE_SLOT_DATA_LENGTH
+    exec.memory::get_native_account_initial_storage_slots_ptr add
     # => [init_slot_ptr, CURRENT_VALUE, slot_id_suffix, slot_id_prefix]
 
     exec.get_item_raw
@@ -1798,12 +1782,7 @@ end
 #! - slot_id_{suffix, prefix} are the suffix and prefix felts of the slot identifier, which are
 #!   the first two felts of the hashed slot name.
 pub proc get_native_slot_id(index: u8) -> StorageSlotId
-    # convert the index into a memory offset
-    mul.ACCOUNT_STORAGE_SLOT_DATA_LENGTH
-    # => [offset]
-
-    exec.memory::get_native_account_active_storage_slots_ptr
-    add
+    exec.slot_idx_to_ptr
     # => [slot_ptr]
 
     exec.get_slot_id_inner
@@ -1822,12 +1801,7 @@ end
 #! - reserved is the reserved element of the slot record, which must be zero per the canonical
 #!   encoding.
 proc get_native_slot_reserved(index: u8) -> felt
-    # convert the index into a memory offset
-    mul.ACCOUNT_STORAGE_SLOT_DATA_LENGTH
-    # => [offset]
-
-    exec.memory::get_native_account_active_storage_slots_ptr
-    add
+    exec.slot_idx_to_ptr
     # => [slot_ptr]
 
     # the reserved element is the first element of the slot record
