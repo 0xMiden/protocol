@@ -256,8 +256,9 @@ const _: () = assert!(TransactionLogs::MAX_NUM_WORDS >= TransactionLog::MAX_NUM_
 
 /// The logs of the transactions in a batch or block, in transaction order.
 ///
-/// Contains one [`TransactionLogs`] object per transaction, including empty ones. The transaction headers
-/// of the batch or block commit to these logs, so the collection has no commitment of its own.
+/// Contains one [`TransactionLogs`] object per transaction, including empty ones. The transaction
+/// headers of the batch or block commit to these logs, so the collection has no commitment of its
+/// own.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct TransactionLogsCollection(Vec<TransactionLogs>);
 
