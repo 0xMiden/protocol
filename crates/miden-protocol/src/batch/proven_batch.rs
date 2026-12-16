@@ -42,7 +42,6 @@ pub struct ProvenBatch {
     output_notes: Vec<OutputNote>,
     batch_expiration_block_num: BlockNumber,
     transactions: OrderedTransactionHeaders,
-    /// The complete logs of each transaction, in the order of `transactions`.
     transaction_logs: TransactionLogsCollection,
     code_patch: BatchCodePatch,
     proof: ExecutionProof,
