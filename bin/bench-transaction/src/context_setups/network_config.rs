@@ -18,6 +18,7 @@ use miden_protocol::Word;
 use miden_protocol::account::{
     AccountBuilder,
     AccountCode,
+    AccountCodeUpgrade,
     AccountComponent,
     AccountId,
     AccountType,
@@ -786,7 +787,7 @@ pub fn tx_consume_upgrade_note_network() -> Result<MockTransaction> {
     let note: Note = UpgradeNote::builder()
         .sender(owner)
         .target(account.id())
-        .code(upgraded_code)
+        .code_upgrade(AccountCodeUpgrade::from_code_diff(account.code(), &upgraded_code))
         .serial_number(Word::from([1u32, 0, 0, 0]))
         .build()?
         .into();

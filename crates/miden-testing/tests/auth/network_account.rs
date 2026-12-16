@@ -5,6 +5,7 @@ use miden_protocol::account::{
     Account,
     AccountBuilder,
     AccountCode,
+    AccountCodeUpgrade,
     AccountComponent,
     AccountId,
     AccountType,
@@ -16,6 +17,7 @@ use miden_protocol::errors::MasmError;
 use miden_protocol::errors::protocol::ERR_NOTE_TOO_MANY_STORAGE_ITEMS;
 use miden_protocol::note::{Note, NoteScriptRoot, NoteType, PartialNote};
 use miden_protocol::testing::account_id::{ACCOUNT_ID_FEE_FAUCET, ACCOUNT_ID_SENDER};
+use miden_protocol::testing::add_component::AddComponent;
 use miden_protocol::transaction::{RawOutputNote, TransactionScript, TransactionScriptRoot};
 use miden_protocol::{Felt, Word};
 use miden_standards::account::access::AccessControl;
@@ -38,14 +40,8 @@ use miden_standards::errors::standards::{
     ERR_UPGRADE_NOTE_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS,
 };
 use miden_standards::note::config::{NetworkAccountConfig, NetworkAccountConfigNote};
-use miden_standards::note::{
-    AccountCodeUpgradeAttachment,
-    NetworkAccountTarget,
-    NoteExecutionHint,
-    P2idNote,
-    UpgradeNote,
-};
-use miden_standards::testing::account_component::{MockAccountComponent, MockProceduresComponent};
+use miden_standards::note::{NetworkAccountTarget, NoteExecutionHint, P2idNote, UpgradeNote};
+use miden_standards::testing::account_component::MockAccountComponent;
 use miden_standards::testing::note::NoteBuilder;
 use miden_standards::tx_script::{ExpirationTransactionScript, SendWalletNotesTransactionScript};
 use miden_testing::{MockChain, assert_transaction_executor_error};
@@ -1044,32 +1040,29 @@ fn build_upgradeable_network_account(
         .build_existing()?)
 }
 
-/// Returns the code of an upgradeable network account extended with the [`BasicWallet`] and
-/// `extra_components`.
+/// Returns the code of an upgradeable network account extended with the [`BasicWallet`].
 ///
 /// The allowlists only live in storage, so the code does not depend on them.
-fn upgraded_network_account_code(
-    owner: AccountId,
-    extra_components: Vec<AccountComponent>,
-) -> anyhow::Result<AccountCode> {
+fn upgraded_network_account_code(owner: AccountId) -> anyhow::Result<AccountCode> {
     let mut components =
         upgradeable_network_account_components(owner, vec![placeholder_script_root()])?;
     components.push(BasicWallet.into());
-    components.extend(extra_components);
 
     Ok(AccountCode::from_components(&components)?)
 }
 
-/// Builds an [`UpgradeNote`] from `sender` that upgrades `target` to `code`.
+/// Builds an [`UpgradeNote`] from `sender` that upgrades the code of `target` from `current_code`
+/// to `new_code`.
 fn build_upgrade_note(
     sender: AccountId,
     target: AccountId,
-    code: AccountCode,
+    current_code: &AccountCode,
+    new_code: &AccountCode,
 ) -> anyhow::Result<Note> {
     Ok(UpgradeNote::builder()
         .sender(sender)
         .target(target)
-        .code(code)
+        .code_upgrade(AccountCodeUpgrade::from_code_diff(current_code, new_code))
         .serial_number(Word::from([1u32, 0, 0, 0]))
         .build()?
         .into())
@@ -1078,32 +1071,19 @@ fn build_upgrade_note(
 /// Consuming an allowlisted upgrade note sent by the owner upgrades the account's code, so that a
 /// later transaction can call procedures that only exist in the new code.
 ///
-/// The transaction does not provide the new code, so the host must take it from the note's
-/// attachments.
-#[rstest]
-#[case::single_chunk(vec![], 1)]
-#[case::two_chunks(vec![MockProceduresComponent::new(150).into()], 2)]
+/// The transaction does not provide the code upgrade, so the host must take it from the note's
+/// attachments. The upgrade adds the procedures of the [`BasicWallet`], which the default code
+/// registry contains.
 #[tokio::test]
-async fn test_auth_network_account_upgrades_code_via_authorized_note(
-    #[case] extra_components: Vec<AccountComponent>,
-    #[case] expected_num_chunks: usize,
-) -> anyhow::Result<()> {
+async fn test_auth_network_account_upgrades_code_via_authorized_note() -> anyhow::Result<()> {
     let owner: AccountId = ACCOUNT_ID_SENDER.try_into()?;
-    let upgraded_code = upgraded_network_account_code(owner, extra_components)?;
+    let upgraded_code = upgraded_network_account_code(owner)?;
     let account = build_upgradeable_network_account(
         owner,
         vec![UpgradeNote::script_root().into(), P2idNote::script_root().into()],
     )?;
     assert_ne!(account.code(), &upgraded_code);
-    let upgrade_note = build_upgrade_note(owner, account.id(), upgraded_code.clone())?;
-    let num_chunks = upgrade_note
-        .attachments()
-        .iter()
-        .filter(|attachment| {
-            attachment.attachment_scheme() == AccountCodeUpgradeAttachment::ATTACHMENT_SCHEME
-        })
-        .count();
-    assert_eq!(num_chunks, expected_num_chunks);
+    let upgrade_note = build_upgrade_note(owner, account.id(), account.code(), &upgraded_code)?;
 
     let mut builder = MockChain::builder();
     builder.add_account(account.clone())?;
@@ -1122,7 +1102,8 @@ async fn test_auth_network_account_upgrades_code_via_authorized_note(
 
     mock_chain.add_pending_executed_transaction(&executed_tx)?;
     mock_chain.prove_next_block()?;
-    assert_eq!(mock_chain.committed_account(account.id())?.code(), &upgraded_code);
+    let committed_code = mock_chain.committed_account(account.id())?.code().clone();
+    assert_eq!(committed_code.commitment(), upgraded_code.commitment());
 
     // The P2ID note calls `receive_asset`, which only the upgraded code provides.
     mock_chain
@@ -1131,6 +1112,39 @@ async fn test_auth_network_account_upgrades_code_via_authorized_note(
         .build()?
         .execute()
         .await?;
+
+    Ok(())
+}
+
+/// A network account can only upgrade to procedures that are already registered, because an
+/// upgrade that adds an absent procedure creates code, which the auth component rejects.
+#[tokio::test]
+async fn test_auth_network_account_rejects_upgrade_adding_absent_procedure() -> anyhow::Result<()> {
+    let owner: AccountId = ACCOUNT_ID_SENDER.try_into()?;
+    let account =
+        build_upgradeable_network_account(owner, vec![UpgradeNote::script_root().into()])?;
+    let mut components =
+        upgradeable_network_account_components(owner, vec![placeholder_script_root()])?;
+    components.push(AddComponent.into());
+    let upgraded_code = AccountCode::from_components(&components)?;
+    let upgrade_note = build_upgrade_note(owner, account.id(), account.code(), &upgraded_code)?;
+
+    let mut builder = MockChain::builder();
+    builder.add_account(account.clone())?;
+    builder.add_output_note(RawOutputNote::Full(upgrade_note.clone()));
+    let mock_chain = builder.build()?;
+
+    // The data store provides the code of the added procedure as code to register, so that the code
+    // patch creates the procedure.
+    let result = mock_chain
+        .build_transaction(account.id())
+        .authenticated_input_note(upgrade_note.id())
+        .register_code(upgraded_code.mast())
+        .build()?
+        .execute()
+        .await;
+
+    assert_transaction_executor_error!(result, ERR_NETWORK_ACCOUNT_CODE_PATCH_NOT_EMPTY);
 
     Ok(())
 }
@@ -1144,7 +1158,7 @@ async fn test_auth_network_account_rejects_non_allowlisted_upgrade_note() -> any
     let account = build_upgradeable_network_account(owner, vec![placeholder_script_root()])?;
     // Upgrade to the current code, so that the upgrade is a no-op and the allowlist check in the
     // auth procedure is the first to fail.
-    let note = build_upgrade_note(owner, account.id(), account.code().clone())?;
+    let note = build_upgrade_note(owner, account.id(), account.code(), account.code())?;
 
     let mut builder = MockChain::builder();
     builder.add_account(account.clone())?;
@@ -1172,8 +1186,12 @@ async fn test_auth_network_account_rejects_unauthorized_upgrade_note() -> anyhow
 
     // The note sender is not the owner, so the OwnerControlled authority check must reject it.
     let not_owner = AccountId::builder().account_type(AccountType::Public).build_with_seed([3; 32]);
-    let note =
-        build_upgrade_note(not_owner, account.id(), upgraded_network_account_code(owner, vec![])?)?;
+    let note = build_upgrade_note(
+        not_owner,
+        account.id(),
+        account.code(),
+        &upgraded_network_account_code(owner)?,
+    )?;
 
     let mut builder = MockChain::builder();
     builder.add_account(account.clone())?;
@@ -1201,8 +1219,12 @@ async fn test_auth_network_account_rejects_upgrade_note_for_other_target() -> an
 
     let other_target =
         AccountId::builder().account_type(AccountType::Public).build_with_seed([5; 32]);
-    let note =
-        build_upgrade_note(owner, other_target, upgraded_network_account_code(owner, vec![])?)?;
+    let note = build_upgrade_note(
+        owner,
+        other_target,
+        account.code(),
+        &upgraded_network_account_code(owner)?,
+    )?;
 
     let mut builder = MockChain::builder();
     builder.add_account(account.clone())?;
@@ -1229,8 +1251,12 @@ async fn test_auth_network_account_rejects_private_upgrade_note() -> anyhow::Res
     let owner: AccountId = ACCOUNT_ID_SENDER.try_into()?;
     let account =
         build_upgradeable_network_account(owner, vec![UpgradeNote::script_root().into()])?;
-    let note =
-        build_upgrade_note(owner, account.id(), upgraded_network_account_code(owner, vec![])?)?;
+    let note = build_upgrade_note(
+        owner,
+        account.id(),
+        account.code(),
+        &upgraded_network_account_code(owner)?,
+    )?;
 
     let mut builder = MockChain::builder();
     builder.add_account(account.clone())?;
@@ -1288,18 +1314,19 @@ async fn test_auth_network_account_rejects_upgrade_note_with_wrong_storage_item_
     Ok(())
 }
 
-/// An upgrade note that does not carry the new code in an `AccountCodeUpgradeAttachment` must be
-/// rejected by the note script, since it is the only source of the code.
+/// An upgrade note that does not carry the code upgrade in an `AccountCodeUpgradeAttachment` must
+/// be rejected by the note script, since it is the only source of the code upgrade.
 #[tokio::test]
 async fn test_auth_network_account_rejects_upgrade_note_without_code_attachment()
 -> anyhow::Result<()> {
     let owner: AccountId = ACCOUNT_ID_SENDER.try_into()?;
     let account =
         build_upgradeable_network_account(owner, vec![UpgradeNote::script_root().into()])?;
-    let upgraded_code = upgraded_network_account_code(owner, vec![])?;
+    let code_upgrade =
+        AccountCodeUpgrade::from_code_diff(account.code(), &upgraded_network_account_code(owner)?);
     let note = NoteBuilder::new(owner, &mut rand::rng())
         .script(UpgradeNote::script())
-        .note_storage(upgraded_code.commitment().as_elements().to_vec())?
+        .note_storage(code_upgrade.commitment().as_elements().to_vec())?
         .attachment(NetworkAccountTarget::new(account.id(), NoteExecutionHint::Always)?)
         .build()?;
 

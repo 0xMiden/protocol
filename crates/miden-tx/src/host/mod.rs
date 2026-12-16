@@ -24,7 +24,7 @@ use miden_protocol::transaction::{
     TransactionLogError,
     TransactionLogs,
 };
-use miden_protocol::vm::{AdviceMap, EventId, EventName};
+use miden_protocol::vm::{EventId, EventName};
 use note_builder::OutputNoteBuilder;
 
 mod kernel_process;
@@ -559,36 +559,18 @@ impl<'store, STORE> TransactionBaseHost<'store, STORE> {
         Ok(Vec::new())
     }
 
-    /// Handles the before code upgrade event by recording the new code in the update tracker and
-    /// providing its procedures to the kernel through the advice map.
-    ///
-    /// The `code_upgrade` is taken from the advice map entry under
-    /// [`AccountCodeUpgrade::advice_map_key`] when the event is extracted.
+    /// Handles the before code upgrade event by recording the upgraded code in the update tracker.
     ///
     /// # Errors
     ///
-    /// Returns an error if:
-    /// - the commitment of `code_upgrade` does not match `new_code_commitment`.
-    /// - the update tracker rejects the upgrade.
+    /// Returns an error if the update tracker rejects the upgrade.
     pub fn on_account_before_code_upgrade(
         &mut self,
-        new_code_commitment: Word,
         code_upgrade: AccountCodeUpgrade,
     ) -> Result<Vec<AdviceMutation>, TransactionKernelError> {
-        if code_upgrade.commitment() != new_code_commitment {
-            return Err(TransactionKernelError::AccountCodeUpgradeCommitmentMismatch {
-                expected: new_code_commitment,
-                actual: code_upgrade.commitment(),
-            });
-        }
+        self.update_tracker.record_code_upgrade(&code_upgrade)?;
 
-        let procedures = code_upgrade.code().to_elements();
-        self.update_tracker.record_code_upgrade(code_upgrade)?;
-
-        Ok(vec![AdviceMutation::extend_map(AdviceMap::from_iter([(
-            new_code_commitment,
-            procedures,
-        )]))])
+        Ok(Vec::new())
     }
 
     // ACCOUNT STORAGE UPDATE HANDLERS
@@ -910,20 +892,37 @@ impl<'store, STORE> TransactionBaseHost<'store, STORE> {
 
     /// Returns the top-level procedure roots of the code patch.
     ///
-    /// These are the procedures of a new public account and the script roots of the public output
-    /// notes created so far. Executor and prover call this at the same point of the execution, so
-    /// that they load equal lists.
+    /// These are the procedures of a new public account, the
+    /// [new procedures](AccountCodeUpgrade::new_procedures) of a code upgrade of a public account
+    /// and the script roots of the public output notes created so far. They are the roots that the
+    /// kernel asserts to be created or present when it loads the code patch.
     pub(crate) fn code_patch_top_level_roots(&self) -> BTreeSet<ProcedureRoot> {
         let note_script_roots = self
             .public_output_note_scripts()
             .map(|note_script| ProcedureRoot::from(note_script.root()));
+        let upgrade_roots = self
+            .public_code_upgrade()
+            .into_iter()
+            .flat_map(AccountCodeUpgrade::new_procedures)
+            .map(Word::from);
 
         self.new_public_account_code
             .iter()
             .flat_map(AccountCode::procedure_roots)
+            .chain(upgrade_roots)
             .map(ProcedureRoot::from_raw)
             .chain(note_script_roots)
             .collect()
+    }
+
+    /// Returns the code upgrade of the native account if the account is public and the transaction
+    /// upgrades its code.
+    fn public_code_upgrade(&self) -> Option<&AccountCodeUpgrade> {
+        if !self.native_account_id().is_public() {
+            return None;
+        }
+
+        self.update_tracker.code_upgrade()
     }
 
     /// Returns the scripts of the public output notes created so far.
