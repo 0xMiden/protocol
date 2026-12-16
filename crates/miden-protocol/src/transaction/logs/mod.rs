@@ -161,8 +161,7 @@ impl SequentialCommit for TransactionLog {
 ///
 /// Transaction logs are public. A [`ProvenTransaction`](super::ProvenTransaction) carries its
 /// complete logs regardless of the native account's type, including the logs that foreign accounts
-/// emit during FPI. An application that needs to keep log content private can log a salted
-/// commitment to it instead.
+/// emit during FPI.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct TransactionLogs {
     logs: Vec<TransactionLog>,

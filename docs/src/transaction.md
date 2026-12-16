@@ -196,11 +196,6 @@ of the account against which it executes, and they are included in [batch](batch
 that asset callbacks emit, so calling into an account that logs reveals those logs even when the
 native account is private.
 
-An application that needs to keep log content private can log a salted commitment to it instead:
-hash the content together with fresh, secret randomness and emit only the resulting word. Without
-the salt, observers could guess predictable content and compare its hash with the published value.
-The log itself is still public, so its emitter, topic, and presence are visible.
-
 ### Limits
 
 A transaction allows up to 64 transaction logs, with at most 64 content words per log and 64 content
