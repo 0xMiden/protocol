@@ -240,6 +240,7 @@ pub fn dummy_transaction_inputs() -> TransactionInputs {
         dummy_word(56),
         None,
         None,
+        None,
     );
     let foreign_accounts = vec![
         dummy_foreign_account(dummy_account_id(20), account_code),

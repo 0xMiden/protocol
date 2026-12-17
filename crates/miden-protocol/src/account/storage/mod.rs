@@ -23,6 +23,9 @@ pub use header::{AccountStorageHeader, StorageSlotHeader};
 mod partial;
 pub use partial::PartialStorage;
 
+mod upgrade;
+pub use upgrade::AccountStorageUpgrade;
+
 // ACCOUNT STORAGE
 // ================================================================================================
 

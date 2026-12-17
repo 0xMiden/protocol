@@ -1,9 +1,9 @@
 use alloc::vec::Vec;
 
 use crate::account::AccountCode;
-use crate::crypto::utils::{bytes_to_elements_with_padding, padded_elements_to_bytes};
 use crate::utils::serde::{Deserializable, DeserializationError, Serializable};
-use crate::{ACCOUNT_CODE_UPGRADE_ADVICE_DOMAIN, Felt, Hasher, WORD_SIZE, Word};
+use crate::utils::{bytes_to_word_padded_elements, word_padded_elements_to_bytes};
+use crate::{ACCOUNT_CODE_UPGRADE_ADVICE_DOMAIN, Felt, Hasher, Word};
 
 // ACCOUNT CODE UPGRADE
 // ================================================================================================
@@ -12,9 +12,10 @@ use crate::{ACCOUNT_CODE_UPGRADE_ADVICE_DOMAIN, Felt, Hasher, WORD_SIZE, Word};
 ///
 /// # Warning
 ///
-/// An upgrade does not change the account's storage, so the new code must use the same storage
-/// layout as the current code. Otherwise, the account can become unusable. The kernel does not
-/// enforce this, so the account authority must make sure that the layout stays the same.
+/// The new code must use the storage layout that the transaction results in, i.e. the current
+/// layout plus the slots that an [`AccountStorageUpgrade`](crate::account::AccountStorageUpgrade)
+/// creates. Otherwise, the account can become unusable. The kernel does not enforce this, so the
+/// account authority must make sure that the layout matches.
 ///
 /// The kernel only learns the commitment of the new code, so the host must obtain the new code when
 /// the kernel initializes the upgrade. It looks for the code, encoded by
@@ -66,15 +67,9 @@ impl AccountCodeUpgrade {
         self.code
     }
 
-    /// Returns the encoding of the new code as field elements.
-    ///
-    /// The serialized code is packed into field elements, 7 bytes per element, with a non-zero
-    /// padding marker in the last packed element, and then padded with zero elements to a whole
-    /// number of words, so that it can also be carried as words, e.g. in a note attachment.
+    /// Returns the encoding of the new code as field elements, padded to a whole number of words.
     pub fn to_elements(&self) -> Vec<Felt> {
-        let mut elements = bytes_to_elements_with_padding(&self.code.to_bytes());
-        elements.resize(elements.len().next_multiple_of(WORD_SIZE), Felt::ZERO);
-        elements
+        bytes_to_word_padded_elements(&self.code.to_bytes())
     }
 
     /// Returns the advice map entry that provides this upgrade to a transaction.
@@ -89,13 +84,7 @@ impl AccountCodeUpgrade {
     ///
     /// Returns an error if `elements` do not encode valid account code.
     pub fn try_from_elements(elements: &[Felt]) -> Result<Self, DeserializationError> {
-        // The last packed element holds a non-zero padding marker, so any trailing zero elements
-        // are word padding.
-        let packed_len = elements
-            .iter()
-            .rposition(|element| *element != Felt::ZERO)
-            .map_or(0, |last_packed_idx| last_packed_idx + 1);
-        let bytes = padded_elements_to_bytes(&elements[..packed_len]).ok_or_else(|| {
+        let bytes = word_padded_elements_to_bytes(elements).ok_or_else(|| {
             DeserializationError::InvalidValue("encoded account code is not padded".into())
         })?;
 

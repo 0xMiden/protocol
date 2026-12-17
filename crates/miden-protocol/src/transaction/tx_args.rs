@@ -6,8 +6,8 @@ use miden_crypto::merkle::InnerNodeInfo;
 use super::script::TransactionScript;
 use super::{Felt, IesSealSeed, Word};
 use crate::EMPTY_WORD;
-use crate::account::AccountCodeUpgrade;
 use crate::account::auth::BoundSignature;
+use crate::account::{AccountCodeUpgrade, AccountStorageUpgrade};
 use crate::note::{NoteId, NoteRecipient};
 use crate::vm::{AdviceInputs, AdviceMap};
 
@@ -35,6 +35,8 @@ use crate::vm::{AdviceInputs, AdviceMap};
 ///   as a key to access the corresponding value.
 /// - Account code upgrade: the [`AccountCodeUpgrade`] of the native account if the transaction
 ///   upgrades its code.
+/// - Account storage upgrade: the [`AccountStorageUpgrade`] of the native account if the
+///   transaction upgrades its storage.
 /// - IES seal seed: the [`IesSealSeed`] from which the host derives the ephemeral secrets of the
 ///   IES `seal` requests. Use a fresh seed for every transaction and reuse it only to re-execute or
 ///   prove that transaction. Executing a transaction that seals without a seed fails.
@@ -48,6 +50,7 @@ pub struct TransactionArgs {
     advice_inputs: AdviceInputs,
     auth_args: Word,
     account_code_upgrade: Option<AccountCodeUpgrade>,
+    account_storage_upgrade: Option<AccountStorageUpgrade>,
     ies_seal_seed: Option<IesSealSeed>,
 }
 
@@ -67,6 +70,7 @@ impl TransactionArgs {
             EMPTY_WORD,
             None,
             None,
+            None,
         )
     }
 
@@ -81,6 +85,7 @@ impl TransactionArgs {
         advice_inputs: AdviceInputs,
         auth_args: Word,
         account_code_upgrade: Option<AccountCodeUpgrade>,
+        account_storage_upgrade: Option<AccountStorageUpgrade>,
         ies_seal_seed: Option<IesSealSeed>,
     ) -> Self {
         Self {
@@ -92,6 +97,7 @@ impl TransactionArgs {
             advice_inputs,
             auth_args,
             account_code_upgrade,
+            account_storage_upgrade,
             ies_seal_seed,
         }
     }
@@ -144,6 +150,17 @@ impl TransactionArgs {
     #[must_use]
     pub fn with_account_code_upgrade(mut self, account_code_upgrade: AccountCodeUpgrade) -> Self {
         self.account_code_upgrade = Some(account_code_upgrade);
+        self
+    }
+
+    /// Returns new [`TransactionArgs`] instantiated with the provided storage upgrade of the native
+    /// account.
+    #[must_use]
+    pub fn with_account_storage_upgrade(
+        mut self,
+        account_storage_upgrade: AccountStorageUpgrade,
+    ) -> Self {
+        self.account_storage_upgrade = Some(account_storage_upgrade);
         self
     }
 
@@ -212,6 +229,11 @@ impl TransactionArgs {
     /// Returns the code upgrade of the native account, if the transaction upgrades its code.
     pub fn account_code_upgrade(&self) -> Option<&AccountCodeUpgrade> {
         self.account_code_upgrade.as_ref()
+    }
+
+    /// Returns the storage upgrade of the native account, if the transaction upgrades its storage.
+    pub fn account_storage_upgrade(&self) -> Option<&AccountStorageUpgrade> {
+        self.account_storage_upgrade.as_ref()
     }
 
     /// Returns the seed of the IES `seal` requests, if any.
@@ -299,6 +321,7 @@ mod tests {
             Vec::new(),
             advice_inputs.clone(),
             Word::new([Felt::from(5_u32); 4]),
+            None,
             None,
             None,
         );

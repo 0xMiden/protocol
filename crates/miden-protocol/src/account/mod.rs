@@ -66,6 +66,7 @@ pub mod storage;
 pub use storage::{
     AccountStorage,
     AccountStorageHeader,
+    AccountStorageUpgrade,
     PartialStorage,
     PartialStorageMap,
     StorageMap,

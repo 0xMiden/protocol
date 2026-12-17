@@ -47,6 +47,7 @@ fn transaction_args_decode_optional_script_without_verifying_it() {
         Word::empty(),
         None,
         None,
+        None,
     );
     let wire = proto::transaction::TransactionArgs::from(&input);
     let decoded = wire.clone().decode_fields().unwrap();
@@ -94,6 +95,7 @@ fn note_argument_decoding_normalizes_arbitrary_entry_order() {
         }),
         auth_args: Some(dummy_word(6).into()),
         account_code_upgrade: None,
+        account_storage_upgrade: None,
         output_note_recipients: vec![],
         signatures: vec![],
         ies_seal_seed: None,
@@ -136,6 +138,7 @@ fn transaction_args_reject_duplicate_note_ids() {
         }),
         auth_args: Some(dummy_word(5).into()),
         account_code_upgrade: None,
+        account_storage_upgrade: None,
         output_note_recipients: vec![],
         signatures: vec![],
         ies_seal_seed: None,
