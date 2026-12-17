@@ -177,7 +177,7 @@ bench-tx: ## Run cycle counts and transaction latency benchmarks
 	$(MAKE) bench-tx-time
 
 .PHONY: bench-tx-cycles
-bench-tx-cycles: ## Regenerate transaction cycle counts and trace shapes
+bench-tx-cycles: ## Regenerate transaction cycle counts, trace shapes and the code registry size
 	cargo run --locked --release --bin bench-transaction --features concurrent
 
 .PHONY: bench-tx-time
@@ -189,9 +189,9 @@ bench-note-checker: ## Run note checker benchmarks
 	cargo bench --bin bench-note-checker --bench benches
 
 .PHONY: update-generated
-update-generated: ## Regenerate bench-tx.json and the checked-in note consumption cost tables
+update-generated: ## Regenerate bench-tx.json, code-registry-size.json and the checked-in note consumption cost tables
 	cargo run --release --bin bench-transaction --features concurrent -- update-generated
-	cargo +nightly fmt -p miden-standards -p miden-agglayer
+	cargo +nightly fmt -p miden-standards -p miden-agglayer -p miden-usdcx
 
 # --- installing ----------------------------------------------------------------------------------
 

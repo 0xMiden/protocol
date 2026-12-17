@@ -144,17 +144,23 @@ impl PartialEq for TransactionScript {
 mod entrypoint_tests {
     use alloc::sync::Arc;
 
+    use anyhow::Context;
+
     use super::TransactionScript;
     use crate::Word;
     use crate::utils::create_external_node_forest;
 
     #[test]
-    fn entrypoint_returns_the_script_entrypoint() {
-        let (mast, entrypoint) = create_external_node_forest(Word::empty());
-        let script = TransactionScript::from_parts(Arc::new(mast), entrypoint)
-            .expect("test MAST forest should contain its entrypoint");
+    fn entrypoint_returns_the_script_entrypoint() -> anyhow::Result<()> {
+        let mast = create_external_node_forest([Word::empty()])?;
+        let entrypoint = mast
+            .find_procedure_root(Word::empty())
+            .context("external node forest should contain its root")?;
+        let script = TransactionScript::from_parts(Arc::new(mast), entrypoint)?;
 
         assert_eq!(script.entrypoint(), entrypoint);
+
+        Ok(())
     }
 }
 

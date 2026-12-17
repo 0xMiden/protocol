@@ -87,6 +87,11 @@ impl AccountPatch {
     /// `final_nonce` must be `Some(non_zero_nonce)` if `storage`, `vault` or `code` contain any
     /// updates, and can be `None` only for empty patches.
     ///
+    /// If the patch creates a public account, its code is replaced by its
+    /// [minimal](crate::account::AccountCode::to_minimal) code. The transaction that creates the
+    /// account registers the full code in the code registry, so the patch does not need to publish
+    /// it again.
+    ///
     /// # Errors
     ///
     /// Returns an error if:
@@ -121,9 +126,19 @@ impl AccountPatch {
         // Code must be provided for new accounts to be able to reconstruct the full Account.
         // New accounts are defined with nonce 0, but here we have the post-creation
         // final nonce, so we define new accounts as having final_nonce = 1.
-        if final_nonce.is_some_and(|final_nonce| final_nonce == Felt::ONE) && code.is_empty() {
+        let is_new_account = final_nonce == Some(Felt::ONE);
+        if is_new_account && code.is_empty() {
             return Err(AccountPatchError::CodeMustBeProvidedForNewAccounts);
         }
+
+        // TODO(#4132): The code of an upgrade stays full, because the code registry does not get it
+        // yet. Remove once upgrades are contained in the tx code patch.
+        let code = match code.into_code() {
+            Some(account_code) if is_new_account && account_id.is_public() => {
+                AccountCodePatch::new(Some(account_code.to_minimal()))
+            },
+            account_code => AccountCodePatch::new(account_code),
+        };
 
         Ok(Self {
             account_id,
@@ -478,6 +493,8 @@ impl Deserializable for AccountPatch {
 
 #[cfg(test)]
 mod tests {
+
+    use anyhow::Context;
     use assert_matches::assert_matches;
     use miden_core::serde::Deserializable;
     use rstest::rstest;
@@ -633,6 +650,45 @@ mod tests {
             AccountCodePatch::new(Some(AccountCode::mock())),
             Some(Felt::ONE),
         )?;
+
+        Ok(())
+    }
+
+    /// A patch that creates a public account carries minimal code, also when it is deserialized
+    /// from bytes with full code. The patch of a private account and a public upgrade keep the full
+    /// code.
+    #[rstest]
+    #[case::new_public_account(ACCOUNT_ID_REGULAR_PUBLIC_ACCOUNT_IMMUTABLE_CODE, Felt::ONE, true)]
+    #[case::new_private_account(ACCOUNT_ID_PRIVATE_SENDER, Felt::ONE, false)]
+    #[case::public_upgrade(
+        ACCOUNT_ID_REGULAR_PUBLIC_ACCOUNT_IMMUTABLE_CODE,
+        Felt::from(2u8),
+        false
+    )]
+    #[test]
+    fn account_patch_minimizes_code_of_new_public_account(
+        #[case] account_id: u128,
+        #[case] final_nonce: Felt,
+        #[case] expects_minimal_code: bool,
+    ) -> anyhow::Result<()> {
+        let account_id = AccountId::try_from(account_id)?;
+        let code = AccountCode::mock();
+        let expected_code = if expects_minimal_code {
+            code.to_minimal()
+        } else {
+            code.clone()
+        };
+
+        let patch = AccountPatch::new(
+            account_id,
+            AccountStoragePatch::new(),
+            AccountVaultPatch::default(),
+            AccountCodePatch::new(Some(code.clone())),
+            Some(final_nonce),
+        )?;
+
+        let patch_code = patch.code().as_code().context("patch should carry code")?;
+        assert_eq!(patch_code, &expected_code);
 
         Ok(())
     }

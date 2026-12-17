@@ -673,6 +673,25 @@ mod tests {
         Ok(())
     }
 
+    /// A public account created from its creation patch has the same commitment as the original
+    /// account, but carries minimal code.
+    #[test]
+    fn creation_patch_of_public_account_carries_minimal_code() -> anyhow::Result<()> {
+        let account = AccountBuilder::new([5; 32])
+            .account_type(AccountType::Public)
+            .with_component(NoopAuthComponent)
+            .with_component(AddComponent)
+            .build_existing()?;
+        assert_eq!(account.nonce(), Felt::ONE);
+
+        let created_account = AccountPatch::try_from(account.clone())?.try_to_new_account()?;
+
+        assert_eq!(created_account.to_commitment(), account.to_commitment());
+        assert_eq!(created_account.code(), &account.code().to_minimal());
+
+        Ok(())
+    }
+
     #[test]
     fn apply_patch_rejects_non_increasing_nonce() -> anyhow::Result<()> {
         let account_id = AccountId::try_from(ACCOUNT_ID_REGULAR_PUBLIC_ACCOUNT_IMMUTABLE_CODE)?;

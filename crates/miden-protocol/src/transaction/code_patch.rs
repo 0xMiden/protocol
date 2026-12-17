@@ -25,6 +25,11 @@ use crate::{MastForest, Word};
 /// transaction proves present in the code tree. A present top-level root, e.g. a note script root,
 /// is a dependency only if a created procedure references it.
 ///
+/// The code of a procedure that is only the target of a dynamic call is not registered, because no
+/// node references it. Hence, such a target must be an account procedure or registered code.
+/// Otherwise, an account with [minimal](crate::account::AccountCode::to_minimal) code cannot
+/// execute it, because the registry is the only source of its code.
+///
 /// Both lists are sorted, so their commitments are the interface and dependency commitments of the
 /// forest and are equal to the commitments over the strictly sorted lists of the transaction
 /// kernel. Hence, the procedure roots and the external nodes must each be unique, since a duplicate

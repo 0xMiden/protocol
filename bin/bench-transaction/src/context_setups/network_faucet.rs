@@ -118,7 +118,7 @@ fn add_fee_funded_network_non_fungible_faucet(
 /// must therefore be provided upfront. This only matters when the faucet's vault is non-empty
 /// (here it holds the fee asset); for an empty vault the merkle store synthesizes the paths from
 /// empty subtree roots.
-fn minted_asset_witness(faucet: &Account, asset_id: AssetId) -> AdviceInputs {
+pub(super) fn minted_asset_witness(faucet: &Account, asset_id: AssetId) -> AdviceInputs {
     let witness = faucet.vault().open(asset_id);
     let merkle_store = witness.authenticated_nodes().collect();
     let smt_proof = SmtProof::from(witness);

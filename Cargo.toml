@@ -52,6 +52,7 @@ miden-standards            = { default-features = false, path = "crates/miden-st
 miden-testing              = { default-features = false, path = "crates/miden-testing", version = "=1.0.0-rc.1" }
 miden-tx                   = { default-features = false, path = "crates/miden-tx", version = "=1.0.0-rc.1" }
 miden-tx-batch             = { default-features = false, path = "crates/miden-tx-batch", version = "=1.0.0-rc.1" }
+miden-usdcx                = { default-features = false, path = "crates/miden-usdcx", version = "=1.0.0-rc.1" }
 
 # Miden dependencies
 miden-assembly         = { default-features = false, version = "=1.0.0-rc.2" }

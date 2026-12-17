@@ -48,6 +48,8 @@ impl EthEmbeddedAccountIdExt for EthEmbeddedAccountId {
 
 #[cfg(test)]
 mod tests {
+    use alloc::string::ToString;
+
     use assert_matches::assert_matches;
     use rstest::rstest;
 

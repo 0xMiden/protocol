@@ -75,8 +75,7 @@ message ProvenTransaction {
   primitives.Word reference_block_commitment = 5;
   blockchain.BlockNumber expiration_block_num = 6;
   primitives.ExecutionProof proof = 7;
-  // Complete public logs or only a private commitment.
-  TransactionLogDetails log_details = 8;
+  TransactionLogs logs = 8;
   TransactionCodePatch code_patch = 9;
 }
 
@@ -135,22 +134,4 @@ message TransactionLog {
 
 message TransactionLogs {
   repeated TransactionLog logs = 1;
-}
-
-message TransactionLogDetails {
-  oneof visibility {
-    primitives.Word private = 1;
-    TransactionLogs public = 2;
-  }
-}
-
-// Public transaction logs embedded in batch and block bodies.
-message PublicTransactionLogEntry {
-  TransactionId transaction_id = 1;
-  TransactionLogs logs = 2;
-}
-
-message PublicTransactionLogs {
-  // One entry per public native account transaction, including empty log lists.
-  repeated PublicTransactionLogEntry entries = 1;
 }

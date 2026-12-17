@@ -100,7 +100,7 @@ impl From<&ProvenTransaction> for TransactionCommitments {
             final_account_commitment: tx.account_update().final_state_commitment(),
             input_notes_commitment: tx.input_notes().commitment(),
             output_notes_commitment: tx.output_notes().commitment(),
-            logs_commitment: tx.log_details().commitment(),
+            logs_commitment: tx.logs().commitment(),
             code_patch_commitment: tx.code_patch().commitment(),
         }
     }

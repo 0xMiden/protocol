@@ -2,8 +2,10 @@
 
 The `/work` command, lifecycle hooks, review agents, skills, and settings are
 all committed here under `.claude/`, so they come with the clone - no Claude
-config to copy in. The hooks need the usual toolchain on the host: Python 3,
-the `claude` and `gh` CLIs (authenticated), and `make` / the Rust toolchain.
+config to copy in. Skills live in `.agents/skills/` so other agents can read
+them too; `.claude/skills` is a symlink to it. The hooks need the usual toolchain
+on the host: Python 3, the `claude` and `gh` CLIs (authenticated), and `make` / the
+Rust toolchain.
 
 ## The `/work` flow
 
@@ -32,8 +34,9 @@ the `claude` and `gh` CLIs (authenticated), and `make` / the Rust toolchain.
    it's ready.
 5. **Review the PR on GitHub.** If changes are needed, tell Claude to apply
    them. When the feedback reflects a reusable convention, also have Claude
-   codify it as a skill or hook under `.claude/` - ideally as a separate PR for
-   the Claude setup, kept apart from the feature work.
+   codify it as a skill under `.agents/skills/` or a hook under `.claude/` -
+   ideally as a separate PR for the Claude setup, kept apart from the feature
+   work.
 
 ## Guardrails
 
@@ -58,5 +61,6 @@ Hooks in `settings.json` enforce quality at the commit, push, and PR boundaries:
 - `commands/work.md` - the `/work` command.
 - `hooks/` - the lifecycle hooks above (plus their tests).
 - `agents/` - code-reviewer, security-reviewer, changelog-manager.
-- `skills/` - Miden Assembly (`.masm`) authoring conventions.
+- `skills/` - symlink to `../.agents/skills/`, the Miden Assembly (`.masm`)
+  authoring conventions.
 - `settings.json` - wires the hooks to tool events.

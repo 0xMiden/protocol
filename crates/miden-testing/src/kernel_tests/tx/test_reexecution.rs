@@ -33,7 +33,7 @@ use miden_protocol::asset::{AssetAmount, AssetId, AssetWitness, FungibleAsset};
 use miden_protocol::block::account_tree::AccountIdKey;
 use miden_protocol::block::code_tree::{CodeTreeRoot, CodeWitness};
 use miden_protocol::block::{BlockHeader, BlockNumber};
-use miden_protocol::code::ProcedureRoot;
+use miden_protocol::code::{CodeRegistry, ProcedureRoot};
 use miden_protocol::note::{Note, PartialNote};
 use miden_protocol::protocol_config::ProtocolConfig;
 use miden_protocol::testing::account_id::ACCOUNT_ID_PRIVATE_SENDER;
@@ -182,7 +182,8 @@ async fn executed_transaction_can_be_reexecuted_from_its_inputs() -> anyhow::Res
     for signature in tx_inputs.signatures() {
         tx_args.add_signature(signature.clone());
     }
-    let data_store = TransactionInputsDataStore::new(tx_inputs.clone());
+    let data_store = TransactionInputsDataStore::new(tx_inputs.clone())
+        .with_code_registry(mock_chain.code_registry());
     let reexecuted_tx = TransactionExecutor::<'_, '_, _, UnreachableAuth>::new(&data_store)
         .execute_transaction(
             tx_inputs.account().id(),
@@ -353,6 +354,13 @@ impl TransactionInputsDataStore {
         }
 
         Self { tx_inputs, mast_store }
+    }
+
+    /// Serves also the code of the registry, because the inputs do not carry the code of accounts
+    /// with [minimal](miden_protocol::account::AccountCode::to_minimal) code.
+    fn with_code_registry(self, code_registry: &CodeRegistry) -> Self {
+        self.mast_store.insert(Arc::clone(code_registry.mast()));
+        self
     }
 }
 

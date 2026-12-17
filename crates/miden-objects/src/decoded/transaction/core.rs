@@ -104,7 +104,7 @@ impl BuildUnchecked for ProvenTransaction {
             self.reference_block_commitment,
             unwrap_infallible(self.expiration_block_num.verify()),
             self.proof,
-            self.log_details.verify()?,
+            self.logs.verify()?,
             self.code_patch.verify()?,
         )?)
     }

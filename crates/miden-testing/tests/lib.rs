@@ -5,6 +5,7 @@ mod auth;
 mod oracle;
 mod scripts;
 mod standards;
+mod usdcx;
 mod wallet;
 
 use std::iter;

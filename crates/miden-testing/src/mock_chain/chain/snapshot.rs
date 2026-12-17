@@ -7,11 +7,11 @@ use miden_objects::prost::Message;
 use miden_objects::{BuildUnchecked, DecodeMessage, Verify, proto};
 use miden_protocol::account::auth::AuthSecretKey;
 use miden_protocol::block::account_tree::AccountTree;
-use miden_protocol::block::code_tree::CodeTree;
 use miden_protocol::block::nullifier_tree::NullifierTree;
 use miden_protocol::block::{BlockBody, BlockSignatures, Blockchain, ProvenBlock};
 use miden_protocol::code::CodeRegistry;
 use miden_protocol::note::Nullifier;
+use miden_protocol::transaction::TransactionLogsCollection;
 use miden_tx::auth::BasicAuthenticator;
 use proto::mock_chain as wire;
 
@@ -103,10 +103,8 @@ impl MockChain {
             // Trust the saved body, including MockChainBuilder's unchecked genesis fixtures.
             let body = {
                 let embedded_headers = block.body.transactions.build_unchecked()?;
-                let embedded_logs = miden_objects::VerifyWith::verify_with(
-                    block.body.public_logs,
-                    embedded_headers.as_slice(),
-                )?;
+                let embedded_logs =
+                    TransactionLogsCollection::new(block.body.transaction_logs.verify()?)?;
                 BlockBody::new_unchecked(
                     block.body.updated_accounts.verify()?,
                     block.body.output_note_batches.verify()?,
@@ -137,7 +135,7 @@ impl MockChain {
             .collect::<anyhow::Result<Vec<_>>>()?;
         let nullifier_tree = NullifierTree::with_entries(nullifiers)?;
         let code_registry = CodeRegistry::new(Arc::new(snapshot.code_registry.verify()?));
-        let code_tree = CodeTree::with_entries(code_registry.procedure_roots())?;
+        let code_tree = code_registry.to_code_tree();
         let committed_accounts = snapshot
             .committed_accounts
             .verify()?

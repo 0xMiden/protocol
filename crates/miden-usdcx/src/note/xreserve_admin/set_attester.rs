@@ -1,20 +1,22 @@
+use alloc::vec::Vec;
+
 use miden_protocol::account::AccountId;
+use miden_protocol::assembly::Path;
 use miden_protocol::errors::NoteError;
 use miden_protocol::note::{Note, NoteScript, NoteScriptRoot};
 use miden_protocol::utils::sync::LazyLock;
-use miden_protocol::vm::Package;
 use miden_protocol::{Felt, Word};
 use rand::Rng;
 
 use super::build_admin_note;
+use crate::UsdcxLibrary;
 
 static SET_ATTESTER_NOTE_SCRIPT: LazyLock<NoteScript> = LazyLock::new(|| {
-    let package = Package::read_from_bytes_trusted(include_bytes!(concat!(
-        env!("OUT_DIR"),
-        "/assets/notes/xreserve-set-attester-note.masp"
-    )))
-    .expect("the shipped note package deserializes");
-    NoteScript::from_package(&package).expect("the note package exports exactly one note script")
+    NoteScript::from_package_reference(
+        UsdcxLibrary::default().as_ref(),
+        Path::new("::xreserve::notes::set_attester::main"),
+    )
+    .expect("the usdcx library contains the set_attester note script")
 });
 
 /// The dedicated `set_attester` note-storage type: the `NoteStorage.items` payload
@@ -61,8 +63,7 @@ pub struct XReserveSetAttesterNote;
 
 #[bon::bon]
 impl XReserveSetAttesterNote {
-    /// The compiled, fixed-root note script (the shipped `xreserve_set_attester_note.masm` with the
-    /// xreserve library linked).
+    /// The fixed-root note script, a reference into the [`UsdcxLibrary`].
     pub fn script() -> NoteScript {
         SET_ATTESTER_NOTE_SCRIPT.clone()
     }

@@ -1107,7 +1107,9 @@ async fn proven_tx_storage_maps_matches_executed_tx_for_new_account() -> anyhow:
 
     let exec_tx_delta_account = tx_summary.account_delta().try_to_new_account()?;
 
-    assert_eq!(exec_tx_delta_account, exec_tx_account);
+    // Compare the commitment instead of the full account since the patch of a public account
+    // carries minimal code.
+    assert_eq!(exec_tx_delta_account.to_commitment(), exec_tx_account.to_commitment());
     assert_eq!(proven_tx_account.storage(), exec_tx_account.storage());
 
     // Check the conversion back into a creation delta and patch works correctly.
@@ -1118,16 +1120,14 @@ async fn proven_tx_storage_maps_matches_executed_tx_for_new_account() -> anyhow:
     let exec_tx_delta_converted = AccountDelta::try_from(exec_tx_account)?;
     assert_eq!(proven_tx_delta_converted, exec_tx_delta_converted);
 
-    // Check that the deltas and patches from proven and executed tx, which were converted from
-    // accounts are identical. This is essentially a roundtrip test.
+    // Check that the patches from proven and executed tx, which were converted from accounts are
+    // identical. This is essentially a roundtrip test.
     assert_eq!(tx.account_patch(), proven_tx_patch);
     assert_eq!(&proven_tx_patch_converted, tx.account_patch());
     assert_eq!(&exec_tx_patch_converted, tx.account_patch());
 
-    assert_eq!(&exec_tx_delta_converted, tx_summary.account_delta());
-    assert_eq!(&proven_tx_delta_converted, tx_summary.account_delta());
-
-    // The commitments should match as well.
+    // The commitments should match as well. The deltas match only by commitment, because the
+    // converted deltas carry minimal code, but the delta of the transaction carries full code.
     assert_eq!(exec_tx_patch_converted.to_commitment(), tx.account_patch().to_commitment());
     assert_eq!(proven_tx_patch_converted.to_commitment(), tx.account_patch().to_commitment());
 
@@ -1182,9 +1182,9 @@ async fn patch_for_new_account_retains_empty_value_storage_slots() -> anyhow::Re
 
     let recreated_account = patch.try_to_new_account()?;
     // The recreated account should match the original account with the nonce incremented (and the
-    // seed removed).
+    // seed removed). It carries minimal code, so only the commitments are equal.
     account.increment_nonce(Felt::ONE)?;
-    assert_eq!(recreated_account, account);
+    assert_eq!(recreated_account.to_commitment(), account.to_commitment());
 
     Ok(())
 }
@@ -1268,9 +1268,9 @@ async fn patch_for_new_account_retains_empty_map_storage_slots() -> anyhow::Resu
 
     let recreated_account = patch.try_to_new_account()?;
     // The recreated account should match the original account with the nonce incremented (and the
-    // seed removed).
+    // seed removed). It carries minimal code, so only the commitments are equal.
     account.increment_nonce(Felt::ONE)?;
-    assert_eq!(recreated_account, account);
+    assert_eq!(recreated_account.to_commitment(), account.to_commitment());
 
     Ok(())
 }

@@ -1,5 +1,5 @@
 [package]
-name    = "xreserve"
+name    = "miden-usdcx"
 version = "0.1.0"
 
 [lib]
