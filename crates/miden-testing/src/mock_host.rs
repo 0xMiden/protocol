@@ -116,6 +116,7 @@ impl<'store> MockHost<'store> {
             [
                 &TransactionEventId::AccountBeforeForeignLoad,
                 &TransactionEventId::AccountBeforeCodeUpgrade,
+                &TransactionEventId::AccountAfterStorageUpgrade,
                 &TransactionEventId::AccountVaultBeforeGetAsset,
                 &TransactionEventId::AccountVaultBeforeAddAsset,
                 &TransactionEventId::AccountVaultBeforeRemoveAsset,

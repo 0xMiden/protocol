@@ -11,6 +11,8 @@ use {
 use {AccountData, Commitment, LinkMapEntry, StorageSlot} from miden::tx_kernel_core::types
 use miden::tx_kernel_core::account_update
 use miden::protocol_utils::account_id
+use miden::protocol_utils::mem as mem_utils
+use {USE_HALF_KEY} from miden::protocol_utils::mem
 use miden::tx_kernel_core::asset_vault
 use miden::tx_kernel_core::callbacks
 use miden::tx_kernel_core::link_map
@@ -25,9 +27,13 @@ use {
     ACCOUNT_PROCEDURE_DATA_LENGTH,
     DOUBLE_WORD_NUM_ELEMENTS,
     EMPTY_SMT_ROOT,
+    PATCH_OP_CREATE,
+    PATCH_OP_UPDATE,
     STORAGE_SLOT_TYPE_MAP,
     STORAGE_SLOT_TYPE_VALUE,
 } from miden::tx_kernel_core::constants
+use {ON_BEFORE_ASSET_ADDED_TO_ACCOUNT_PROC_ROOT_SLOT, ON_BEFORE_NOTE_SEALED_PROC_ROOT_SLOT}
+    from miden::tx_kernel_core::callbacks
 use {
     ACCOUNT_DATA_LENGTH,
     ACCT_ID_PREFIX_OFFSET,
@@ -113,11 +119,27 @@ const ERR_FOREIGN_ACCOUNT_INVALID_COMMITMENT =
 const ERR_ACCOUNT_READING_MAP_VALUE_FROM_NON_MAP_SLOT =
     "failed to read an account map item from a non-map storage slot"
 
-const ERR_ACCOUNT_UPGRADE_STORAGE_UPGRADES_UNSUPPORTED = "account storage upgrades are not supported"
-
 const ERR_ACCOUNT_UPGRADE_NOT_ALLOWED_FOR_NEW_ACCOUNT = "a new account cannot be upgraded"
 
-const ERR_ACCOUNT_UPGRADE_CODE_ALREADY_SET = "an account code upgrade is already pending"
+const ERR_ACCOUNT_UPGRADE_ALREADY_PENDING = "an account upgrade is already pending"
+
+const ERR_ACCOUNT_UPGRADE_STORAGE_UPGRADE_HEADER_PADDING_NOT_ZERO =
+    "padding of the account storage upgrade header must be zero"
+
+const ERR_ACCOUNT_UPGRADE_STORAGE_UPGRADE_IS_EMPTY =
+    "account storage upgrade must create at least one storage slot"
+
+const ERR_ACCOUNT_UPGRADE_STORAGE_UPGRADE_COMMITMENT_MISMATCH =
+    "account storage upgrade does not match the storage upgrade commitment"
+
+const ERR_ACCOUNT_UPGRADE_STORAGE_SLOT_REMOVAL_UNSUPPORTED =
+    "removing a storage slot in an account upgrade is not supported"
+
+const ERR_ACCOUNT_UPGRADE_STORAGE_SLOT_ALREADY_EXISTS =
+    "storage slot created by an account upgrade already exists"
+
+const ERR_ACCOUNT_UPGRADE_CALLBACK_SLOT_REQUIRES_ENABLED_ASSET_CALLBACK_FLAG =
+    "account upgrade cannot create an asset callback slot if the account ID does not enable asset callbacks"
 
 const ERR_ACCOUNT_UPGRADE_NOT_ALLOWED_IN_AUTH_PROCEDURE =
     "an account cannot be upgraded in the authentication procedure"
@@ -143,8 +165,17 @@ const MAX_NUM_PROCEDURES = 256
 # The local memory offset at which account::upgrade loads the new code section.
 const UPGRADE_CODE_SECTION_LOC = 0
 
+# Eidos domain tag of the account storage upgrade commitment.
+const ACCOUNT_STORAGE_UPGRADE_DOMAIN = 0x02000A01
+
+# The local memory offset at which account::apply_storage_upgrade gathers the new storage slots.
+const APPLY_STORAGE_UPGRADE_SLOTS_LOC = 0
+
 # The number of field elements it takes to store one account storage slot.
 const ACCOUNT_STORAGE_SLOT_DATA_LENGTH = 8
+
+# The number of words it takes to store one account storage slot.
+const ACCOUNT_STORAGE_SLOT_DATA_NUM_WORDS = 2
 
 # The offset of the slot type in the storage slot.
 const ACCOUNT_SLOT_TYPE_OFFSET = 1
@@ -236,6 +267,9 @@ const ACCOUNT_PUSH_PROCEDURE_INDEX_EVENT = event("miden::protocol::account::push
 # Event emitted before the procedures of the new code of an account code upgrade are loaded from the
 # advice inputs.
 const ACCOUNT_BEFORE_CODE_UPGRADE_EVENT = event("miden::protocol::account::before_code_upgrade")
+
+# Event emitted after the storage slots of an account storage upgrade were created.
+const ACCOUNT_AFTER_STORAGE_UPGRADE_EVENT = event("miden::protocol::account::after_storage_upgrade")
 
 # CONSTANT ACCESSORS
 # =================================================================================================
@@ -942,48 +976,53 @@ pub proc assert_auth_procedure(proc_root: AccountProcedureRoot)
     # => []
 end
 
-#! Initializes an upgrade of the native account's code, which the epilogue applies after the
-#! authentication procedure.
+#! Initializes an upgrade of the native account's code and storage, which the epilogue applies
+#! after the authentication procedure.
 #!
-#! The new code is validated here rather than in the epilogue, so that the work after the
-#! authentication procedure does not depend on the number of new procedures.
+#! The new code and storage are validated here rather than in the epilogue, which keeps the work
+#! after the authentication procedure small.
 #!
 #! The host provides the procedures of the new code in the advice map in response to the event
 #! emitted before they are loaded.
 #!
-#! A NEW_CODE_COMMITMENT that is empty or equal to the current code commitment is a no-op.
+#! A NEW_CODE_COMMITMENT that is empty or equal to the current code commitment upgrades no code, and
+#! an empty STORAGE_UPGRADE_COMMITMENT upgrades no storage. A call that upgrades neither is a no-op.
 #!
 #! Inputs:
 #!   Operand stack: [NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
 #!   Advice map: {
 #!     NEW_CODE_COMMITMENT: [[ACCOUNT_PROCEDURE_DATA]],
+#!     STORAGE_UPGRADE_COMMITMENT: [STORAGE_UPGRADE],
+#!     CREATED_MAP_ROOT_0: [MAP_ENTRIES_0],
+#!     CREATED_MAP_ROOT_1: [MAP_ENTRIES_1],
+#!     ...
 #!   }
 #! Outputs:
 #!   Operand stack: []
 #!
 #! Where:
 #! - NEW_CODE_COMMITMENT is the commitment to the new account code.
-#! - STORAGE_UPGRADE_COMMITMENT is reserved for storage upgrades and must be empty.
+#! - STORAGE_UPGRADE_COMMITMENT is the commitment to the storage upgrade.
 #! - ACCOUNT_PROCEDURE_DATA are the roots of the procedures of the new account code.
+#! - STORAGE_UPGRADE is the storage upgrade (see upgrade_storage).
+#! - CREATED_MAP_ROOT_i and MAP_ENTRIES_i are the root and entries of the i-th created map slot.
 #!
 #! Panics if:
-#! - STORAGE_UPGRADE_COMMITMENT is not empty.
 #! - the native account is new.
 #! - the epilogue executes the authentication procedure.
-#! - a code upgrade is already pending.
+#! - the call is not a no-op and a code or storage upgrade is already pending.
 #! - the number of new procedures is less than 2 or more than 256.
 #! - the new procedures do not match NEW_CODE_COMMITMENT.
 #! - the new procedures are not sorted and unique, or the auth procedure root is duplicated.
+#! - the storage upgrade is invalid (see upgrade_storage).
 #!
 #! Locals:
 #! - 0..1028: the new code section, whose length is
 #!   CODE_SECTION_PROCEDURES_OFFSET + MAX_NUM_PROCEDURES * ACCOUNT_PROCEDURE_DATA_LENGTH.
 @locals(1028)
 pub proc upgrade(new_code_commitment: Commitment, storage_upgrade_commitment: Commitment)
-    swapw exec.word::testz assert.err=ERR_ACCOUNT_UPGRADE_STORAGE_UPGRADES_UNSUPPORTED swapw
-    # => [NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
-
-    # a new account's code is already part of its creation, so upgrading it is meaningless
+    # a new account's code and storage are already part of its creation, so upgrading them is
+    # meaningless
     exec.memory::is_new_account assertz.err=ERR_ACCOUNT_UPGRADE_NOT_ALLOWED_FOR_NEW_ACCOUNT
     # => [NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
 
@@ -992,45 +1031,428 @@ pub proc upgrade(new_code_commitment: Commitment, storage_upgrade_commitment: Co
     assertz.err=ERR_ACCOUNT_UPGRADE_NOT_ALLOWED_IN_AUTH_PROCEDURE
     # => [NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
 
-    exec.memory::has_code_upgrade assertz.err=ERR_ACCOUNT_UPGRADE_CODE_ALREADY_SET
-    # => [NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
+    # the new code does not upgrade the code if it is the current code
+    dupw exec.memory::get_account_code_commitment exec.word::eq not
+    # => [is_new_code, NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
 
-    # store the empty word if the new code is the current code, so that the upgrade is a no-op
-    dupw exec.memory::get_account_code_commitment exec.word::eq
-    # => [is_current_code, NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
+    movdn.4 exec.word::testz not movup.5 and
+    # => [has_code_upgrade, NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
 
-    padw movup.4
-    # => [is_current_code, EMPTY_WORD, NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
+    dup.8 dup.8 dup.8 dup.8 exec.word::eqz not
+    # => [has_storage_upgrade, has_code_upgrade, NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
 
-    # If is_current_code EMPTY_WORD remains.
-    # If !is_current_code NEW_CODE_COMMITMENT remains.
-    cdropw
-    # => [NEW_CODE_COMMITMENT', STORAGE_UPGRADE_COMMITMENT]
+    # an upgrade is authenticated as a whole, so a pending upgrade cannot be extended
+    dup.1 dup.1 or
+    if.true
+        exec.memory::has_code_upgrade exec.memory::has_storage_upgrade or
+        assertz.err=ERR_ACCOUNT_UPGRADE_ALREADY_PENDING
+    end
+    # => [has_storage_upgrade, has_code_upgrade, NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
 
-    # a no-op upgrade has no new code to load and validate
-    exec.word::testz not
-    # => [has_code_upgrade, NEW_CODE_COMMITMENT', STORAGE_UPGRADE_COMMITMENT]
+    movdn.9
+    # => [has_code_upgrade, NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, has_storage_upgrade]
 
     if.true
         # let the host provide the procedures of the new code in the advice map
         emit.ACCOUNT_BEFORE_CODE_UPGRADE_EVENT
-        # => [NEW_CODE_COMMITMENT', STORAGE_UPGRADE_COMMITMENT]
+        # => [NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, has_storage_upgrade]
 
         dupw locaddr.UPGRADE_CODE_SECTION_LOC exec.save_account_procedure_data
-        # => [NEW_CODE_COMMITMENT', STORAGE_UPGRADE_COMMITMENT]
+        # => [NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, has_storage_upgrade]
 
         locaddr.UPGRADE_CODE_SECTION_LOC exec.validate_procedures
-        # => [NEW_CODE_COMMITMENT', STORAGE_UPGRADE_COMMITMENT]
-    end
-    # => [NEW_CODE_COMMITMENT', STORAGE_UPGRADE_COMMITMENT]
+        # => [NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, has_storage_upgrade]
 
-    exec.memory::set_code_upgrade_commitment
+        exec.memory::set_code_upgrade_commitment
+        # => [STORAGE_UPGRADE_COMMITMENT, has_storage_upgrade]
+    else
+        dropw
+        # => [STORAGE_UPGRADE_COMMITMENT, has_storage_upgrade]
+    end
+
+    movup.4
+    # => [has_storage_upgrade, STORAGE_UPGRADE_COMMITMENT]
+
+    if.true
+        exec.upgrade_storage
+        # => []
+    else
+        dropw
+        # => []
+    end
+end
+
+#! Initializes an upgrade of the native account's storage.
+#!
+#! The created slots are written to the active storage slots section after the initial slots. They
+#! are not counted in the number of storage slots, so they are not accessible until the epilogue
+#! activates the upgrade. The initial and the created slots are walked in slot ID order to write the
+#! patch slot list, which defines the order in which the account patch visits the slots.
+#!
+#! Inputs:
+#!   Operand stack: [STORAGE_UPGRADE_COMMITMENT]
+#!   Advice map: {
+#!     STORAGE_UPGRADE_COMMITMENT: [num_created_slots, num_removed_slots, 0, 0, [CREATED_SLOT*]],
+#!     CREATED_MAP_ROOT_0: [MAP_ENTRIES_0],
+#!     CREATED_MAP_ROOT_1: [MAP_ENTRIES_1],
+#!     ...
+#!   }
+#! Outputs:
+#!   Operand stack: []
+#!
+#! Where:
+#! - STORAGE_UPGRADE_COMMITMENT is the hash of CREATED_SLOTS_COMMITMENT and
+#!   REMOVED_SLOTS_COMMITMENT in the ACCOUNT_STORAGE_UPGRADE_DOMAIN.
+#! - CREATED_SLOTS_COMMITMENT is the sequential hash of the CREATED_SLOT elements.
+#! - REMOVED_SLOTS_COMMITMENT is the sequential hash of the removed slots. Slot removal is not yet
+#!   supported, so it is the hash of the empty sequence.
+#! - num_created_slots and num_removed_slots are the number of slots the upgrade creates and
+#!   removes, and the two zeros pad them to a word.
+#! - CREATED_SLOT is the record of a created slot as it is stored in the storage slots section. The
+#!   created slots are sorted by slot ID.
+#! - CREATED_MAP_ROOT_i and MAP_ENTRIES_i are the root and entries of the i-th created map slot.
+#!
+#! Panics if:
+#! - the padding of the header is not zero.
+#! - the upgrade removes a slot, which is not yet supported.
+#! - the upgrade creates no slot.
+#! - the number of initial slots plus the number of created slots exceeds the maximum number of
+#!   storage slots.
+#! - the created slots are not strictly sorted by slot ID.
+#! - the created slots do not match STORAGE_UPGRADE_COMMITMENT.
+#! - a created slot already exists.
+#! - a created slot is invalid (see validate_created_storage_slot).
+proc upgrade_storage(storage_upgrade_commitment: Commitment)
+    # move the storage upgrade from the advice map to the advice stack
+    adv.push_mapval
+    # OS => [STORAGE_UPGRADE_COMMITMENT]
+    # AS => [num_created_slots, num_removed_slots, 0, 0, [CREATED_SLOT*]]
+
+    padw adv_loadw
+    # OS => [num_created_slots, num_removed_slots, 0, 0, STORAGE_UPGRADE_COMMITMENT]
+    # AS => [[CREATED_SLOT*]]
+
+    movup.2 assertz.err=ERR_ACCOUNT_UPGRADE_STORAGE_UPGRADE_HEADER_PADDING_NOT_ZERO
+    movup.2 assertz.err=ERR_ACCOUNT_UPGRADE_STORAGE_UPGRADE_HEADER_PADDING_NOT_ZERO
+    # => [num_created_slots, num_removed_slots, STORAGE_UPGRADE_COMMITMENT]
+
+    swap assertz.err=ERR_ACCOUNT_UPGRADE_STORAGE_SLOT_REMOVAL_UNSUPPORTED
+    # => [num_created_slots, STORAGE_UPGRADE_COMMITMENT]
+
+    u32assert.err=ERR_ACCOUNT_TOO_MANY_STORAGE_SLOTS
+    dup neq.0 assert.err=ERR_ACCOUNT_UPGRADE_STORAGE_UPGRADE_IS_EMPTY
+    # => [num_created_slots, STORAGE_UPGRADE_COMMITMENT]
+
+    exec.memory::get_native_num_storage_slots
+    # => [num_initial_slots, num_created_slots, STORAGE_UPGRADE_COMMITMENT]
+
+    # the created slots are written after the initial slots, so together they must fit into the
+    # storage slots section
+    dup.1 dup.1 add u32assert.err=ERR_ACCOUNT_TOO_MANY_STORAGE_SLOTS
+    dup u32lte.MAX_NUM_STORAGE_SLOTS assert.err=ERR_ACCOUNT_TOO_MANY_STORAGE_SLOTS
+    # => [created_slots_end_idx, num_initial_slots, num_created_slots, STORAGE_UPGRADE_COMMITMENT]
+
+    # load the created slots after the initial slots and verify them
+    # ---------------------------------------------------------------------------------------------
+
+    # the half key of a slot record is its slot ID, so the pipe asserts that the created slots are
+    # strictly sorted by slot ID
+    push.USE_HALF_KEY dup.2 exec.slot_idx_to_ptr movup.4
+    # => [num_created_slots, created_slots_ptr, use_full_key, created_slots_end_idx,
+    #     num_initial_slots, STORAGE_UPGRADE_COMMITMENT]
+
+    exec.mem_utils::pipe_strictly_sorted_partial_key_value_pairs_to_memory
+    # => [CREATED_SLOTS_COMMITMENT, created_slots_end_ptr, created_slots_end_idx, num_initial_slots,
+    #     STORAGE_UPGRADE_COMMITMENT]
+
+    movup.4 drop movup.4 movdn.9 movup.4 movdn.9
+    # => [CREATED_SLOTS_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, created_slots_end_idx,
+    #     num_initial_slots]
+
+    exec.eidos::empty_felt_sequence_digest swapw
+    # => [CREATED_SLOTS_COMMITMENT, REMOVED_SLOTS_COMMITMENT, STORAGE_UPGRADE_COMMITMENT,
+    #     created_slots_end_idx, num_initial_slots]
+
+    push.ACCOUNT_STORAGE_UPGRADE_DOMAIN exec.eidos::hash_double_word_in_domain
+    # => [COMPUTED_STORAGE_UPGRADE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, created_slots_end_idx,
+    #     num_initial_slots]
+
+    dupw.1 assert_eqw.err=ERR_ACCOUNT_UPGRADE_STORAGE_UPGRADE_COMMITMENT_MISMATCH
+    # => [STORAGE_UPGRADE_COMMITMENT, created_slots_end_idx, num_initial_slots]
+
+    # walk the initial and the created slots in slot ID order
+    # ---------------------------------------------------------------------------------------------
+
+    movup.4 movup.5 dup push.0
+    # => [initial_slot_idx, created_slot_idx, num_initial_slots, created_slots_end_idx,
+    #     STORAGE_UPGRADE_COMMITMENT]
+
+    # enter the loop unconditionally because there is at least one created slot
+    do
+        dupw exec.is_initial_slot_next
+        # => [is_initial_slot_next, initial_slot_idx, created_slot_idx, num_initial_slots,
+        #     created_slots_end_idx, STORAGE_UPGRADE_COMMITMENT]
+
+        if.true
+            dup add.1 swap
+            # => [initial_slot_idx, initial_slot_idx', created_slot_idx, num_initial_slots,
+            #     created_slots_end_idx, STORAGE_UPGRADE_COMMITMENT]
+
+            push.PATCH_OP_UPDATE
+            # => [patch_op, initial_slot_idx, initial_slot_idx', created_slot_idx,
+            #     num_initial_slots, created_slots_end_idx, STORAGE_UPGRADE_COMMITMENT]
+        else
+            dup.1 exec.validate_created_storage_slot
+            # => [initial_slot_idx, created_slot_idx, num_initial_slots, created_slots_end_idx,
+            #     STORAGE_UPGRADE_COMMITMENT]
+
+            dup.1 add.1 swap.2
+            # => [created_slot_idx, initial_slot_idx, created_slot_idx', num_initial_slots,
+            #     created_slots_end_idx, STORAGE_UPGRADE_COMMITMENT]
+
+            push.PATCH_OP_CREATE
+            # => [patch_op, created_slot_idx, initial_slot_idx, created_slot_idx',
+            #     num_initial_slots, created_slots_end_idx, STORAGE_UPGRADE_COMMITMENT]
+        end
+        # => [patch_op, slot_idx, initial_slot_idx', created_slot_idx', num_initial_slots,
+        #     created_slots_end_idx, STORAGE_UPGRADE_COMMITMENT]
+
+        exec.memory::append_patch_slot_list_entry
+        # => [initial_slot_idx', created_slot_idx', num_initial_slots, created_slots_end_idx,
+        #     STORAGE_UPGRADE_COMMITMENT]
+    while
+        dup dup.3 neq
+        # => [has_initial_slot, initial_slot_idx', created_slot_idx', num_initial_slots,
+        #     created_slots_end_idx, STORAGE_UPGRADE_COMMITMENT]
+
+        dup.2 dup.5 neq
+        # => [has_created_slot, has_initial_slot, initial_slot_idx', created_slot_idx',
+        #     num_initial_slots, created_slots_end_idx, STORAGE_UPGRADE_COMMITMENT]
+
+        or
+        # => [has_more_slots, initial_slot_idx', created_slot_idx', num_initial_slots,
+        #     created_slots_end_idx, STORAGE_UPGRADE_COMMITMENT]
+    end
+    # => [initial_slot_idx, created_slot_idx, num_initial_slots, created_slots_end_idx,
+    #     STORAGE_UPGRADE_COMMITMENT]
+
+    dropw
     # => [STORAGE_UPGRADE_COMMITMENT]
 
-    # TODO(storage_upgrades): applying a storage upgrade must validate the new storage like the
-    # prologue does for a new account, including prologue::validate_asset_callbacks. A code upgrade
-    # does not need the asset callbacks check, since it changes neither the storage nor the ID.
+    # let the host record the created slots
+    emit.ACCOUNT_AFTER_STORAGE_UPGRADE_EVENT
+    # => [STORAGE_UPGRADE_COMMITMENT]
+
     exec.memory::set_storage_upgrade_commitment
+    # => []
+end
+
+#! Returns 1 if the next slot in slot ID order is the initial slot at initial_slot_idx, and 0 if it
+#! is the created slot at created_slot_idx.
+#!
+#! WARNING: At least one initial or created slot is assumed to be left.
+#!
+#! Inputs:  [initial_slot_idx, created_slot_idx, num_initial_slots, created_slots_end_idx]
+#! Outputs: [is_initial_slot_next]
+#!
+#! Where:
+#! - initial_slot_idx is the index of the next initial slot, which is left if it is not
+#!   num_initial_slots.
+#! - created_slot_idx is the index of the next created slot, which is left if it is not
+#!   created_slots_end_idx.
+#!
+#! Panics if:
+#! - the next initial slot and the next created slot have the same slot ID.
+proc is_initial_slot_next(
+    initial_slot_idx: u8,
+    created_slot_idx: u8,
+    num_initial_slots: u8,
+    created_slots_end_idx: u8
+) -> Bool
+    movup.2 dup.1 neq
+    # => [has_initial_slot, initial_slot_idx, created_slot_idx, created_slots_end_idx]
+
+    movup.3 dup.3 neq
+    # => [has_created_slot, has_initial_slot, initial_slot_idx, created_slot_idx]
+
+    dup.1 and
+    # => [has_both_slots, has_initial_slot, initial_slot_idx, created_slot_idx]
+
+    if.true
+        drop exec.get_native_slot_id movup.2 exec.get_native_slot_id
+        # => [created_slot_id_suffix, created_slot_id_prefix, initial_slot_id_suffix,
+        #     initial_slot_id_prefix]
+
+        dupw exec.is_slot_id_eq assertz.err=ERR_ACCOUNT_UPGRADE_STORAGE_SLOT_ALREADY_EXISTS
+        # => [created_slot_id_suffix, created_slot_id_prefix, initial_slot_id_suffix,
+        #     initial_slot_id_prefix]
+
+        movup.3 movup.3 exec.is_slot_id_lt
+        # => [is_initial_slot_next]
+    else
+        # only initial or only created slots are left, so has_initial_slot decides without reading
+        # the slots: once all initial slots are visited, initial_slot_idx is num_initial_slots and
+        # points to the first created slot
+        movdn.2 drop drop
+        # => [is_initial_slot_next]
+    end
+end
+
+#! Validates the created storage slot at the provided index.
+#!
+#! The created map slot's entries are inserted into its link map, so that the account patch commits
+#! to them.
+#!
+#! Inputs:
+#!   Operand stack: [slot_idx]
+#!   Advice map: { MAP_ROOT: [MAP_ENTRIES] }
+#! Outputs:
+#!   Operand stack: []
+#!
+#! Where:
+#! - slot_idx is the index of the created slot.
+#! - MAP_ROOT and MAP_ENTRIES are the root and entries of the slot, if it is a map slot.
+#!
+#! Panics if:
+#! - the reserved element of the slot record is not zero.
+#! - the slot type is not a supported storage slot type.
+#! - the slot is an asset callback slot and the account ID does not enable asset callbacks.
+#! - the entries of a map slot do not match its root.
+proc validate_created_storage_slot(slot_idx: u8)
+    padw dup.4 exec.slot_idx_to_ptr mem_loadw_le
+    # => [reserved, slot_type, slot_id_suffix, slot_id_prefix, slot_idx]
+
+    assertz.err=ERR_ACCOUNT_STORAGE_SLOT_RESERVED_ELEMENT_MUST_BE_ZERO
+    # => [slot_type, slot_id_suffix, slot_id_prefix, slot_idx]
+
+    dup eq.STORAGE_SLOT_TYPE_VALUE dup.1 eq.STORAGE_SLOT_TYPE_MAP or
+    assert.err=ERR_ACCOUNT_STORAGE_SLOT_TYPE_IS_INVALID
+    # => [slot_type, slot_id_suffix, slot_id_prefix, slot_idx]
+
+    movdn.2 exec.assert_asset_callback_slot_allowed
+    # => [slot_type, slot_idx]
+
+    eq.STORAGE_SLOT_TYPE_MAP
+    # => [is_map_slot_type, slot_idx]
+
+    if.true
+        dup exec.slot_idx_to_ptr exec.get_item_raw
+        # => [MAP_ROOT, slot_idx]
+
+        movup.4 exec.memory::get_account_patch_storage_map_ptr
+        # => [link_map_ptr, MAP_ROOT]
+
+        exec.insert_and_validate_storage_map
+        # => []
+    else
+        drop
+        # => []
+    end
+end
+
+#! Asserts that the account ID enables asset callbacks if the provided slot is an asset callback
+#! slot.
+#!
+#! This is the same check that the prologue performs for the storage of a new account.
+#!
+#! Inputs:  [slot_id_suffix, slot_id_prefix]
+#! Outputs: []
+#!
+#! Panics if:
+#! - the slot is an asset callback slot and the account ID does not enable asset callbacks.
+proc assert_asset_callback_slot_allowed(slot_id: StorageSlotId)
+    dup.1 dup.1 push.ON_BEFORE_ASSET_ADDED_TO_ACCOUNT_PROC_ROOT_SLOT[0..2] exec.is_slot_id_eq
+    # => [is_account_callback_slot, slot_id_suffix, slot_id_prefix]
+
+    movdn.2 push.ON_BEFORE_NOTE_SEALED_PROC_ROOT_SLOT[0..2] exec.is_slot_id_eq
+    # => [is_note_callback_slot, is_account_callback_slot]
+
+    or
+    # => [is_callback_slot]
+
+    exec.memory::get_native_account_id drop exec.account_id::asset_callback_flag
+    # => [has_callbacks, is_callback_slot]
+
+    not and
+    assertz.err=ERR_ACCOUNT_UPGRADE_CALLBACK_SLOT_REQUIRES_ENABLED_ASSET_CALLBACK_FLAG
+    # => []
+end
+
+#! Activates the pending storage upgrade of the native account, if any.
+#!
+#! The slots of the patch slot list become the storage slots of the account, in the order of the
+#! list, which is sorted by slot ID. This must happen after the account patch commitment is
+#! computed, since that reads the slots at their indices before activation.
+#!
+#! Inputs:  []
+#! Outputs: []
+#!
+#! Locals:
+#! - 0..2040: the new storage slots, whose length is
+#!   MAX_NUM_STORAGE_SLOTS * ACCOUNT_STORAGE_SLOT_DATA_LENGTH.
+@locals(2040)
+pub proc apply_storage_upgrade()
+    exec.memory::has_storage_upgrade
+    # => [has_storage_upgrade]
+
+    if.true
+        exec.memory::get_patch_slot_list_num_entries push.0
+        # => [entry_idx, num_entries]
+
+        # gather the slot records in list order
+        # enter the loop unconditionally because a storage upgrade creates at least one slot
+        do
+            # TODO(storage_upgrades): skip removed slots, once removal is supported
+            dup exec.memory::get_patch_slot_list_entry swap drop
+            # => [slot_idx, entry_idx, num_entries]
+
+            exec.slot_idx_to_ptr
+            # => [slot_ptr, entry_idx, num_entries]
+
+            dup.1 mul.ACCOUNT_STORAGE_SLOT_DATA_LENGTH locaddr.APPLY_STORAGE_UPGRADE_SLOTS_LOC add
+            # => [new_slot_ptr, slot_ptr, entry_idx, num_entries]
+
+            exec.copy_slot_record
+            # => [entry_idx, num_entries]
+        while
+            add.1 dup.1 dup.1 neq
+            # => [should_continue, entry_idx', num_entries]
+        end
+        # => [entry_idx, num_entries]
+
+        drop
+        # => [num_entries]
+
+        # copy the gathered slot records back to the start of the active storage slots section
+        exec.memory::get_native_account_active_storage_slots_ptr
+        locaddr.APPLY_STORAGE_UPGRADE_SLOTS_LOC
+        dup.2 mul.ACCOUNT_STORAGE_SLOT_DATA_NUM_WORDS
+        # => [num_words, read_ptr, write_ptr, num_entries]
+
+        exec.mem::memcopy_words
+        # => [num_entries]
+
+        exec.memory::set_num_storage_slots
+        # => []
+
+        push.1 exec.memory::set_native_account_storage_commitment_dirty_flag
+        # => []
+    end
+end
+
+#! Copies the storage slot record at read_ptr to write_ptr.
+#!
+#! Inputs:  [write_ptr, read_ptr]
+#! Outputs: []
+proc copy_slot_record(write_ptr: ptr<StorageSlot>, read_ptr: ptr<StorageSlot>)
+    padw dup.5 mem_loadw_le dup.4 mem_storew_le dropw
+    # => [write_ptr, read_ptr]
+
+    padw dup.5 add.ACCOUNT_SLOT_VALUE_OFFSET mem_loadw_le
+    dup.4 add.ACCOUNT_SLOT_VALUE_OFFSET mem_storew_le dropw
+    # => [write_ptr, read_ptr]
+
+    drop drop
     # => []
 end
 
@@ -1216,6 +1638,18 @@ pub proc is_slot_id_lt(prev_slot_id: StorageSlotId, curr_slot_id: StorageSlotId)
     # determines the outcome
     and or
     # => [is_prev_lt_curr]
+end
+
+#! Returns 1 if the two slot IDs are equal, 0 otherwise.
+#!
+#! Inputs:  [slot_id_suffix, slot_id_prefix, other_slot_id_suffix, other_slot_id_prefix]
+#! Outputs: [is_slot_id_eq]
+proc is_slot_id_eq(slot_id: StorageSlotId, other_slot_id: StorageSlotId) -> Bool
+    movup.2 eq
+    # => [is_suffix_eq, slot_id_prefix, other_slot_id_prefix]
+
+    movdn.2 eq and
+    # => [is_slot_id_eq]
 end
 
 #! Validates that the account procedures following the authentication procedure at index 0 are

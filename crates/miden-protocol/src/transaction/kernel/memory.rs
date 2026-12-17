@@ -28,8 +28,9 @@ pub type StorageSlot = u8;
 // | Partial blockchain          | 2_400         | 132              |                                             |
 // | Transaction log commitments | 3_000         | 256              | 64 individual transaction log commitments   |
 // | Accounts data               | 8_192         | 524_288          | 64 accounts max, 8192 elements each         |
-// | Account delta               | 532_480       | 264              | fungible + non-fungible ptr + 256 patches   |
+// | Account delta               | 532_480       | 264              | asset ptr + 255 storage map patch ptrs, pad |
 // | Account upgrade             | 532_744       | 8                | code + storage upgrade commitment           |
+// | Patch slot list             | 532_752       | 514              | num entries + 255 entries, 2 elements each  |
 // | Input notes                 | 4_194_304     | 1_114_112        | nullifiers data segment (2^16 elements)     |
 // |                             |               |                  | + 1024 input notes max, 1024 elements each  |
 // | Output notes                | 16_777_216    | 1_048_576        | 1024 output notes max, 1024 elements each   |
@@ -62,9 +63,8 @@ pub type StorageSlot = u8;
 //
 // | Section                      | Start address | Size in elements | Comment                      |
 // | ---------------------------- | ------------- | ---------------- | ---------------------------- |
-// | Fungible Asset Delta Ptr     | 0             | 4                |                              |
-// | Non-Fungible Asset Delta Ptr | 4             | 4                |                              |
-// | Storage Map Patch Ptrs       | 8             | 256              | Max 255 storage map patches  |
+// | Asset Patch Ptr              | 0             | 4                |                              |
+// | Storage Map Patch Ptrs       | 4             | 255              | Max 255 storage map patches  |
 
 // KERNEL DATA
 // ------------------------------------------------------------------------------------------------

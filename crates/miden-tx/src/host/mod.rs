@@ -60,6 +60,7 @@ use miden_protocol::account::{
     StorageSlotHeader,
     StorageSlotId,
     StorageSlotName,
+    StorageSlotPatch,
 };
 use miden_protocol::asset::Asset;
 use miden_protocol::block::BlockNumber;
@@ -589,6 +590,27 @@ impl<'store, STORE> TransactionBaseHost<'store, STORE> {
             new_code_commitment,
             procedures,
         )]))])
+    }
+
+    /// Handles the after storage upgrade event by recording the created slots in the update
+    /// tracker.
+    ///
+    /// The names of the created slots are taken from the advice map entries under
+    /// [`AccountStorageUpgrade::slot_name_advice_map_key`](miden_protocol::account::AccountStorageUpgrade::slot_name_advice_map_key)
+    /// when the event is extracted.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the update tracker rejects a created slot.
+    pub fn on_account_after_storage_upgrade(
+        &mut self,
+        created_slots: Vec<(StorageSlotName, StorageSlotPatch)>,
+    ) -> Result<Vec<AdviceMutation>, TransactionKernelError> {
+        for (slot_name, slot_patch) in created_slots {
+            self.update_tracker.storage().create_slot(slot_name, slot_patch)?;
+        }
+
+        Ok(Vec::new())
     }
 
     // ACCOUNT STORAGE UPDATE HANDLERS

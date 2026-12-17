@@ -300,8 +300,10 @@ end
 #! - applies a pending code upgrade of the native account.
 #! - computes the output notes commitment and the hash of the transaction logs commitment and
 #!   expiration block number.
-#! - computes the account delta commitment and the final account commitment, and the merged
-#!   hash of both.
+#! - computes the account patch commitment.
+#! - applies a pending storage upgrade of the native account.
+#! - computes the final account commitment, and the merged hash of it and the account patch
+#!   commitment.
 #!
 #! Inputs:  []
 #! Outputs: [
@@ -395,6 +397,13 @@ pub proc finalize_transaction() -> (Commitment, Commitment, Commitment, Commitme
 
     # store commitment in local
     loc_storew_le.4 dropw
+    # => []
+
+    # ------ Apply the account storage upgrade ------
+
+    # The storage upgrade is applied after the account patch commitment is computed, since it reads
+    # the slots at their indices before the upgrade.
+    exec.account::apply_storage_upgrade
     # => []
 
     # ------ Assert that account was changed or notes were consumed ------

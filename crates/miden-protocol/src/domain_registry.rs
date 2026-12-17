@@ -116,6 +116,14 @@ miden_crypto::eidos_domain_registry! {
                 schema: "param0 = 2 Felts; param1 = 0; param2 = 0; \
                     slot ID suffix, slot ID prefix; zero-pad the final block",
             }
+            pub ACCOUNT_STORAGE_UPGRADE_COMMITMENT_DOMAIN: AccountStorageUpgradeCommitmentDomain {
+                local_id: 10,
+                version: DomainVersion::numbered(1),
+                encoding: FeltSequence,
+                description: "Account storage upgrade commitments.",
+                schema: "param0 = 8 Felts; param1 = param2 = 0; \
+                    created slots commitment, removed slots commitment",
+            }
         }
     }
 }

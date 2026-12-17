@@ -260,33 +260,40 @@ pub proc account_compute_delta_commitment(padding: [felt; 16]) -> (Commitment, [
     # => [DELTA_COMMITMENT, pad(12)]
 end
 
-#! Initializes an upgrade of the native account's code, which the epilogue applies after the
-#! authentication procedure.
+#! Initializes an upgrade of the native account's code and storage, which the epilogue applies
+#! after the authentication procedure.
 #!
-#! A NEW_CODE_COMMITMENT that is empty or equal to the current code commitment is a no-op.
+#! A NEW_CODE_COMMITMENT that is empty or equal to the current code commitment upgrades no code, and
+#! an empty STORAGE_UPGRADE_COMMITMENT upgrades no storage. A call that upgrades neither is a no-op.
 #!
 #! Inputs:
 #!   Operand stack: [NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8)]
 #!   Advice map: {
 #!     NEW_CODE_COMMITMENT: [[ACCOUNT_PROCEDURE_DATA]],
+#!     STORAGE_UPGRADE_COMMITMENT: [STORAGE_UPGRADE],
+#!     CREATED_MAP_ROOT_0: [MAP_ENTRIES_0],
+#!     CREATED_MAP_ROOT_1: [MAP_ENTRIES_1],
+#!     ...
 #!   }
 #! Outputs:
 #!   Operand stack: [pad(16)]
 #!
 #! Where:
 #! - NEW_CODE_COMMITMENT is the commitment to the new account code.
-#! - STORAGE_UPGRADE_COMMITMENT is reserved for storage upgrades and must be empty.
+#! - STORAGE_UPGRADE_COMMITMENT is the commitment to the storage upgrade.
 #! - ACCOUNT_PROCEDURE_DATA are the roots of the procedures of the new account code.
+#! - STORAGE_UPGRADE is the storage upgrade (see account::upgrade_storage).
+#! - CREATED_MAP_ROOT_i and MAP_ENTRIES_i are the root and entries of the i-th created map slot.
 #!
 #! Panics if:
 #! - an asset callback is executing.
 #! - the invocation of this procedure does not originate from the account context.
 #! - the current active account is not the native account of the transaction.
-#! - STORAGE_UPGRADE_COMMITMENT is not empty.
 #! - the native account is new.
 #! - the epilogue executes the authentication procedure.
-#! - a code upgrade is already pending.
+#! - the call is not a no-op and an upgrade is already pending.
 #! - the new code is not valid account code.
+#! - the storage upgrade is not valid.
 #!
 #! Invocation: dynexec
 pub proc account_upgrade(new_code_commitment: Commitment, storage_upgrade_commitment: Commitment, padding: [felt; 8]) -> [felt; 16]
@@ -306,21 +313,25 @@ pub proc account_upgrade(new_code_commitment: Commitment, storage_upgrade_commit
     # => [pad(16)]
 end
 
-#! Returns the commitment to the pending code upgrade of the native account.
+#! Returns the commitments to the pending code and storage upgrades of the native account.
 #!
 #! Inputs:  [pad(16)]
-#! Outputs: [NEW_CODE_COMMITMENT, pad(12)]
+#! Outputs: [NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8)]
 #!
 #! Where:
 #! - NEW_CODE_COMMITMENT is the commitment to the new account code, or the empty word if no code
 #!   upgrade is pending.
+#! - STORAGE_UPGRADE_COMMITMENT is the commitment to the storage upgrade, or the empty
+#!   word if no storage upgrade is pending.
 #!
 #! Panics if:
 #! - the invocation of this procedure does not originate from the account context.
 #! - the current active account is not the native account of the transaction.
 #!
 #! Invocation: dynexec
-pub proc account_get_code_upgrade_commitment(padding: [felt; 16]) -> (Commitment, [felt; 12])
+pub proc account_get_upgrade_commitments(
+    padding: [felt; 16]
+) -> (Commitment, Commitment, [felt; 8])
     # check that this procedure was executed against the native account
     exec.memory::assert_native_account
 
@@ -328,12 +339,13 @@ pub proc account_get_code_upgrade_commitment(padding: [felt; 16]) -> (Commitment
     exec.authenticate_account_origin
     # => [pad(16)]
 
+    exec.memory::get_storage_upgrade_commitment
     exec.memory::get_code_upgrade_commitment
-    # => [NEW_CODE_COMMITMENT, pad(16)]
+    # => [NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(16)]
 
     # truncate the stack
-    swapw dropw
-    # => [NEW_CODE_COMMITMENT, pad(12)]
+    swapdw dropw dropw
+    # => [NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8)]
 end
 
 #! Returns the ID of the specified account.

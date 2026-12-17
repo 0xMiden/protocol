@@ -8,7 +8,7 @@ use {
     StorageMapKey,
     StorageSlotId,
 } from miden::protocol::types
-use {ACCOUNT_ADD_ASSET_OFFSET, ACCOUNT_COMPUTE_COMMITMENT_OFFSET, ACCOUNT_COMPUTE_DELTA_COMMITMENT_OFFSET, ACCOUNT_GET_ASSET_OFFSET, ACCOUNT_GET_CODE_UPGRADE_COMMITMENT_OFFSET, ACCOUNT_GET_ID_OFFSET, ACCOUNT_GET_INITIAL_ASSET_OFFSET, ACCOUNT_GET_INITIAL_COMMITMENT_OFFSET, ACCOUNT_GET_INITIAL_ITEM_OFFSET, ACCOUNT_GET_INITIAL_MAP_ITEM_OFFSET, ACCOUNT_GET_INITIAL_STORAGE_COMMITMENT_OFFSET, ACCOUNT_GET_INITIAL_VAULT_ROOT_OFFSET, ACCOUNT_INCR_NONCE_OFFSET, ACCOUNT_REMOVE_ASSET_OFFSET, ACCOUNT_SET_ITEM_OFFSET, ACCOUNT_SET_MAP_ITEM_OFFSET, ACCOUNT_UPGRADE_OFFSET, ACCOUNT_WAS_PROCEDURE_CALLED_OFFSET}
+use {ACCOUNT_ADD_ASSET_OFFSET, ACCOUNT_COMPUTE_COMMITMENT_OFFSET, ACCOUNT_COMPUTE_DELTA_COMMITMENT_OFFSET, ACCOUNT_GET_ASSET_OFFSET, ACCOUNT_GET_ID_OFFSET, ACCOUNT_GET_INITIAL_ASSET_OFFSET, ACCOUNT_GET_INITIAL_COMMITMENT_OFFSET, ACCOUNT_GET_INITIAL_ITEM_OFFSET, ACCOUNT_GET_INITIAL_MAP_ITEM_OFFSET, ACCOUNT_GET_INITIAL_STORAGE_COMMITMENT_OFFSET, ACCOUNT_GET_INITIAL_VAULT_ROOT_OFFSET, ACCOUNT_GET_UPGRADE_COMMITMENTS_OFFSET, ACCOUNT_INCR_NONCE_OFFSET, ACCOUNT_REMOVE_ASSET_OFFSET, ACCOUNT_SET_ITEM_OFFSET, ACCOUNT_SET_MAP_ITEM_OFFSET, ACCOUNT_UPGRADE_OFFSET, ACCOUNT_WAS_PROCEDURE_CALLED_OFFSET}
     from miden::protocol::kernel_proc_offsets
 use miden::core::word
 
@@ -153,34 +153,37 @@ pub proc compute_delta_commitment() -> word
     # => [DELTA_COMMITMENT]
 end
 
-#! Initializes an upgrade of the native account's code to the code with the given commitment.
+#! Initializes an upgrade of the native account's code and storage.
 #!
 #! The new code is validated the same way as the code of a new account when the upgrade is
-#! initialized. The new code becomes active after the current authentication procedure has run, so
-#! the account's code does not change during the transaction and the current auth procedure
-#! authenticates the upgrade.
+#! initialized, and so are the created storage slots. The upgrade becomes active after the current
+#! authentication procedure has run, so the account's code and storage do not change during the
+#! transaction and the current auth procedure authenticates the upgrade.
 #!
-#! A NEW_CODE_COMMITMENT that is empty or equal to the current code commitment is a no-op.
+#! A NEW_CODE_COMMITMENT that is empty or equal to the current code commitment upgrades no code, and
+#! an empty STORAGE_UPGRADE_COMMITMENT upgrades no storage. A call that upgrades neither is a no-op.
 #!
-#! WARNING: The upgrade does not change the account's storage, so the new code must use the same
-#! storage layout as the current code. Otherwise, the account can become unusable.
+#! WARNING: The new code must use the storage layout that the upgrade results in. Otherwise, the
+#! account can become unusable.
 #!
 #! Inputs:  [NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
 #! Outputs: []
 #!
 #! Where:
 #! - NEW_CODE_COMMITMENT is the commitment to the new account code.
-#! - STORAGE_UPGRADE_COMMITMENT is reserved for storage upgrades and must be empty.
+#! - STORAGE_UPGRADE_COMMITMENT is the commitment to the storage upgrade, which must be
+#!   in the advice map together with the entries of each created map slot (see the kernel's
+#!   account::upgrade).
 #!
 #! Panics if:
 #! - an asset callback is executing.
 #! - the current active account is not the native account of the transaction.
 #! - the invocation of this procedure does not originate from the account context.
-#! - STORAGE_UPGRADE_COMMITMENT is not empty.
 #! - the native account is new.
 #! - the epilogue executes the authentication procedure.
-#! - a code upgrade is already pending.
+#! - the call is not a no-op and an upgrade is already pending.
 #! - the new code is not valid account code.
+#! - the storage upgrade is not valid.
 #!
 #! Invocation: exec
 pub proc upgrade(new_code_commitment: word, storage_upgrade_commitment: word)
@@ -199,34 +202,36 @@ pub proc upgrade(new_code_commitment: word, storage_upgrade_commitment: word)
     dropw dropw dropw dropw
 end
 
-#! Returns the commitment to the pending code upgrade of the native account.
+#! Returns the commitments to the pending code and storage upgrades of the native account.
 #!
 #! Inputs:  []
-#! Outputs: [NEW_CODE_COMMITMENT]
+#! Outputs: [NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
 #!
 #! Where:
 #! - NEW_CODE_COMMITMENT is the commitment to the new account code, or the empty word if no code
 #!   upgrade is pending.
+#! - STORAGE_UPGRADE_COMMITMENT is the commitment to the storage upgrade, or the empty
+#!   word if no storage upgrade is pending.
 #!
 #! Panics if:
 #! - the invocation of this procedure does not originate from the account context.
 #! - the current active account is not the native account of the transaction.
 #!
 #! Invocation: exec
-pub proc get_code_upgrade_commitment() -> word
+pub proc get_upgrade_commitments() -> (word, word)
     # pad the stack
     padw padw padw push.0.0.0
     # => [pad(15)]
 
-    push.ACCOUNT_GET_CODE_UPGRADE_COMMITMENT_OFFSET
+    push.ACCOUNT_GET_UPGRADE_COMMITMENTS_OFFSET
     # => [offset, pad(15)]
 
     syscall.exec_kernel_proc
-    # => [NEW_CODE_COMMITMENT, pad(12)]
+    # => [NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8)]
 
     # clean the stack
-    swapdw dropw dropw swapw dropw
-    # => [NEW_CODE_COMMITMENT]
+    swapdw dropw dropw
+    # => [NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
 end
 
 #! Returns the commitment of the native account at the beginning of the transaction.
@@ -262,8 +267,8 @@ end
 #!
 #! Unlike compute_delta_commitment, this procedure may be called before the authentication
 #! procedure increments the nonce. It compares the native account's initial and current commitments.
-#! A pending code upgrade also counts as a state change, since it changes the account's code after
-#! the authentication procedure.
+#! A pending code or storage upgrade also counts as a state change, since it changes the account
+#! after the authentication procedure.
 #!
 #! Inputs:  []
 #! Outputs: [has_state_changed]
@@ -283,10 +288,16 @@ pub proc has_state_changed() -> Bool
     exec.word::eq not
     # => [has_commitment_changed]
 
-    exec.get_code_upgrade_commitment exec.word::eqz not
-    # => [is_code_upgrade_pending, has_commitment_changed]
+    exec.get_upgrade_commitments
+    # => [NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, has_commitment_changed]
 
-    or
+    exec.word::eqz not movdn.4
+    # => [STORAGE_UPGRADE_COMMITMENT, is_code_upgrade_pending, has_commitment_changed]
+
+    exec.word::eqz not
+    # => [is_storage_upgrade_pending, is_code_upgrade_pending, has_commitment_changed]
+
+    or or
     # => [has_state_changed]
 end
 

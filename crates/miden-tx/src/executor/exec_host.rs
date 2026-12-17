@@ -687,6 +687,10 @@ where
                     self.base_host.on_account_before_code_upgrade(new_code_commitment, code_upgrade)
                 },
 
+                TransactionEvent::AccountAfterStorageUpgrade { created_slots } => {
+                    self.base_host.on_account_after_storage_upgrade(created_slots)
+                },
+
                 TransactionEvent::NoteBeforeCreated { note_idx, metadata, recipient_data } => {
                     match recipient_data {
                         RecipientData::Digest(recipient_digest) => {

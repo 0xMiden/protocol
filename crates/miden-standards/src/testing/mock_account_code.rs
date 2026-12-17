@@ -144,6 +144,17 @@ const MOCK_ACCOUNT_CODE: &str = "
     end
 
     #! Inputs:  [pad(16)]
+    #! Outputs: [NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8)]
+    @account_procedure
+    pub proc get_upgrade_commitments
+        exec.native_account::get_upgrade_commitments
+        # => [NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(16)]
+
+        exec.sys::truncate_stack
+        # => [NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8)]
+    end
+
+    #! Inputs:  [pad(16)]
     #! Outputs: [has_state_changed, pad(15)]
     @account_procedure
     pub proc has_state_changed

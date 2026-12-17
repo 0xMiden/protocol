@@ -10,7 +10,7 @@ use miden_processor::advice::AdviceInputs;
 use miden_processor::{Felt, Word};
 use miden_protocol::EMPTY_WORD;
 use miden_protocol::account::auth::{BoundSignature, PublicKeyCommitment, Signature, SignatureKey};
-use miden_protocol::account::{Account, AccountCodeUpgrade, AccountId};
+use miden_protocol::account::{Account, AccountCodeUpgrade, AccountId, AccountStorageUpgrade};
 use miden_protocol::assembly::DefaultSourceManager;
 use miden_protocol::assembly::debuginfo::SourceManagerSync;
 use miden_protocol::assembly::mast::MastForest;
@@ -85,6 +85,7 @@ pub struct MockTransactionBuilder<'chain> {
     tx_script_args: Word,
     auth_args: Word,
     account_code_upgrade: Option<AccountCodeUpgrade>,
+    account_storage_upgrade: Option<AccountStorageUpgrade>,
     required_blocks: BTreeSet<BlockNumber>,
     note_args: BTreeMap<NoteId, Word>,
     signatures: Vec<(PublicKeyCommitment, Word, Signature)>,
@@ -118,6 +119,7 @@ impl<'chain> MockTransactionBuilder<'chain> {
             tx_script_args: EMPTY_WORD,
             auth_args: EMPTY_WORD,
             account_code_upgrade: None,
+            account_storage_upgrade: None,
             required_blocks: BTreeSet::new(),
             note_args: BTreeMap::new(),
             signatures: Vec::new(),
@@ -256,6 +258,16 @@ impl<'chain> MockTransactionBuilder<'chain> {
         self
     }
 
+    /// Sets the storage upgrade of the native account, which the transaction must provide if it
+    /// upgrades the account's storage.
+    pub fn account_storage_upgrade(
+        mut self,
+        account_storage_upgrade: AccountStorageUpgrade,
+    ) -> Self {
+        self.account_storage_upgrade = Some(account_storage_upgrade);
+        self
+    }
+
     /// Requires the transaction's partial blockchain to track the provided block, so that the
     /// executed code can read its commitment.
     ///
@@ -367,6 +379,9 @@ impl<'chain> MockTransactionBuilder<'chain> {
         tx_args = tx_args.with_auth_args(self.auth_args);
         if let Some(account_code_upgrade) = self.account_code_upgrade {
             tx_args = tx_args.with_account_code_upgrade(account_code_upgrade);
+        }
+        if let Some(account_storage_upgrade) = self.account_storage_upgrade {
+            tx_args = tx_args.with_account_storage_upgrade(account_storage_upgrade);
         }
         if let Some(ies_seal_seed) = self.ies_seal_seed {
             tx_args = tx_args.with_ies_seal_seed(ies_seal_seed);

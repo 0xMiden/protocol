@@ -7,7 +7,7 @@ use miden_processor::ExecutionError;
 use miden_processor::mast::MastForestError;
 use miden_processor::serde::DeserializationError;
 use miden_protocol::account::auth::{PublicKeyCommitment, Signature};
-use miden_protocol::account::{AccountId, StorageMapKey, StorageSlotName};
+use miden_protocol::account::{AccountId, StorageMapKey, StorageSlotId, StorageSlotName};
 use miden_protocol::assembly::diagnostics::reporting::PrintDiagnostic;
 use miden_protocol::asset::AssetId;
 use miden_protocol::block::BlockNumber;
@@ -249,6 +249,24 @@ pub enum TransactionKernelError {
     AccountCodeUpgradeCommitmentMismatch { expected: Word, actual: Word },
     #[error("account code upgrade is not allowed for new accounts")]
     AccountCodeUpgradeNotAllowedForNewAccount,
+    #[error(
+        "transaction created storage slot {0} in an account upgrade but the advice map did not provide its name"
+    )]
+    AccountStorageUpgradeSlotNameMissing(StorageSlotId),
+    #[error(
+        "transaction created storage slot {slot_id} in an account upgrade but the advice map provides an invalid name"
+    )]
+    AccountStorageUpgradeSlotNameInvalid {
+        slot_id: StorageSlotId,
+        source: DeserializationError,
+    },
+    #[error(
+        "transaction created storage slot {expected} in an account upgrade but the advice map provides the name of slot {actual}"
+    )]
+    AccountStorageUpgradeSlotNameMismatch {
+        expected: StorageSlotId,
+        actual: StorageSlotId,
+    },
     #[error("note storage has commitment {actual} but expected commitment {expected}")]
     InvalidNoteStorage { expected: Word, actual: Word },
     #[error(
