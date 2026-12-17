@@ -1,10 +1,15 @@
+use alloc::vec::Vec;
+
 use miden_core::program::KernelDescriptor;
+use miden_core::utils::hash_string_to_word;
 
 use crate::batch::{BatchId, ProposedBatch};
+use crate::crypto::SequentialCommit;
+use crate::transaction::{OrderedTransactionHeaders, TransactionCommitments};
 use crate::utils::serde::Deserializable;
 use crate::utils::sync::LazyLock;
 use crate::vm::{AdviceInputs, Package, Program, ProgramInfo, StackInputs};
-use crate::{DoubleWord, Word};
+use crate::{DoubleWord, Felt, WORD_SIZE, Word};
 
 // CONSTANTS
 // ================================================================================================
@@ -20,6 +25,13 @@ static KERNEL_MAIN: LazyLock<Program> = LazyLock::new(|| {
         .expect("batch kernel package should contain a program")
 });
 
+// Advice-map keys under which the sorted (pre-erasure) note lists are provided to the kernel.
+pub static INPUT_NOTE_LIST_KEY: LazyLock<Word> =
+    LazyLock::new(|| hash_string_to_word("miden::batch_kernel::input_note_list"));
+
+pub static OUTPUT_NOTE_LIST_KEY: LazyLock<Word> =
+    LazyLock::new(|| hash_string_to_word("miden::batch_kernel::output_note_list"));
+
 // BATCH KERNEL
 // ================================================================================================
 
@@ -27,10 +39,17 @@ static KERNEL_MAIN: LazyLock<Program> = LazyLock::new(|| {
 ///
 /// The kernel takes `[BLOCK_COMMITMENT, BATCH_ID]` as public inputs and emits
 /// `[INPUT_NOTES_COMMITMENT, BATCH_NOTE_TREE_ROOT, batch_expiration_block_num]`. See
-/// `asm/kernels/batch/main.masm` for the input/output contract.
+/// `asm/kernels/batch/src/main.masm` for the input/output contract.
 pub struct BatchKernel;
 
 impl BatchKernel {
+    // CONSTANTS
+    // --------------------------------------------------------------------------------------------
+
+    /// The number of field elements of an entry in the sorted note lists provided to the kernel: a
+    /// KEY word plus a VALUE word.
+    pub const NOTE_LIST_ENTRY_NUM_ELEMENTS: usize = 2 * WORD_SIZE;
+
     // KERNEL SOURCE CODE
     // --------------------------------------------------------------------------------------------
 
@@ -80,10 +99,84 @@ impl BatchKernel {
     // ADVICE BUILDER
     // --------------------------------------------------------------------------------------------
 
-    /// Builds the advice inputs (map + stack) consumed by the batch kernel.
+    /// Builds the advice inputs consumed by the batch kernel.
     ///
-    /// The skeleton kernel ignores its advice inputs, so this returns the default empty value.
-    fn build_advice_inputs(_proposed_batch: &ProposedBatch) -> AdviceInputs {
-        AdviceInputs::default()
+    /// The kernel reconstructs and verifies the batch's `INPUT_NOTES_COMMITMENT` by walking a
+    /// layered advice map, each layer keyed by a hash the previous layer verified:
+    /// - `BATCH_ID` -> the `(tx_id, account_id)` tuple list (matching
+    ///   `OrderedTransactionHeaders::hash_input_elements`).
+    /// - each `tx_id` -> the transaction header felt sequence (matching
+    ///   [`TransactionCommitments`]'s [`SequentialCommit::to_elements`]).
+    /// - each per-tx `INPUT_NOTES_COMMITMENT` -> the `(NULLIFIER, NOTE_ID_OR_EMPTY)` tuples.
+    /// - each per-tx `OUTPUT_NOTES_COMMITMENT` -> the `(DETAILS_COMMITMENT, METADATA_COMMITMENT)`
+    ///   tuples (the kernel derives each output `NoteId` from these via `eidos::hash_double_word`).
+    ///
+    /// It also provides two sorted lists: the pre-erasure union of every transaction's input
+    /// notes, sorted by nullifier (keyed by [`INPUT_NOTE_LIST_KEY`]), and of their output notes,
+    /// sorted by note id (keyed by [`OUTPUT_NOTE_LIST_KEY`]).
+    fn build_advice_inputs(proposed_batch: &ProposedBatch) -> AdviceInputs {
+        let mut map_entries: Vec<(Word, Vec<Felt>)> = Vec::new();
+
+        // Layer 1: BATCH_ID -> [(tx_id, account_id) tuples].
+        let layer1_data = OrderedTransactionHeaders::hash_input_elements(
+            proposed_batch.transactions().iter().map(|tx| (tx.id(), tx.account_id())),
+        );
+        map_entries.push((proposed_batch.id().as_word(), layer1_data));
+
+        // Pre-erasure union of every transaction's notes, collected while walking the per-tx
+        // layers and sorted below: input notes by nullifier, output notes by note id, matching
+        // `ProposedBatch`.
+        let mut input_list = Vec::new(); // (nullifier, note_id_or_empty)
+        let mut output_list = Vec::new();
+
+        for tx in proposed_batch.transactions().iter() {
+            // Layer 2: tx_id -> the felt sequence TransactionId::new hashes.
+            let header_data = TransactionCommitments::from(tx.as_ref()).to_elements();
+            map_entries.push((tx.id().as_word(), header_data));
+
+            // Layer 3a: per-tx INPUT_NOTES_COMMITMENT -> [NULLIFIER, NOTE_ID_OR_EMPTY] tuples.
+            let input_notes = tx.input_notes();
+            if !input_notes.is_empty() {
+                map_entries.push((input_notes.commitment(), input_notes.to_elements()));
+                input_list.extend(input_notes.iter().map(|note| {
+                    let note_id_or_empty =
+                        note.header().map_or(Word::empty(), |header| header.id().as_word());
+                    (note.nullifier(), note_id_or_empty)
+                }));
+            }
+
+            // Layer 3b: per-tx OUTPUT_NOTES_COMMITMENT -> [DETAILS_COMMITMENT,
+            // METADATA_COMMITMENT] tuples.
+            let output_notes = tx.output_notes();
+            if !output_notes.is_empty() {
+                map_entries.push((output_notes.commitment(), output_notes.to_elements()));
+                output_list.extend(output_notes.iter().map(|note| note.id()));
+            }
+        }
+
+        // Sort the input-note list by nullifier and the output-note list by note id, ascending.
+        input_list.sort_by_key(|entry| entry.0);
+        output_list.sort_unstable();
+
+        // INPUT_NOTE_LIST_KEY -> [NULLIFIER, NOTE_ID_OR_EMPTY] per note.
+        let mut input_blob =
+            Vec::with_capacity(input_list.len() * Self::NOTE_LIST_ENTRY_NUM_ELEMENTS);
+        for (nullifier, note_id_or_empty) in &input_list {
+            input_blob.extend_from_slice(nullifier.as_word().as_elements());
+            input_blob.extend_from_slice(note_id_or_empty.as_elements());
+        }
+        map_entries.push((*INPUT_NOTE_LIST_KEY, input_blob));
+
+        // OUTPUT_NOTE_LIST_KEY -> [NOTE_ID, 0, 0, 0, 0] per note; the VALUE word is unused,
+        // present only so the entries fit `sorted_array`'s KEY+VALUE layout.
+        let mut output_blob =
+            Vec::with_capacity(output_list.len() * Self::NOTE_LIST_ENTRY_NUM_ELEMENTS);
+        for note_id in &output_list {
+            output_blob.extend_from_slice(note_id.as_word().as_elements());
+            output_blob.extend_from_slice(Word::empty().as_elements());
+        }
+        map_entries.push((*OUTPUT_NOTE_LIST_KEY, output_blob));
+
+        AdviceInputs::default().with_map(map_entries)
     }
 }

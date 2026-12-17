@@ -40,7 +40,7 @@ use crate::account::{
 };
 use crate::address::AddressType;
 use crate::asset::AssetClass;
-use crate::batch::BatchId;
+use crate::batch::{BatchId, BatchOutputs, ProposedBatch};
 use crate::block::code_tree::CodeTreeRoot;
 use crate::block::{BlockNumber, ValidatorConfig};
 use crate::code::ProcedureRoot;
@@ -82,6 +82,12 @@ pub mod tx_kernel {
 #[cfg(any(feature = "testing", test))]
 pub mod protocol {
     include!(concat!(env!("OUT_DIR"), "/protocol_errors.rs"));
+}
+
+/// The errors from the MASM code of the batch kernel.
+#[cfg(any(feature = "testing", test))]
+pub mod batch_kernel {
+    include!(concat!(env!("OUT_DIR"), "/batch_kernel_errors.rs"));
 }
 
 // ACCOUNT COMPONENT TEMPLATE ERROR
@@ -1383,6 +1389,12 @@ pub enum ProposedBatchError {
     TooManyAccountUpdates(usize),
 
     #[error(
+        "transaction batch has {0} transactions but at most {max} are allowed",
+        max = ProposedBatch::MAX_TRANSACTIONS
+    )]
+    TooManyTransactions(usize),
+
+    #[error(
         "transaction {transaction_id} expires at block number {transaction_expiration_num} which is not greater than the number of the batch's reference block {reference_block_num}"
     )]
     ExpiredTransaction {
@@ -1554,6 +1566,13 @@ pub enum ProvenBatchError {
     BatchProofContainsPrecompiles,
     #[error("batch kernel produced an invalid output stack")]
     BatchKernelOutputInvalid(#[source] BatchOutputError),
+    #[error(
+        "batch kernel outputs do not match the outputs expected for the proposed batch (expected {expected:?}, actual {actual:?})"
+    )]
+    BatchKernelOutputMismatch {
+        expected: Box<BatchOutputs>,
+        actual: Box<BatchOutputs>,
+    },
 }
 
 // BATCH OUTPUT ERROR

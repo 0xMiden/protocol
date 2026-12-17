@@ -2,9 +2,10 @@ use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
 use super::TransactionInputError;
+use crate::crypto::SequentialCommit;
 use crate::note::{Note, NoteId, NoteInclusionProof, NoteLocation, Nullifier};
 use crate::transaction::InputNoteCommitment;
-use crate::{Felt, Hasher, MAX_INPUT_NOTES_PER_TX, Word};
+use crate::{Felt, Hasher, MAX_INPUT_NOTES_PER_TX, WORD_SIZE, Word};
 
 // TO INPUT NOTE COMMITMENT
 // ================================================================================================
@@ -182,12 +183,26 @@ impl<T: ToInputNoteCommitments> Default for InputNotes<T> {
     }
 }
 
+impl<T: ToInputNoteCommitments> SequentialCommit for InputNotes<T> {
+    type Commitment = Word;
+
+    /// Returns the `(NULLIFIER, NOTE_ID_OR_EMPTY)` tuple of each note as field elements, where
+    /// `NOTE_ID_OR_EMPTY` is the note ID of an unauthenticated note and the empty word otherwise.
+    fn to_elements(&self) -> Vec<Felt> {
+        to_elements(&self.notes)
+    }
+
+    /// Returns the commitment to the notes (see [`InputNotes::commitment`]).
+    fn to_commitment(&self) -> Self::Commitment {
+        self.commitment
+    }
+}
+
 // HELPER FUNCTIONS
 // ------------------------------------------------------------------------------------------------
 
-fn build_input_note_commitment<T: ToInputNoteCommitments>(notes: &[T]) -> Word {
-    // Note: This implementation must be kept in sync with the kernel's `process_input_notes_data`
-    let mut elements: Vec<Felt> = Vec::with_capacity(notes.len() * 2);
+fn to_elements<T: ToInputNoteCommitments>(notes: &[T]) -> Vec<Felt> {
+    let mut elements: Vec<Felt> = Vec::with_capacity(notes.len() * 2 * WORD_SIZE);
     for commitment_data in notes {
         let nullifier = commitment_data.nullifier();
         let empty_word_or_note_id =
@@ -196,7 +211,12 @@ fn build_input_note_commitment<T: ToInputNoteCommitments>(notes: &[T]) -> Word {
         elements.extend_from_slice(nullifier.as_elements());
         elements.extend_from_slice(empty_word_or_note_id.as_elements());
     }
-    Hasher::hash_elements(&elements)
+    elements
+}
+
+fn build_input_note_commitment<T: ToInputNoteCommitments>(notes: &[T]) -> Word {
+    // Note: This implementation must be kept in sync with the kernel's `process_input_notes_data`
+    Hasher::hash_elements(&to_elements(notes))
 }
 
 // INPUT NOTE
