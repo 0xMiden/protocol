@@ -115,6 +115,9 @@ const DELTA_OP_ADD = 1
 #! The delta operation indicating that an asset was removed.
 const DELTA_OP_REMOVE = 2
 
+#! The patch operation indicating the creation of a slot.
+const PATCH_OP_CREATE = 0
+
 #! The patch operation indicating an update to a slot.
 const PATCH_OP_UPDATE = 1
 
@@ -130,6 +133,14 @@ const COMMIT_ASSET_DELTA_REMOVED_ASSETS_LOC = 4
 const COMMIT_ASSET_PATCH_HAS_NEXT_LOC = 0
 const COMMIT_ASSET_PATCH_ITER_LOC = 1
 const COMMIT_ASSET_PATCH_NUM_CHANGED_LOC = 2
+
+#! Locals in commit_map_slot_patch.
+const COMMIT_MAP_SLOT_PATCH_SLOT_ID_SUFFIX_LOC = 0
+const COMMIT_MAP_SLOT_PATCH_SLOT_ID_PREFIX_LOC = 1
+const COMMIT_MAP_SLOT_PATCH_HAS_NEXT_LOC = 2
+const COMMIT_MAP_SLOT_PATCH_ITER_LOC = 3
+const COMMIT_MAP_SLOT_PATCH_NUM_CHANGED_LOC = 4
+const COMMIT_MAP_SLOT_PATCH_PATCH_OP_LOC = 5
 
 #! The maximum number of assets that can be removed in a single transaction.
 #!
@@ -368,66 +379,83 @@ end
 
 #! Updates the patch or delta chaining word with the storage slot patches.
 #!
+#! In the absence of storage upgrades, every slot of a new account is created and every slot of an
+#! existing account is updated.
+#!
 #! Inputs:  [CHAINING_WORD]
 #! Outputs: [CHAINING_WORD]
 proc commit_storage_patch(chaining_word: eidos::ChainingValue) -> eidos::ChainingValue
+    push.PATCH_OP_UPDATE push.PATCH_OP_CREATE exec.memory::is_new_account
+    # => [is_new_account, patch_op_create, patch_op_update, CHAINING_WORD]
+
+    cdrop movdn.4
+    # => [CHAINING_WORD, patch_op]
+
     exec.memory::get_native_num_storage_slots movdn.4
-    # => [CHAINING_WORD, num_storage_slots]
+    # => [CHAINING_WORD, num_storage_slots, patch_op]
 
     push.0 movdn.4
-    # => [CHAINING_WORD, slot_idx = 0, num_storage_slots]
+    # => [CHAINING_WORD, slot_idx = 0, num_storage_slots, patch_op]
 
     # loop if num_storage_slots != 0
     dup.5 neq.0
-    # => [should_loop, CHAINING_WORD, slot_idx, num_storage_slots]
+    # => [should_loop, CHAINING_WORD, slot_idx, num_storage_slots, patch_op]
 
     while.true
-        dup.4
-        # => [slot_idx, CHAINING_WORD, slot_idx, num_storage_slots]
+        dup.6 dup.5
+        # => [slot_idx, patch_op, CHAINING_WORD, slot_idx, num_storage_slots, patch_op]
 
         exec.commit_slot_patch
-        # => [CHAINING_WORD, slot_idx, num_storage_slots]
+        # => [CHAINING_WORD, slot_idx, num_storage_slots, patch_op]
 
         # increment slot index
         movup.4 add.1
-        # => [next_slot_idx, CHAINING_WORD, num_storage_slots]
+        # => [next_slot_idx, CHAINING_WORD, num_storage_slots, patch_op]
 
         dup movdn.5
-        # => [next_slot_idx, CHAINING_WORD, next_slot_idx, num_storage_slots]
+        # => [next_slot_idx, CHAINING_WORD, next_slot_idx, num_storage_slots, patch_op]
 
         # continue if next_slot_idx != num_storage_slots
         # we use neq instead of lt for efficiency
         dup.6 neq
-        # => [should_loop, CHAINING_WORD, next_slot_idx, num_storage_slots]
+        # => [should_loop, CHAINING_WORD, next_slot_idx, num_storage_slots, patch_op]
     end
-    # => [CHAINING_WORD, next_slot_idx, num_storage_slots]
+    # => [CHAINING_WORD, next_slot_idx, num_storage_slots, patch_op]
 
     # clean the stack
-    movup.4 drop movup.4 drop
+    movup.4 drop movup.4 drop movup.4 drop
     # => [CHAINING_WORD]
 end
 
 #! Updates the patch or delta chaining word with the storage slot at the provided index.
 #!
-#! Inputs:  [slot_idx, CHAINING_WORD]
+#! Inputs:  [slot_idx, patch_op, CHAINING_WORD]
 #! Outputs: [CHAINING_WORD]
-proc commit_slot_patch(slot_idx: u8, chaining_word: eidos::ChainingValue) -> eidos::ChainingValue
+#!
+#! Where:
+#! - slot_idx is the index of the storage slot.
+#! - patch_op is the patch operation of the storage slot.
+proc commit_slot_patch(
+    slot_idx: u8,
+    patch_op: u8,
+    chaining_word: eidos::ChainingValue
+) -> eidos::ChainingValue
     dup exec.account::get_native_storage_slot_type
-    # => [storage_slot_type, slot_idx, CHAINING_WORD]
+    # => [storage_slot_type, slot_idx, patch_op, CHAINING_WORD]
 
     # check if slot is of type value
-    dup push.STORAGE_SLOT_TYPE_VALUE eq
-    # => [is_value_slot_type, storage_slot_type, slot_idx, CHAINING_WORD]
+    dup eq.STORAGE_SLOT_TYPE_VALUE
+    # => [is_value_slot_type, storage_slot_type, slot_idx, patch_op, CHAINING_WORD]
 
     if.true
         drop
-        # => [slot_idx, CHAINING_WORD]
+        # => [slot_idx, patch_op, CHAINING_WORD]
 
         exec.commit_value_slot_patch
     else
         # reject any type that is neither value nor map instead of defaulting to map
-        push.STORAGE_SLOT_TYPE_MAP eq assert.err=ERR_ACCOUNT_STORAGE_SLOT_TYPE_IS_INVALID
-        # => [slot_idx, CHAINING_WORD]
+        eq.STORAGE_SLOT_TYPE_MAP assert.err=ERR_ACCOUNT_STORAGE_SLOT_TYPE_IS_INVALID
+        # => [slot_idx, patch_op, CHAINING_WORD]
 
         exec.commit_map_slot_patch
     end
@@ -472,57 +500,51 @@ proc commit_code_section(chaining_word: eidos::ChainingValue) -> eidos::Chaining
     end
 end
 
-#! Returns the storage delta operation for the native account's storage slots.
-#!
-#! In the absence of storage upgrades, every slot of a new account is considered _created_, and
-#! every slot of an existing account is considered _updated_.
-#!
-#! Inputs:  []
-#! Outputs: [patch_op]
-proc get_storage_slot_patch_op() -> u8
-    # negate the is_new_account flag to get the patch operation
-    # `is_new_account` maps to Create = 0
-    # `!is_new_account` maps to Update = 1
-    exec.memory::is_new_account not
-end
-
 #! Updates the patch or delta chaining word with the value storage slot at the provided index.
 #!
-#! Inputs:  [slot_idx, CHAINING_WORD]
+#! Inputs:  [slot_idx, patch_op, CHAINING_WORD]
 #! Outputs: [CHAINING_WORD]
-proc commit_value_slot_patch(slot_idx: u8, chaining_word: eidos::ChainingValue) -> eidos::ChainingValue
+#!
+#! Where:
+#! - slot_idx is the index of the storage slot.
+#! - patch_op is the patch operation of the storage slot.
+proc commit_value_slot_patch(
+    slot_idx: u8,
+    patch_op: u8,
+    chaining_word: eidos::ChainingValue
+) -> eidos::ChainingValue
     exec.account::get_item_patch
-    # => [INIT_VALUE, CURRENT_VALUE, slot_id_suffix, slot_id_prefix, CHAINING_WORD]
+    # => [INIT_VALUE, CURRENT_VALUE, slot_id_suffix, slot_id_prefix, patch_op, CHAINING_WORD]
 
     exec.word::test_eq
-    # => [has_not_changed, INIT_VALUE, CURRENT_VALUE, slot_id_suffix, slot_id_prefix, CHAINING_WORD]
+    # => [has_not_changed, INIT_VALUE, CURRENT_VALUE, slot_id_suffix, slot_id_prefix, patch_op, CHAINING_WORD]
 
     # do not commit the slot if the operation is Update and the value hasn't changed
     # in particular, this means we commit the patch if the slot was created or removed
-    exec.get_storage_slot_patch_op eq.PATCH_OP_UPDATE and
-    # => [should_not_commit, INIT_VALUE, CURRENT_VALUE, slot_id_suffix, slot_id_prefix, CHAINING_WORD]
+    dup.11 eq.PATCH_OP_UPDATE and
+    # => [should_not_commit, INIT_VALUE, CURRENT_VALUE, slot_id_suffix, slot_id_prefix, patch_op, CHAINING_WORD]
 
     not
-    # => [should_commit, INIT_VALUE, CURRENT_VALUE, slot_id_suffix, slot_id_prefix, CHAINING_WORD]
+    # => [should_commit, INIT_VALUE, CURRENT_VALUE, slot_id_suffix, slot_id_prefix, patch_op, CHAINING_WORD]
 
-    # only include in delta if the slot's value has changed or the account is new
+    # only include in the patch if the slot's value has changed or the slot is not updated
     if.true
         # drop init value
         dropw
-        # => [CURRENT_VALUE, slot_id_suffix, slot_id_prefix, CHAINING_WORD]
+        # => [CURRENT_VALUE, slot_id_suffix, slot_id_prefix, patch_op, CHAINING_WORD]
 
         # build value slot metadata
-        movup.5 movup.5
-        # => [slot_id_suffix, slot_id_prefix, CURRENT_VALUE, CHAINING_WORD]
+        movup.5 movup.5 movup.6
+        # => [patch_op, slot_id_suffix, slot_id_prefix, CURRENT_VALUE, CHAINING_WORD]
 
-        exec.get_storage_slot_patch_op push.DOMAIN_VALUE
+        push.DOMAIN_VALUE
         # => [[domain_value, patch_op, slot_id_suffix, slot_id_prefix], CURRENT_VALUE, CHAINING_WORD]
 
         exec.compress_commitment_body_block
         # => [CHAINING_WORD]
     else
-        # drop init value, current value and slot name
-        dropw dropw drop drop
+        # drop init value, current value, slot ID and patch op
+        dropw dropw drop drop drop
         # => [CHAINING_WORD]
     end
     # => [CHAINING_WORD]
@@ -530,27 +552,32 @@ end
 
 #! Updates the patch or delta chaining word with the map storage slot at the provided index.
 #!
-#! Inputs:  [slot_idx, CHAINING_WORD]
+#! Inputs:  [slot_idx, patch_op, CHAINING_WORD]
 #! Outputs: [CHAINING_WORD]
 #!
-#! Locals:
-#! - 0: slot_id_suffix
-#! - 1: slot_id_prefix
-#! - 2: has_next
-#! - 3: iter
-#! - 4: num_changed_entries
-@locals(5)
-proc commit_map_slot_patch(slot_idx: u8, chaining_word: eidos::ChainingValue) -> eidos::ChainingValue
+#! Where:
+#! - slot_idx is the index of the storage slot.
+#! - patch_op is the patch operation of the storage slot.
+@locals(6)
+proc commit_map_slot_patch(
+    slot_idx: u8,
+    patch_op: u8,
+    chaining_word: eidos::ChainingValue
+) -> eidos::ChainingValue
     # initialize num_changed_entries = 0
     # this is necessary because this procedure can be called multiple times and the second
     # invocation shouldn't reuse the first invocation's value
-    push.0 loc_store.4
+    push.0 loc_store.COMMIT_MAP_SLOT_PATCH_NUM_CHANGED_LOC
+    # => [slot_idx, patch_op, CHAINING_WORD]
+
+    swap loc_store.COMMIT_MAP_SLOT_PATCH_PATCH_OP_LOC
     # => [slot_idx, CHAINING_WORD]
 
     dup exec.account::get_native_slot_id
     # => [slot_id_suffix, slot_id_prefix, slot_idx, CHAINING_WORD]
 
-    loc_store.0 loc_store.1
+    loc_store.COMMIT_MAP_SLOT_PATCH_SLOT_ID_SUFFIX_LOC
+    loc_store.COMMIT_MAP_SLOT_PATCH_SLOT_ID_PREFIX_LOC
     # => [slot_idx, CHAINING_WORD]
 
     exec.memory::get_account_patch_storage_map_ptr
@@ -565,11 +592,11 @@ proc commit_map_slot_patch(slot_idx: u8, chaining_word: eidos::ChainingValue) ->
         # => [KEY, INIT_VALUE, NEW_VALUE, has_next, iter, CHAINING_WORD]
 
         # store has_next
-        movup.12 loc_store.2
+        movup.12 loc_store.COMMIT_MAP_SLOT_PATCH_HAS_NEXT_LOC
         # => [KEY, INIT_VALUE, NEW_VALUE, iter, CHAINING_WORD]
 
         # store iter
-        movup.12 loc_store.3
+        movup.12 loc_store.COMMIT_MAP_SLOT_PATCH_ITER_LOC
         # => [KEY, INIT_VALUE, NEW_VALUE, CHAINING_WORD]
 
         swapw.2
@@ -585,7 +612,9 @@ proc commit_map_slot_patch(slot_idx: u8, chaining_word: eidos::ChainingValue) ->
             # => [KEY, NEW_VALUE, CHAINING_WORD]
 
             # increment number of changed entries in local
-            loc_load.4 add.1 loc_store.4
+            loc_load.COMMIT_MAP_SLOT_PATCH_NUM_CHANGED_LOC
+            add.1
+            loc_store.COMMIT_MAP_SLOT_PATCH_NUM_CHANGED_LOC
             # => [KEY, NEW_VALUE, CHAINING_WORD]
 
             exec.eidos::compress dropw dropw
@@ -598,10 +627,10 @@ proc commit_map_slot_patch(slot_idx: u8, chaining_word: eidos::ChainingValue) ->
         # => [CHAINING_WORD]
 
         # load iter and has_next
-        loc_load.3
+        loc_load.COMMIT_MAP_SLOT_PATCH_ITER_LOC
         # => [iter, CHAINING_WORD]
 
-        loc_load.2
+        loc_load.COMMIT_MAP_SLOT_PATCH_HAS_NEXT_LOC
         # => [has_next, iter, CHAINING_WORD]
     end
 
@@ -609,13 +638,13 @@ proc commit_map_slot_patch(slot_idx: u8, chaining_word: eidos::ChainingValue) ->
     drop
     # => [CHAINING_WORD]
 
-    loc_load.4 eq.0
+    loc_load.COMMIT_MAP_SLOT_PATCH_NUM_CHANGED_LOC eq.0
     # => [is_num_changed_entries_zero, CHAINING_WORD]
 
     # omit the map slot trailer if the operation is Update and the number of changed entries is
     # zero
     # in particular, this means we commit the trailer if the slot was created or removed
-    exec.get_storage_slot_patch_op eq.PATCH_OP_UPDATE and
+    loc_load.COMMIT_MAP_SLOT_PATCH_PATCH_OP_LOC eq.PATCH_OP_UPDATE and
     # => [should_not_commit, CHAINING_WORD]
 
     not
@@ -623,15 +652,18 @@ proc commit_map_slot_patch(slot_idx: u8, chaining_word: eidos::ChainingValue) ->
 
     if.true
         # account for the changed entries and the map trailer together
-        loc_load.4 add.1 exec.consume_commitment_body_blocks
+        loc_load.COMMIT_MAP_SLOT_PATCH_NUM_CHANGED_LOC add.1 exec.consume_commitment_body_blocks
         # => [CHAINING_WORD]
 
         # build the high block word holding the number of changed entries
-        push.0.0.0 loc_load.4
+        push.0.0.0 loc_load.COMMIT_MAP_SLOT_PATCH_NUM_CHANGED_LOC
         # => [[num_changed_entries, 0, 0, 0], CHAINING_WORD]
 
         # build the map slot metadata as the low block word
-        loc_load.1 loc_load.0 exec.get_storage_slot_patch_op push.DOMAIN_MAP
+        loc_load.COMMIT_MAP_SLOT_PATCH_SLOT_ID_PREFIX_LOC
+        loc_load.COMMIT_MAP_SLOT_PATCH_SLOT_ID_SUFFIX_LOC
+        loc_load.COMMIT_MAP_SLOT_PATCH_PATCH_OP_LOC
+        push.DOMAIN_MAP
         # => [[domain_map, patch_op, slot_id_suffix, slot_id_prefix], [num_changed_entries, 0, 0, 0], CHAINING_WORD]
 
         exec.eidos::compress dropw dropw
