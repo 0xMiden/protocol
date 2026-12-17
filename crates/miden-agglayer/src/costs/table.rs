@@ -2,20 +2,20 @@
 // Values are maxima across the benchmarked paths; see `miden_standards::note::costs` for the
 // caveats on what they do and do not cover.
 
-/// Cycles of consuming a CLAIM note: L1 origin 60246, L2 origin 69800 (maximum).
-pub const CLAIM_CONSUMPTION_CYCLES: u32 = 69800;
+/// Cycles of consuming a CLAIM note: L1 origin 60260, L2 origin 69814 (maximum).
+pub const CLAIM_CONSUMPTION_CYCLES: u32 = 69814;
 
-/// Cycles of consuming a B2AGG note: empty frontier 159326 (maximum), 2^31-1 leaves 94061.
-pub const B2AGG_CONSUMPTION_CYCLES: u32 = 159326;
+/// Cycles of consuming a B2AGG note: empty frontier 159340 (maximum), 2^31-1 leaves 94075.
+pub const B2AGG_CONSUMPTION_CYCLES: u32 = 159340;
 
 /// Cycles of consuming a CONFIG_AGG_BRIDGE note (single benchmarked path).
-pub const CONFIG_AGG_BRIDGE_CONSUMPTION_CYCLES: u32 = 38799;
+pub const CONFIG_AGG_BRIDGE_CONSUMPTION_CYCLES: u32 = 38813;
 
 /// Cycles of consuming a DEREGISTER_AGG_FAUCET note (single benchmarked path).
-pub const DEREGISTER_AGG_FAUCET_CONSUMPTION_CYCLES: u32 = 37626;
+pub const DEREGISTER_AGG_FAUCET_CONSUMPTION_CYCLES: u32 = 37640;
 
 /// Cycles of consuming an UPDATE_GER note (single benchmarked path).
-pub const UPDATE_GER_CONSUMPTION_CYCLES: u32 = 28704;
+pub const UPDATE_GER_CONSUMPTION_CYCLES: u32 = 28718;
 
 /// Cycles of consuming a REMOVE_GER note (single benchmarked path).
-pub const REMOVE_GER_CONSUMPTION_CYCLES: u32 = 29822;
+pub const REMOVE_GER_CONSUMPTION_CYCLES: u32 = 29836;
