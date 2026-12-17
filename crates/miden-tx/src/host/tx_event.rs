@@ -139,9 +139,8 @@ pub(crate) enum TransactionEvent {
     },
 
     AccountBeforeCodeUpgrade {
-        /// The commitment to the new code.
-        new_code_commitment: Word,
-        /// The code upgrade read from the advice map.
+        /// The code upgrade read from the advice map under the commitment the kernel initializes,
+        /// which the kernel asserts to match the upgrade.
         code_upgrade: AccountCodeUpgrade,
     },
 
@@ -450,26 +449,23 @@ impl TransactionEvent {
             },
 
             TransactionEventId::AccountBeforeCodeUpgrade => {
-                // Expected stack state: [event, NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
-                let new_code_commitment = process.get_stack_word(1);
+                // Expected stack state: [event, CODE_UPGRADES_COMMITMENT,
+                // STORAGE_UPGRADE_COMMITMENT]
+                let code_upgrades_commitment = process.get_stack_word(1);
 
-                let upgrade_key = AccountCodeUpgrade::advice_map_key(new_code_commitment);
                 let upgrade_data =
-                    process.advice_provider().get_mapped_values(&upgrade_key).ok_or(
-                        TransactionKernelError::AccountCodeUpgradeMissing(new_code_commitment),
+                    process.advice_provider().get_mapped_values(&code_upgrades_commitment).ok_or(
+                        TransactionKernelError::AccountCodeUpgradeMissing(code_upgrades_commitment),
                     )?;
                 let code_upgrade =
                     AccountCodeUpgrade::try_from_elements(upgrade_data).map_err(|source| {
                         TransactionKernelError::AccountCodeUpgradeInvalid {
-                            new_code_commitment,
+                            code_upgrades_commitment,
                             source,
                         }
                     })?;
 
-                Some(TransactionEvent::AccountBeforeCodeUpgrade {
-                    new_code_commitment,
-                    code_upgrade,
-                })
+                Some(TransactionEvent::AccountBeforeCodeUpgrade { code_upgrade })
             },
 
             TransactionEventId::NoteBeforeCreated => {
