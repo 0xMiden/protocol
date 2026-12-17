@@ -141,7 +141,7 @@ impl TransactionHeader {
     // PUBLIC ACCESSORS
     // --------------------------------------------------------------------------------------------
 
-    /// Returns the commitment to public or private transaction logs.
+    /// Returns the commitment to the transaction logs.
     pub fn logs_commitment(&self) -> Word {
         self.logs_commitment
     }
@@ -208,7 +208,7 @@ impl From<&ProvenTransaction> for TransactionHeader {
             tx.account_update().final_state_commitment(),
             tx.input_notes().clone(),
             tx.output_notes().iter().map(|note| *note.header()).collect(),
-            tx.log_details().commitment(),
+            tx.logs().commitment(),
             tx.code_patch().commitment(),
         )
     }

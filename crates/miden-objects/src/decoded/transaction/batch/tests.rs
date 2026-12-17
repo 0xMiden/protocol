@@ -20,9 +20,9 @@ use miden_protocol::transaction::{
     OutputNote,
     PartialBlockchain,
     ProvenTransaction,
-    PublicTransactionLogs,
     TransactionCodePatch,
-    TransactionLogDetails,
+    TransactionLogError,
+    TransactionLogs,
     TxAccountUpdate,
 };
 use prost::Message;
@@ -59,7 +59,7 @@ fn proposal() -> ProposedBatch {
         header.commitment(),
         header.block_num() + 1,
         dummy_execution_proof(),
-        TransactionLogDetails::Private(Word::empty()),
+        TransactionLogs::default(),
         TransactionCodePatch::mock(),
     )
     .unwrap();
@@ -71,7 +71,7 @@ fn proposal() -> ProposedBatch {
 fn proven(proposal: &ProposedBatch) -> ProvenBatch {
     {
         let embedded_headers = proposal.transaction_headers();
-        let embedded_logs = PublicTransactionLogs::from_batch(proposal).unwrap();
+        let embedded_logs = proposal.transaction_logs().clone();
         ProvenBatch::new(
             proposal.reference_block_header().commitment(),
             proposal.reference_block_header().block_num(),
@@ -147,13 +147,21 @@ fn proven_batch_rejects_changed_proposal_fields() {
 }
 
 #[test]
-fn embedded_logs_roundtrip_requires_present_empty_collection() {
+fn embedded_logs_roundtrip_requires_logs_of_each_transaction() {
     let proposal = proposal();
     let batch = proven(&proposal);
     let mut wire: proto::transaction::ProvenBatch = (&batch).into();
-    assert!(wire.public_logs.as_ref().unwrap().entries.is_empty());
+    // A transaction without logs still has an entry, including one against a private account.
+    assert_eq!(wire.transaction_logs.len(), 1);
+    assert!(wire.transaction_logs[0].logs.is_empty());
     assert_eq!(wire.clone().decode_and_build_unchecked().unwrap(), batch);
-    wire.public_logs = None;
-    let error = wire.decode_fields().unwrap_err();
-    assert!(alloc::format!("{error}").contains("public_logs"), "{error}");
+    wire.transaction_logs.clear();
+    let error = wire.decode_and_build_unchecked().unwrap_err();
+    assert!(
+        matches!(
+            error_source::<TransactionLogError>(&error),
+            Some(TransactionLogError::TransactionCountMismatch)
+        ),
+        "{error}"
+    );
 }

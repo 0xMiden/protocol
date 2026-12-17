@@ -2,7 +2,7 @@ use alloc::vec::Vec;
 
 use miden_core::deferred::PrecompileWitness;
 
-use super::{InputNote, ToInputNoteCommitments, TransactionLogDetails};
+use super::{InputNote, ToInputNoteCommitments, TransactionLogs};
 use crate::Word;
 use crate::account::{AccountUpdateDetails, validate_new_public_account};
 use crate::block::BlockNumber;
@@ -57,7 +57,9 @@ pub struct ProvenTransaction {
 
     /// A STARK proof that attests to the correct execution of the transaction.
     proof: ExecutionProof,
-    log_details: TransactionLogDetails,
+
+    /// The complete logs emitted by the transaction.
+    logs: TransactionLogs,
 
     /// The procedures the transaction adds to the code tree and the procedures it depends on.
     code_patch: TransactionCodePatch,
@@ -79,7 +81,6 @@ impl ProvenTransaction {
     ///   [`MAX_OUTPUT_NOTES_PER_TX`](crate::constants::MAX_OUTPUT_NOTES_PER_TX).
     /// - The vector of output notes contains duplicates.
     /// - The set of input and output notes contains the same note.
-    /// - Log visibility does not match the native account.
     /// - The transaction is empty, which is the case if the account state is unchanged and the
     ///   number of input notes is zero.
     /// - The commitment computed on the actual account delta contained in [`TxAccountUpdate`] does
@@ -93,7 +94,7 @@ impl ProvenTransaction {
         ref_block_commitment: Word,
         expiration_block_num: BlockNumber,
         proof: ExecutionProof,
-        log_details: TransactionLogDetails,
+        logs: TransactionLogs,
         code_patch: TransactionCodePatch,
     ) -> Result<Self, ProvenTransactionError> {
         let input_notes: Vec<InputNoteCommitment> =
@@ -113,7 +114,7 @@ impl ProvenTransaction {
             ref_block_commitment,
             expiration_block_num,
             proof,
-            log_details,
+            logs,
             code_patch,
         )
     }
@@ -121,10 +122,10 @@ impl ProvenTransaction {
     // PUBLIC ACCESSORS
     // --------------------------------------------------------------------------------------------
 
-    /// Returns complete public transaction logs or the private transaction logs commitment
-    /// included in the transaction proof.
-    pub fn log_details(&self) -> &TransactionLogDetails {
-        &self.log_details
+    /// Returns the complete logs emitted by the transaction, whose commitment is bound by the
+    /// transaction proof.
+    pub fn logs(&self) -> &TransactionLogs {
+        &self.logs
     }
 
     /// Returns unique identifier of this transaction.
@@ -212,7 +213,6 @@ impl ProvenTransaction {
     /// # Errors
     ///
     /// Returns an error if:
-    /// - Log visibility does not match the native account.
     /// - The transaction is empty (account state unchanged and no input notes).
     /// - The same note ID appears as both an unauthenticated input and an output (circular
     ///   dependency, see <https://github.com/0xMiden/protocol/issues/2796>).
@@ -227,13 +227,9 @@ impl ProvenTransaction {
         ref_block_commitment: Word,
         expiration_block_num: BlockNumber,
         proof: ExecutionProof,
-        log_details: TransactionLogDetails,
+        logs: TransactionLogs,
         code_patch: TransactionCodePatch,
     ) -> Result<Self, ProvenTransactionError> {
-        log_details
-            .validate_visibility(account_update.account_id())
-            .map_err(ProvenTransactionError::LogVisibilityMismatch)?;
-
         // Check that either the account state was changed or at least one note was consumed,
         // otherwise this transaction is considered empty.
         if account_update.initial_state_commitment() == account_update.final_state_commitment()
@@ -257,11 +253,11 @@ impl ProvenTransaction {
             account_update.final_state_commitment(),
             input_notes.commitment(),
             output_notes.commitment(),
-            log_details.commitment(),
+            logs.commitment(),
             code_patch.commitment(),
         );
         Ok(Self {
-            log_details,
+            logs,
             id,
             account_update,
             input_notes,
@@ -489,7 +485,7 @@ mod tests {
     use assert_matches::assert_matches;
     use rand::random;
 
-    use super::{InputNoteCommitment, OutputNote, ProvenTransaction, TransactionLogDetails};
+    use super::{InputNoteCommitment, OutputNote, ProvenTransaction, TransactionLogs};
     use crate::account::{
         Account,
         AccountCodePatch,
@@ -689,7 +685,7 @@ mod tests {
             Word::from([9_u32, 10, 11, 12]),
             BlockNumber::from(2),
             crate::testing::dummy_execution_proof(),
-            TransactionLogDetails::Private(Word::empty()),
+            TransactionLogs::default(),
             TransactionCodePatch::default(),
         )
         .unwrap_err();

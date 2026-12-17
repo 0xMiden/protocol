@@ -26,7 +26,6 @@ use miden_protocol::transaction::{
     ProvenTransaction,
     TransactionEffects,
     TransactionLog,
-    TransactionLogDetails,
     TransactionLogs,
     TransactionSummary,
     TransactionSummaryUserParams,
@@ -357,27 +356,16 @@ async fn transaction_proofs_bind_logs(#[case] account_type: AccountType) -> anyh
     assert_eq!(log.content(), content);
 
     let executed_id = executed.id();
+    let executed_logs = executed.logs().clone();
     let proven = LocalTransactionProver::default().prove(provable)?;
     assert_eq!(proven.id(), executed_id);
     let verifier = TransactionVerifier::new(MIN_PROOF_SECURITY_LEVEL);
     assert!(verifier.verify(&proven)?.is_complete());
-    assert_eq!(
-        matches!(proven.log_details(), TransactionLogDetails::Public(_)),
-        account_type.is_public()
-    );
-    let log_details = match proven.log_details() {
-        TransactionLogDetails::Public(logs) => {
-            let mut entries = logs.clone().into_vec();
-            let log = &entries[0];
-            entries[0] = TransactionLog::new(log.emitter(), log.topic(), vec![Word::empty()])?;
-            TransactionLogDetails::Public(TransactionLogs::new(entries)?)
-        },
-        TransactionLogDetails::Private(commitment) => {
-            let mut commitment = *commitment;
-            commitment[0] += Felt::ONE;
-            TransactionLogDetails::Private(commitment)
-        },
-    };
+    // The complete logs are submitted regardless of the account type.
+    assert_eq!(proven.logs(), &executed_logs);
+    let mut entries = executed_logs.into_vec();
+    let log = &entries[0];
+    entries[0] = TransactionLog::new(log.emitter(), log.topic(), vec![Word::empty()])?;
     let tampered = ProvenTransaction::new(
         proven.account_update().clone(),
         proven.input_notes().iter().cloned(),
@@ -386,7 +374,7 @@ async fn transaction_proofs_bind_logs(#[case] account_type: AccountType) -> anyh
         proven.ref_block_commitment(),
         proven.expiration_block_num(),
         proven.proof().clone(),
-        log_details,
+        TransactionLogs::new(entries)?,
         proven.code_patch().clone(),
     )?;
     assert!(matches!(
@@ -400,7 +388,7 @@ async fn transaction_proofs_bind_logs(#[case] account_type: AccountType) -> anyh
 #[case::public_native_private_emitter(AccountType::Public, AccountType::Private)]
 #[case::private_native_public_emitter(AccountType::Private, AccountType::Public)]
 #[tokio::test]
-async fn foreign_logs_use_the_emitter_and_native_visibility(
+async fn foreign_logs_use_the_emitter(
     #[case] native_type: AccountType,
     #[case] foreign_type: AccountType,
 ) -> anyhow::Result<()> {

@@ -6,7 +6,6 @@ use miden_protocol::transaction::{
     ProvenTransaction,
     RawOutputNote,
     TransactionEffects,
-    TransactionLogDetails,
     TransactionWitness,
     TxAccountUpdate,
 };
@@ -169,7 +168,7 @@ fn build_proven_transaction(
         ref_block_commitment,
         expiration_block_num,
         proof,
-        TransactionLogDetails::new(account_id, logs),
+        logs,
         code_patch,
     )
     .map_err(TransactionProverError::ProvenTransactionBuildFailed)
