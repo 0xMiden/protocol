@@ -6,13 +6,15 @@ use miden::core::word
 use miden::batch_kernel::memory
 use {
     INPUT_NOTES_PTR,
-    MAX_NOTES_PER_BATCH,
+    MAX_INPUT_NOTES_PER_BATCH,
+    MAX_OUTPUT_NOTES_PER_BATCH,
     MAX_TRANSACTIONS_PER_BATCH,
     NOTE_ENTRY_FELT_LEN,
     NOTE_ENTRY_NUM_WORDS,
     OUTPUT_NOTES_PTR,
     TX_HEADER_FELT_LEN,
     TX_HEADER_NUM_WORDS,
+    TX_TUPLE_FELT_LEN,
     TX_TUPLE_NUM_WORDS,
     TX_TUPLES_PTR,
     WORD_NUM_ELEMENTS,
@@ -34,6 +36,9 @@ const ERR_BATCH_TOO_MANY_TRANSACTIONS =
 
 const ERR_BATCH_NO_TRANSACTIONS = "the batch contains no transactions"
 
+const ERR_BATCH_TX_LIST_INVALID_LENGTH =
+    "the batch transaction list length is not a multiple of the transaction entry length"
+
 const ERR_BATCH_TX_HEADER_INVALID_LENGTH =
     "a transaction header does not have the expected length"
 
@@ -53,6 +58,9 @@ const ERR_BATCH_NOTE_LIST_RANGE_NOT_ALIGNED =
 const ERR_BATCH_NOTE_LIST_TOO_LONG =
     "a batch note list contains more entries than the maximum allowed"
 
+const ERR_BATCH_NOTE_LIST_INVALID_LENGTH =
+    "a batch note list length is not a multiple of the note entry length"
+
 # SORTED NOTE LIST LOADING
 # =================================================================================================
 
@@ -61,40 +69,48 @@ const ERR_BATCH_NOTE_LIST_TOO_LONG =
 #! established later by binding every entry to a verified per-transaction note.
 #!
 #! Inputs:
-#!   Operand stack: [KEY, write_ptr]
+#!   Operand stack: [KEY, write_ptr, max_num_notes]
 #!   Advice map:
 #!     KEY |-> [[KEY_0, VALUE_0], ..., [KEY_n, VALUE_n]]
 #! Outputs:
 #!   Operand stack: [num_notes]
 #!
+#! Where:
+#! - max_num_notes is the number of entries the memory region at `write_ptr` can hold.
+#!
 #! Panics if:
 #! - the advice-supplied list length is not a multiple of `NOTE_ENTRY_FELT_LEN`.
-#! - the list contains more entries than the maximum allowed.
-proc load_note_list(key: word, write_ptr: ptr<sorted_array::Entry>) -> u32
+#! - the list contains more than `max_num_notes` entries.
+proc load_note_list(
+    key: word,
+    write_ptr: ptr<sorted_array::Entry>,
+    max_num_notes: u32
+) -> u32
     adv.push_mapvaln
-    # OS => [KEY, write_ptr]
+    # OS => [KEY, write_ptr, max_num_notes]
     # AS => [len_felts, [note_list_entries]]
 
     dropw
-    # OS => [write_ptr]
+    # OS => [write_ptr, max_num_notes]
 
     adv_push
-    # OS => [len_felts, write_ptr]
+    # OS => [len_felts, write_ptr, max_num_notes]
     # AS => [[note_list_entries]]
 
-    div.WORD_NUM_ELEMENTS
-    # => [num_words, write_ptr]
+    u32assert.err=ERR_BATCH_NOTE_LIST_TOO_LONG
+    u32divmod.NOTE_ENTRY_FELT_LEN
+    # => [remainder, num_notes, write_ptr, max_num_notes]
 
-    dup div.NOTE_ENTRY_NUM_WORDS
-    # => [num_notes, num_words, write_ptr]
+    assertz.err=ERR_BATCH_NOTE_LIST_INVALID_LENGTH
+    # => [num_notes, write_ptr, max_num_notes]
 
-    # Both divisions are field divisions rather than integer divisions, so a length that is not a
-    # multiple of 8 felts does not truncate: dividing an odd felt by 2 yields (x + p) / 2, which is
-    # around 2^63. Any such length therefore lands far outside the u32 range and is rejected by the
-    # assertion below rather than silently reinterpreted as a smaller count.
-    dup u32assert.err=ERR_BATCH_NOTE_LIST_TOO_LONG
-    u32lte.MAX_NOTES_PER_BATCH assert.err=ERR_BATCH_NOTE_LIST_TOO_LONG
-    movdn.2
+    dup movup.3 u32lte assert.err=ERR_BATCH_NOTE_LIST_TOO_LONG
+    # => [num_notes, write_ptr]
+
+    dup mul.NOTE_ENTRY_NUM_WORDS
+    # => [num_words, num_notes, write_ptr]
+
+    movup.2 swap
     # => [num_words, write_ptr, num_notes]
 
     exec.mem::pipe_words_to_memory
@@ -163,9 +179,10 @@ end
 #! - [`load_note_list`] fails to verify.
 #! - the list is not strictly sorted (see [`assert_list_strictly_sorted`]).
 proc prepare_input_note_list()
+    push.MAX_INPUT_NOTES_PER_BATCH
     push.INPUT_NOTES_PTR
     push.INPUT_NOTE_LIST_KEY
-    # => [KEY, input_notes_ptr]
+    # => [KEY, input_notes_ptr, max_num_input_notes]
 
     exec.load_note_list
     # => [num_input_notes]
@@ -180,6 +197,7 @@ proc prepare_input_note_list()
     # => [input_notes_ptr, input_notes_end_ptr]
 
     drop drop
+    # => []
 end
 
 #! Loads and verifies the note-id-sorted output-note list into [`memory::OUTPUT_NOTES_PTR`].
@@ -191,9 +209,10 @@ end
 #! - [`load_note_list`] fails to verify.
 #! - the list is not strictly sorted (see [`assert_list_strictly_sorted`]).
 proc prepare_output_note_list()
+    push.MAX_OUTPUT_NOTES_PER_BATCH
     push.OUTPUT_NOTES_PTR
     push.OUTPUT_NOTE_LIST_KEY
-    # => [KEY, output_notes_ptr]
+    # => [KEY, output_notes_ptr, max_num_output_notes]
 
     exec.load_note_list
     # => [num_output_notes]
@@ -208,6 +227,7 @@ proc prepare_output_note_list()
     # => [output_notes_ptr, output_notes_end_ptr]
 
     drop drop
+    # => []
 end
 
 # PROLOGUE
@@ -241,6 +261,7 @@ end
 #!   Operand stack: []
 #!
 #! Panics if:
+#! - the `(tx_id, account_id)` tuple list length is not a multiple of `TX_TUPLE_FELT_LEN`.
 #! - the number of transactions is zero or exceeds the maximum allowed.
 #! - the `(tx_id, account_id)` tuple list piped from the advice map does not hash to `BATCH_ID`.
 #! - a transaction's header is not `TX_HEADER_FELT_LEN` felts long.
@@ -260,18 +281,24 @@ pub proc prepare_batch(batch_id: BatchId)
     # OS => [BATCH_ID]
     # AS => [tx_tuples_len, [TX_TUPLES]]
 
-    adv_push div.WORD_NUM_ELEMENTS
-    # OS => [num_words, BATCH_ID]
+    adv_push
+    # OS => [tx_tuples_len, BATCH_ID]
     # AS => [[TX_TUPLES]]
 
-    # num_transactions = num_words / 2 (each tx contributes 2 words: tx_id + account_id_pair).
-    dup div.TX_TUPLE_NUM_WORDS
-    # => [num_transactions, num_words, BATCH_ID]
+    # Each transaction contributes one (tx_id, account_id) tuple.
+    u32assert.err=ERR_BATCH_TOO_MANY_TRANSACTIONS
+    u32divmod.TX_TUPLE_FELT_LEN
+    # => [remainder, num_transactions, BATCH_ID]
 
-    dup u32assert.err=ERR_BATCH_TOO_MANY_TRANSACTIONS
-    u32lte.MAX_TRANSACTIONS_PER_BATCH assert.err=ERR_BATCH_TOO_MANY_TRANSACTIONS
+    assertz.err=ERR_BATCH_TX_LIST_INVALID_LENGTH
+    # => [num_transactions, BATCH_ID]
+
+    dup u32lte.MAX_TRANSACTIONS_PER_BATCH assert.err=ERR_BATCH_TOO_MANY_TRANSACTIONS
     dup neq.0 assert.err=ERR_BATCH_NO_TRANSACTIONS
-    exec.memory::set_num_transactions
+    dup exec.memory::set_num_transactions
+    # => [num_transactions, BATCH_ID]
+
+    mul.TX_TUPLE_NUM_WORDS
     # => [num_words, BATCH_ID]
 
     push.TX_TUPLES_PTR swap
@@ -282,6 +309,7 @@ pub proc prepare_batch(batch_id: BatchId)
     # => [end_ptr]
 
     drop
+    # => []
 
     # Layer 2: for each transaction, pipe + verify its header.
     # ---------------------------------------------------------------------------------------------
@@ -318,12 +346,15 @@ pub proc prepare_batch(batch_id: BatchId)
         # => [end_ptr, tx_index]
 
         drop
+        # => [tx_index]
 
         dup neq.0
         # => [should_loop, tx_index]
     end
+    # => [tx_index]
 
     drop
+    # => []
 
     # Note lists: load the sorted note lists and assert each is strictly sorted by its key.
     # ---------------------------------------------------------------------------------------------

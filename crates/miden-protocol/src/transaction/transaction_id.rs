@@ -1,10 +1,12 @@
+use alloc::vec::Vec;
 use core::fmt::{Debug, Display};
 
 use miden_crypto_derive::WordWrapper;
 
-use super::{ExecutedTransaction, Felt, Hasher, ProvenTransaction, Word};
+use super::{ExecutedTransaction, Felt, ProvenTransaction, Word};
+use crate::WORD_SIZE;
+use crate::crypto::SequentialCommit;
 use crate::transaction::TransactionCodePatchCommitment;
-use crate::{WORD_SIZE, ZERO};
 
 // TRANSACTION COMMITMENTS
 // ================================================================================================
@@ -21,8 +23,8 @@ pub struct TransactionCommitments {
 }
 
 impl TransactionCommitments {
-    /// Length of the felt sequence returned by [`Self::elements`].
-    pub const ELEMENTS_LEN: usize = 6 * WORD_SIZE;
+    /// The number of field elements returned by [`SequentialCommit::to_elements`].
+    pub const NUM_ELEMENTS: usize = 6 * WORD_SIZE;
 
     /// Returns a new [`TransactionCommitments`] from the six commitment words.
     pub fn new(
@@ -41,25 +43,6 @@ impl TransactionCommitments {
             logs_commitment,
             code_patch_commitment,
         }
-    }
-
-    /// Returns the transaction commitments as a felt sequence.
-    ///
-    /// The layout is:
-    ///   `[INIT[4], FINAL[4], INPUT_NOTES_COMMITMENT[4], OUTPUT_NOTES_COMMITMENT[4],
-    ///   LOGS_COMMITMENT[4], CODE_PATCH_COMMITMENT[4]]`
-    ///
-    /// The batch kernel pipes this same felt sequence from the advice provider to memory and
-    /// asserts the resulting hash matches a previously-verified `tx_id`.
-    pub fn elements(&self) -> [Felt; Self::ELEMENTS_LEN] {
-        let mut elements = [ZERO; Self::ELEMENTS_LEN];
-        elements[..4].copy_from_slice(self.init_account_commitment.as_elements());
-        elements[4..8].copy_from_slice(self.final_account_commitment.as_elements());
-        elements[8..12].copy_from_slice(self.input_notes_commitment.as_elements());
-        elements[12..16].copy_from_slice(self.output_notes_commitment.as_elements());
-        elements[16..20].copy_from_slice(self.logs_commitment.as_elements());
-        elements[20..24].copy_from_slice(self.code_patch_commitment.as_elements());
-        elements
     }
 
     /// Returns the initial account commitment.
@@ -90,6 +73,26 @@ impl TransactionCommitments {
     /// Returns the code patch commitment.
     pub fn code_patch_commitment(&self) -> TransactionCodePatchCommitment {
         self.code_patch_commitment
+    }
+}
+
+impl SequentialCommit for TransactionCommitments {
+    type Commitment = Word;
+
+    /// Returns the transaction commitments as field elements, laid out as:
+    ///
+    /// `[INIT_ACCOUNT_COMMITMENT, FINAL_ACCOUNT_COMMITMENT, INPUT_NOTES_COMMITMENT,
+    /// OUTPUT_NOTES_COMMITMENT, LOGS_COMMITMENT, CODE_PATCH_COMMITMENT]`
+    fn to_elements(&self) -> Vec<Felt> {
+        [
+            self.init_account_commitment.as_elements(),
+            self.final_account_commitment.as_elements(),
+            self.input_notes_commitment.as_elements(),
+            self.output_notes_commitment.as_elements(),
+            self.logs_commitment.as_elements(),
+            self.code_patch_commitment.as_elements(),
+        ]
+        .concat()
     }
 }
 
@@ -144,7 +147,7 @@ pub struct TransactionId(Word);
 impl TransactionId {
     /// Returns a new [TransactionId] from the given [`TransactionCommitments`].
     pub fn new(commitments: TransactionCommitments) -> Self {
-        Self(Hasher::hash_elements(&commitments.elements()))
+        Self(commitments.to_commitment())
     }
 }
 

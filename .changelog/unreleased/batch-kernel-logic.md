@@ -1,1 +1,1 @@
-[BREAKING] Implemented partial batch kernel verification to check the transaction list against `BATCH_ID` and compute `INPUT_NOTES_COMMITMENT`.
+[BREAKING] Implemented partial batch kernel verification to check the transaction list against `BATCH_ID` and compute `INPUT_NOTES_COMMITMENT`, and made `ProposedBatch` count notes created and consumed within the batch towards its note limits and cap the number of transactions.

@@ -18,15 +18,13 @@ fn batch_verifier_accepts_freshly_proven_batch() -> anyhow::Result<()> {
     let executed = BatchExecutor::new().execute(batch).context("batch execution failed")?;
     let proven = LocalBatchProver::default().prove(executed).context("batch proving failed")?;
 
-    // A zero minimum always passes; `verify` returns the proof's actual security level.
-    let security_level = BatchVerifier::new(0)
-        .verify(&proven)
-        .context("verifying the proven batch should succeed")?;
+    let security_level = proven.proof_security_level();
 
     // The minimum check is inclusive.
-    BatchVerifier::new(security_level)
+    let verified_security_level = BatchVerifier::new(security_level)
         .verify(&proven)
         .context("requiring exactly the provided security level should succeed")?;
+    assert_eq!(verified_security_level, security_level);
 
     // Requiring even one more bit than the proof provides must fail.
     let err = BatchVerifier::new(security_level + 1).verify(&proven).unwrap_err();

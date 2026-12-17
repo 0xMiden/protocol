@@ -50,9 +50,6 @@ impl BatchExecutor {
     /// # Errors
     ///
     /// Returns an error if:
-    /// - the batch contains more transactions than the kernel supports, or a feature the kernel
-    ///   does not yet support (an input note authenticated within the batch, or a pre-erasure note
-    ///   union exceeding the kernel's fixed-size regions);
     /// - the batch kernel program fails to execute or defers precompile work of its own;
     /// - the kernel output stack fails to parse;
     /// - the kernel outputs do not match the outputs expected for the proposed batch.
@@ -87,8 +84,6 @@ impl BatchExecutor {
         proposed_batch: ProposedBatch,
         advice_inputs: AdviceInputs,
     ) -> Result<ProvableBatch, ProvenBatchError> {
-        BatchKernel::ensure_supported(&proposed_batch)?;
-
         let precompile_witnesses = Self::collect_precompile_witnesses(&proposed_batch);
 
         let (stack_inputs, mut batch_advice_inputs) = BatchKernel::prepare_inputs(&proposed_batch);
