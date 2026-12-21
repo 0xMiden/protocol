@@ -64,9 +64,8 @@ skip-tree = [
   # Allow spin v0.9.x - legacy version used by some dependencies
   { name = "spin", version = "=0.9.*" },
   # Allow duplicate windows-sys - legacy version used by some dependencies
-  { name = "windows-sys", version = "=0.61.2" },
   { name = "windows-sys", version = "=0.101.0" },
-
+  { name = "windows-sys", version = "=0.61.2" },
 ]
 wildcards = "allow"
 
