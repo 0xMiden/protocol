@@ -2247,7 +2247,7 @@ dependencies = [
 
 [[package]]
 name = "miden-agglayer"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 dependencies = [
  "alloy-sol-types",
  "fs-err",
@@ -2360,7 +2360,7 @@ dependencies = [
 
 [[package]]
 name = "miden-block-prover"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 dependencies = [
  "miden-processor",
  "miden-protocol",
@@ -2551,7 +2551,7 @@ dependencies = [
 
 [[package]]
 name = "miden-objects"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 dependencies = [
  "anyhow",
  "assert_matches",
@@ -2660,7 +2660,7 @@ dependencies = [
 
 [[package]]
 name = "miden-protobuf"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 dependencies = [
  "miden-protobuf-derive",
  "proc-macro-crate",
@@ -2672,7 +2672,7 @@ dependencies = [
 
 [[package]]
 name = "miden-protobuf-derive"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 dependencies = [
  "heck",
  "proc-macro-crate",
@@ -2683,7 +2683,7 @@ dependencies = [
 
 [[package]]
 name = "miden-protocol"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 dependencies = [
  "anyhow",
  "assert_matches",
@@ -2720,7 +2720,7 @@ dependencies = [
 
 [[package]]
 name = "miden-protocol-build-utils"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 dependencies = [
  "fs-err",
  "miden-assembly",
@@ -2772,7 +2772,7 @@ dependencies = [
 
 [[package]]
 name = "miden-standards"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 dependencies = [
  "anyhow",
  "assert_matches",
@@ -2817,7 +2817,7 @@ dependencies = [
 
 [[package]]
 name = "miden-testing"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 dependencies = [
  "alloy-sol-types",
  "anyhow",
@@ -2851,7 +2851,7 @@ dependencies = [
 
 [[package]]
 name = "miden-tx"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 dependencies = [
  "anyhow",
  "bon",
@@ -2868,7 +2868,7 @@ dependencies = [
 
 [[package]]
 name = "miden-tx-batch"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 dependencies = [
  "miden-processor",
  "miden-protocol",
@@ -2879,7 +2879,7 @@ dependencies = [
 
 [[package]]
 name = "miden-usdcx"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 dependencies = [
  "anyhow",
  "assert_matches",
