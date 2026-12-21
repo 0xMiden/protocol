@@ -123,14 +123,17 @@ const ERR_ACCOUNT_UPGRADE_NOT_ALLOWED_FOR_NEW_ACCOUNT = "a new account cannot be
 
 const ERR_ACCOUNT_UPGRADE_ALREADY_PENDING = "an account upgrade is already pending"
 
-const ERR_ACCOUNT_UPGRADE_STORAGE_UPGRADE_HEADER_PADDING_NOT_ZERO =
-    "padding of the account storage upgrade header must be zero"
-
 const ERR_ACCOUNT_UPGRADE_STORAGE_UPGRADE_IS_EMPTY =
     "account storage upgrade must create at least one storage slot"
 
 const ERR_ACCOUNT_UPGRADE_STORAGE_UPGRADE_COMMITMENT_MISMATCH =
     "account storage upgrade does not match the storage upgrade commitment"
+
+const ERR_ACCOUNT_UPGRADE_CREATED_SLOTS_COMMITMENT_MISMATCH =
+    "created storage slots of the account storage upgrade do not match the created slots commitment"
+
+const ERR_ACCOUNT_UPGRADE_CREATED_SLOTS_LENGTH_NOT_MULTIPLE_OF_SLOT_SIZE =
+    "length of the created storage slots must be a multiple of the storage slot size"
 
 const ERR_ACCOUNT_UPGRADE_STORAGE_SLOT_REMOVAL_UNSUPPORTED =
     "removing a storage slot in an account upgrade is not supported"
@@ -992,7 +995,8 @@ end
 #!   Operand stack: [NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
 #!   Advice map: {
 #!     NEW_CODE_COMMITMENT: [[ACCOUNT_PROCEDURE_DATA]],
-#!     STORAGE_UPGRADE_COMMITMENT: [STORAGE_UPGRADE],
+#!     STORAGE_UPGRADE_COMMITMENT: [CREATED_SLOTS_COMMITMENT, REMOVED_SLOTS_COMMITMENT],
+#!     CREATED_SLOTS_COMMITMENT: [[CREATED_SLOT*]],
 #!     CREATED_MAP_ROOT_0: [MAP_ENTRIES_0],
 #!     CREATED_MAP_ROOT_1: [MAP_ENTRIES_1],
 #!     ...
@@ -1004,7 +1008,8 @@ end
 #! - NEW_CODE_COMMITMENT is the commitment to the new account code.
 #! - STORAGE_UPGRADE_COMMITMENT is the commitment to the storage upgrade.
 #! - ACCOUNT_PROCEDURE_DATA are the roots of the procedures of the new account code.
-#! - STORAGE_UPGRADE is the storage upgrade (see upgrade_storage).
+#! - CREATED_SLOTS_COMMITMENT, REMOVED_SLOTS_COMMITMENT and CREATED_SLOT are described in
+#!   upgrade_storage.
 #! - CREATED_MAP_ROOT_i and MAP_ENTRIES_i are the root and entries of the i-th created map slot.
 #!
 #! Panics if:
@@ -1092,7 +1097,8 @@ end
 #! Inputs:
 #!   Operand stack: [STORAGE_UPGRADE_COMMITMENT]
 #!   Advice map: {
-#!     STORAGE_UPGRADE_COMMITMENT: [num_created_slots, num_removed_slots, 0, 0, [CREATED_SLOT*]],
+#!     STORAGE_UPGRADE_COMMITMENT: [CREATED_SLOTS_COMMITMENT, REMOVED_SLOTS_COMMITMENT],
+#!     CREATED_SLOTS_COMMITMENT: [[CREATED_SLOT*]],
 #!     CREATED_MAP_ROOT_0: [MAP_ENTRIES_0],
 #!     CREATED_MAP_ROOT_1: [MAP_ENTRIES_1],
 #!     ...
@@ -1105,52 +1111,75 @@ end
 #!   REMOVED_SLOTS_COMMITMENT in the ACCOUNT_STORAGE_UPGRADE_DOMAIN.
 #! - CREATED_SLOTS_COMMITMENT is the sequential hash of the CREATED_SLOT elements.
 #! - REMOVED_SLOTS_COMMITMENT is the sequential hash of the removed slots. Slot removal is not yet
-#!   supported, so it is the hash of the empty sequence.
-#! - num_created_slots and num_removed_slots are the number of slots the upgrade creates and
-#!   removes, and the two zeros pad them to a word.
+#!   supported, so it must be the hash of the empty sequence.
 #! - CREATED_SLOT is the record of a created slot as it is stored in the storage slots section. The
 #!   created slots are sorted by slot ID.
 #! - CREATED_MAP_ROOT_i and MAP_ENTRIES_i are the root and entries of the i-th created map slot.
 #!
 #! Panics if:
-#! - the padding of the header is not zero.
+#! - the advice does not match STORAGE_UPGRADE_COMMITMENT.
 #! - the upgrade removes a slot, which is not yet supported.
 #! - the upgrade creates no slot.
+#! - the length of the created slots is not a multiple of the storage slot size.
 #! - the number of initial slots plus the number of created slots exceeds the maximum number of
 #!   storage slots.
 #! - the created slots are not strictly sorted by slot ID.
-#! - the created slots do not match STORAGE_UPGRADE_COMMITMENT.
+#! - the created slots do not match CREATED_SLOTS_COMMITMENT.
 #! - a created slot already exists.
 #! - a created slot is invalid (see validate_created_storage_slot).
 proc upgrade_storage(storage_upgrade_commitment: Commitment)
-    # move the storage upgrade from the advice map to the advice stack
+    # verify the commitments to the created and the removed slots
+    # ---------------------------------------------------------------------------------------------
+
     adv.push_mapval
     # OS => [STORAGE_UPGRADE_COMMITMENT]
-    # AS => [num_created_slots, num_removed_slots, 0, 0, [CREATED_SLOT*]]
+    # AS => [CREATED_SLOTS_COMMITMENT, REMOVED_SLOTS_COMMITMENT]
 
-    padw adv_loadw
-    # OS => [num_created_slots, num_removed_slots, 0, 0, STORAGE_UPGRADE_COMMITMENT]
-    # AS => [[CREATED_SLOT*]]
+    padw adv_loadw padw adv_loadw swapw
+    # OS => [CREATED_SLOTS_COMMITMENT, REMOVED_SLOTS_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
 
-    movup.2 assertz.err=ERR_ACCOUNT_UPGRADE_STORAGE_UPGRADE_HEADER_PADDING_NOT_ZERO
-    movup.2 assertz.err=ERR_ACCOUNT_UPGRADE_STORAGE_UPGRADE_HEADER_PADDING_NOT_ZERO
-    # => [num_created_slots, num_removed_slots, STORAGE_UPGRADE_COMMITMENT]
+    dupw.1 dupw.1 push.ACCOUNT_STORAGE_UPGRADE_DOMAIN exec.eidos::hash_double_word_in_domain
+    # => [COMPUTED_STORAGE_UPGRADE_COMMITMENT, CREATED_SLOTS_COMMITMENT, REMOVED_SLOTS_COMMITMENT,
+    #     STORAGE_UPGRADE_COMMITMENT]
 
-    swap assertz.err=ERR_ACCOUNT_UPGRADE_STORAGE_SLOT_REMOVAL_UNSUPPORTED
-    # => [num_created_slots, STORAGE_UPGRADE_COMMITMENT]
+    dupw.3 assert_eqw.err=ERR_ACCOUNT_UPGRADE_STORAGE_UPGRADE_COMMITMENT_MISMATCH
+    # => [CREATED_SLOTS_COMMITMENT, REMOVED_SLOTS_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
 
-    u32assert.err=ERR_ACCOUNT_TOO_MANY_STORAGE_SLOTS
-    dup neq.0 assert.err=ERR_ACCOUNT_UPGRADE_STORAGE_UPGRADE_IS_EMPTY
-    # => [num_created_slots, STORAGE_UPGRADE_COMMITMENT]
+    swapw exec.eidos::empty_felt_sequence_digest
+    assert_eqw.err=ERR_ACCOUNT_UPGRADE_STORAGE_SLOT_REMOVAL_UNSUPPORTED
+    # => [CREATED_SLOTS_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
+
+    dupw exec.eidos::empty_felt_sequence_digest exec.word::eq
+    assertz.err=ERR_ACCOUNT_UPGRADE_STORAGE_UPGRADE_IS_EMPTY
+    # => [CREATED_SLOTS_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
+
+    # compute the number of created slots
+    # ---------------------------------------------------------------------------------------------
+
+    adv.push_mapvaln
+    # OS => [CREATED_SLOTS_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
+    # AS => [created_slots_len, [CREATED_SLOT*]]
+
+    adv_push
+    u32assert.err=ERR_ACCOUNT_UPGRADE_CREATED_SLOTS_LENGTH_NOT_MULTIPLE_OF_SLOT_SIZE
+    # => [created_slots_len, CREATED_SLOTS_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
+
+    u32divmod.ACCOUNT_STORAGE_SLOT_DATA_LENGTH
+    # => [remainder, num_created_slots, CREATED_SLOTS_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
+
+    assertz.err=ERR_ACCOUNT_UPGRADE_CREATED_SLOTS_LENGTH_NOT_MULTIPLE_OF_SLOT_SIZE
+    # => [num_created_slots, CREATED_SLOTS_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
 
     exec.memory::get_native_num_storage_slots
-    # => [num_initial_slots, num_created_slots, STORAGE_UPGRADE_COMMITMENT]
+    # => [num_initial_slots, num_created_slots, CREATED_SLOTS_COMMITMENT,
+    #     STORAGE_UPGRADE_COMMITMENT]
 
     # the created slots are written after the initial slots, so together they must fit into the
     # storage slots section
     dup.1 dup.1 add u32assert.err=ERR_ACCOUNT_TOO_MANY_STORAGE_SLOTS
     dup u32lte.MAX_NUM_STORAGE_SLOTS assert.err=ERR_ACCOUNT_TOO_MANY_STORAGE_SLOTS
-    # => [created_slots_end_idx, num_initial_slots, num_created_slots, STORAGE_UPGRADE_COMMITMENT]
+    # => [created_slots_end_idx, num_initial_slots, num_created_slots, CREATED_SLOTS_COMMITMENT,
+    #     STORAGE_UPGRADE_COMMITMENT]
 
     # load the created slots after the initial slots and verify them
     # ---------------------------------------------------------------------------------------------
@@ -1159,25 +1188,17 @@ proc upgrade_storage(storage_upgrade_commitment: Commitment)
     # strictly sorted by slot ID
     push.USE_HALF_KEY dup.2 exec.slot_idx_to_ptr movup.4
     # => [num_created_slots, created_slots_ptr, use_full_key, created_slots_end_idx,
-    #     num_initial_slots, STORAGE_UPGRADE_COMMITMENT]
+    #     num_initial_slots, CREATED_SLOTS_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
 
     exec.mem_utils::pipe_strictly_sorted_partial_key_value_pairs_to_memory
-    # => [CREATED_SLOTS_COMMITMENT, created_slots_end_ptr, created_slots_end_idx, num_initial_slots,
-    #     STORAGE_UPGRADE_COMMITMENT]
+    # => [COMPUTED_CREATED_SLOTS_COMMITMENT, created_slots_end_ptr, created_slots_end_idx,
+    #     num_initial_slots, CREATED_SLOTS_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
 
-    movup.4 drop movup.4 movdn.9 movup.4 movdn.9
-    # => [CREATED_SLOTS_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, created_slots_end_idx,
-    #     num_initial_slots]
-
-    exec.eidos::empty_felt_sequence_digest swapw
-    # => [CREATED_SLOTS_COMMITMENT, REMOVED_SLOTS_COMMITMENT, STORAGE_UPGRADE_COMMITMENT,
+    movup.4 drop movup.4 movdn.13 movup.4 movdn.13
+    # => [COMPUTED_CREATED_SLOTS_COMMITMENT, CREATED_SLOTS_COMMITMENT, STORAGE_UPGRADE_COMMITMENT,
     #     created_slots_end_idx, num_initial_slots]
 
-    push.ACCOUNT_STORAGE_UPGRADE_DOMAIN exec.eidos::hash_double_word_in_domain
-    # => [COMPUTED_STORAGE_UPGRADE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, created_slots_end_idx,
-    #     num_initial_slots]
-
-    dupw.1 assert_eqw.err=ERR_ACCOUNT_UPGRADE_STORAGE_UPGRADE_COMMITMENT_MISMATCH
+    assert_eqw.err=ERR_ACCOUNT_UPGRADE_CREATED_SLOTS_COMMITMENT_MISMATCH
     # => [STORAGE_UPGRADE_COMMITMENT, created_slots_end_idx, num_initial_slots]
 
     # walk the initial and the created slots in slot ID order

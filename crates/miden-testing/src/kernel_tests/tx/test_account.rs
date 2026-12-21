@@ -55,12 +55,13 @@ use miden_protocol::errors::tx_kernel::{
     ERR_ACCOUNT_UNKNOWN_STORAGE_SLOT_NAME,
     ERR_ACCOUNT_UPGRADE_ALREADY_PENDING,
     ERR_ACCOUNT_UPGRADE_CALLBACK_SLOT_REQUIRES_ENABLED_ASSET_CALLBACK_FLAG,
+    ERR_ACCOUNT_UPGRADE_CREATED_SLOTS_COMMITMENT_MISMATCH,
+    ERR_ACCOUNT_UPGRADE_CREATED_SLOTS_LENGTH_NOT_MULTIPLE_OF_SLOT_SIZE,
     ERR_ACCOUNT_UPGRADE_NOT_ALLOWED_FOR_NEW_ACCOUNT,
     ERR_ACCOUNT_UPGRADE_NOT_ALLOWED_IN_AUTH_PROCEDURE,
     ERR_ACCOUNT_UPGRADE_STORAGE_SLOT_ALREADY_EXISTS,
     ERR_ACCOUNT_UPGRADE_STORAGE_SLOT_REMOVAL_UNSUPPORTED,
     ERR_ACCOUNT_UPGRADE_STORAGE_UPGRADE_COMMITMENT_MISMATCH,
-    ERR_ACCOUNT_UPGRADE_STORAGE_UPGRADE_HEADER_PADDING_NOT_ZERO,
     ERR_ACCOUNT_UPGRADE_STORAGE_UPGRADE_IS_EMPTY,
     ERR_MEM_WORDS_NOT_STRICTLY_SORTED,
 };
@@ -1551,23 +1552,36 @@ fn created_slot_record(slot: &StorageSlot) -> [Felt; 8] {
 }
 
 /// Returns the commitment to the storage upgrade that creates the slots with the provided records
-/// and the advice map entry that provides it.
+/// and the advice map entries that provide it.
 fn storage_upgrade_records_advice(
     created_slot_records: &[[Felt; 8]],
 ) -> (Word, Vec<(Word, Vec<Felt>)>) {
     let created_slots_elements: Vec<Felt> =
         created_slot_records.iter().flatten().copied().collect();
+    storage_upgrade_sections_advice(created_slots_elements, Vec::new())
+}
+
+/// Returns the commitment to the storage upgrade with the provided created and removed slots
+/// elements and the advice map entries that provide it.
+fn storage_upgrade_sections_advice(
+    created_slots_elements: Vec<Felt>,
+    removed_slots_elements: Vec<Felt>,
+) -> (Word, Vec<(Word, Vec<Felt>)>) {
     let created_slots_commitment = Hasher::hash_elements(&created_slots_elements);
-    let removed_slots_commitment = Hasher::hash_elements::<Felt>(&[]);
-    let commitment = Hasher::hash_elements_in_domain(
-        Word::words_as_elements(&[created_slots_commitment, removed_slots_commitment]),
-        ACCOUNT_STORAGE_UPGRADE_COMMITMENT_DOMAIN,
-    );
+    let removed_slots_commitment = Hasher::hash_elements(&removed_slots_elements);
+    let commitments: Vec<Felt> =
+        Word::words_as_elements(&[created_slots_commitment, removed_slots_commitment]).to_vec();
+    let commitment =
+        Hasher::hash_elements_in_domain(&commitments, ACCOUNT_STORAGE_UPGRADE_COMMITMENT_DOMAIN);
 
-    let mut elements = vec![Felt::from(created_slot_records.len() as u32), ZERO, ZERO, ZERO];
-    elements.extend(created_slots_elements);
-
-    (commitment, vec![(commitment, elements)])
+    (
+        commitment,
+        vec![
+            (commitment, commitments),
+            (created_slots_commitment, created_slots_elements),
+            (removed_slots_commitment, removed_slots_elements),
+        ],
+    )
 }
 
 /// Returns the advice map entry that provides the entries of the provided storage map.
@@ -2015,15 +2029,6 @@ async fn test_account_upgrade_rejects_mismatched_created_slot_name() -> anyhow::
 
 /// Tests that the kernel rejects invalid storage upgrades.
 #[rstest::rstest]
-#[case::header_padding_not_zero(
-    {
-        let (commitment, mut advice_entries) =
-            storage_upgrade_records_advice(&[created_slot_record(&created_storage_slots()?[0])]);
-        advice_entries[0].1[2] = Felt::ONE;
-        (commitment, advice_entries)
-    },
-    ERR_ACCOUNT_UPGRADE_STORAGE_UPGRADE_HEADER_PADDING_NOT_ZERO,
-)]
 #[case::empty_storage_upgrade(storage_upgrade_records_advice(&[]), ERR_ACCOUNT_UPGRADE_STORAGE_UPGRADE_IS_EMPTY)]
 #[case::too_many_storage_slots(
     // the mock account has 3 slots, so 253 created slots exceed the maximum of 255
@@ -2038,6 +2043,19 @@ async fn test_account_upgrade_rejects_mismatched_created_slot_name() -> anyhow::
         (commitment, vec![(commitment, advice_entries[0].1.clone())])
     },
     ERR_ACCOUNT_UPGRADE_STORAGE_UPGRADE_COMMITMENT_MISMATCH,
+)]
+#[case::created_slots_commitment_mismatch(
+    {
+        let (commitment, mut advice_entries) =
+            storage_upgrade_records_advice(&[created_slot_record(&created_storage_slots()?[0])]);
+        advice_entries[1].1[4] += Felt::ONE;
+        (commitment, advice_entries)
+    },
+    ERR_ACCOUNT_UPGRADE_CREATED_SLOTS_COMMITMENT_MISMATCH,
+)]
+#[case::created_slots_length_not_multiple_of_slot_size(
+    storage_upgrade_sections_advice(vec![ZERO; 12], Vec::new()),
+    ERR_ACCOUNT_UPGRADE_CREATED_SLOTS_LENGTH_NOT_MULTIPLE_OF_SLOT_SIZE,
 )]
 #[case::unsorted_slots(
     {
@@ -2060,11 +2078,10 @@ async fn test_account_upgrade_rejects_mismatched_created_slot_name() -> anyhow::
     ERR_MEM_WORDS_NOT_STRICTLY_SORTED,
 )]
 #[case::remove_slot(
-    {
-        let (commitment, mut advice_entries) = storage_upgrade_records_advice(&[]);
-        advice_entries[0].1[1] = Felt::ONE;
-        (commitment, advice_entries)
-    },
+    storage_upgrade_sections_advice(
+        created_slot_record(&created_storage_slots()?[0]).to_vec(),
+        vec![ZERO; 4],
+    ),
     ERR_ACCOUNT_UPGRADE_STORAGE_SLOT_REMOVAL_UNSUPPORTED,
 )]
 #[case::reserved_element_not_zero(

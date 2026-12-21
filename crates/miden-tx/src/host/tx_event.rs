@@ -829,15 +829,14 @@ fn extract_created_storage_slots(
     process: &ProcessorState,
     storage_upgrade_commitment: Word,
 ) -> Result<Vec<(StorageSlotName, StorageSlotPatch)>, TransactionKernelError> {
-    let words = extract_advice_map_words(process, storage_upgrade_commitment, "storage upgrade")?;
-
     // See account::upgrade_storage for the layout. The kernel does not yet accept removed slots, so
-    // the header is followed only by the records of the created slots.
-    let (_header, created_slot_records) = words
-        .split_first()
-        .ok_or_else(|| TransactionKernelError::other("storage upgrade advice is empty"))?;
+    // only the created slots are read.
+    let created_slots_commitment =
+        *extract_advice_map_words(process, storage_upgrade_commitment, "storage upgrade")?
+            .first()
+            .ok_or_else(|| TransactionKernelError::other("storage upgrade advice is empty"))?;
 
-    created_slot_records
+    extract_advice_map_words(process, created_slots_commitment, "created storage slots")?
         .as_chunks::<2>()
         .0
         .iter()

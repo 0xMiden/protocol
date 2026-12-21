@@ -270,7 +270,8 @@ end
 #!   Operand stack: [NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8)]
 #!   Advice map: {
 #!     NEW_CODE_COMMITMENT: [[ACCOUNT_PROCEDURE_DATA]],
-#!     STORAGE_UPGRADE_COMMITMENT: [STORAGE_UPGRADE],
+#!     STORAGE_UPGRADE_COMMITMENT: [CREATED_SLOTS_COMMITMENT, REMOVED_SLOTS_COMMITMENT],
+#!     CREATED_SLOTS_COMMITMENT: [[CREATED_SLOT*]],
 #!     CREATED_MAP_ROOT_0: [MAP_ENTRIES_0],
 #!     CREATED_MAP_ROOT_1: [MAP_ENTRIES_1],
 #!     ...
@@ -282,7 +283,8 @@ end
 #! - NEW_CODE_COMMITMENT is the commitment to the new account code.
 #! - STORAGE_UPGRADE_COMMITMENT is the commitment to the storage upgrade.
 #! - ACCOUNT_PROCEDURE_DATA are the roots of the procedures of the new account code.
-#! - STORAGE_UPGRADE is the storage upgrade (see account::upgrade_storage).
+#! - CREATED_SLOTS_COMMITMENT, REMOVED_SLOTS_COMMITMENT and CREATED_SLOT are described in
+#!   account::upgrade_storage.
 #! - CREATED_MAP_ROOT_i and MAP_ENTRIES_i are the root and entries of the i-th created map slot.
 #!
 #! Panics if:
