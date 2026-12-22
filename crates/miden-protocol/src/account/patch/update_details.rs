@@ -1,8 +1,8 @@
+use crate::Word;
 use crate::account::{AccountId, AccountPatch};
 use crate::errors::{
     AccountPatchError,
     AccountUpdateDetailsValidationError,
-    AccountUpdateSizeValidationError,
     NewPublicAccountValidationError,
 };
 use crate::utils::serde::{
@@ -12,7 +12,6 @@ use crate::utils::serde::{
     DeserializationError,
     Serializable,
 };
-use crate::{ACCOUNT_UPDATE_MAX_SIZE, Word};
 
 // ACCOUNT UPDATE DETAILS
 // ================================================================================================
@@ -48,20 +47,6 @@ impl AccountUpdateDetails {
     /// Returns `true` if the account update details are for a public account, `false` otherwise.
     pub fn is_public(&self) -> bool {
         matches!(self, Self::Public(_))
-    }
-
-    /// Validates that the serialized size of these details does not exceed the maximum account
-    /// update size.
-    pub(crate) fn validate_size(
-        &self,
-        account_id: AccountId,
-    ) -> Result<(), AccountUpdateSizeValidationError> {
-        let update_size = self.get_size_hint();
-        if update_size > ACCOUNT_UPDATE_MAX_SIZE as usize {
-            return Err(AccountUpdateSizeValidationError { account_id, update_size });
-        }
-
-        Ok(())
     }
 
     /// Validates that these details are compatible with `account_id`.

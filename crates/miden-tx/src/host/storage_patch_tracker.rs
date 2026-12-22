@@ -57,6 +57,7 @@ impl StoragePatchTracker {
     /// Returns an error if:
     /// - the account is new and its partial storage does not contain the storage map of every map
     ///   slot.
+    /// - the account is new and its storage exceeds the limits of [`AccountStoragePatch`].
     pub fn new(account: &PartialAccount) -> Result<Self, TransactionKernelError> {
         let mut init_maps = BTreeMap::new();
         let mut patches = BTreeMap::new();
@@ -118,10 +119,8 @@ impl StoragePatchTracker {
         Ok(Self {
             storage_header: account.storage().header().clone(),
             init_maps,
-            // The patches are derived from the account's storage slots, which are bounded by
-            // `AccountStorage::MAX_NUM_STORAGE_SLOTS`, so this cannot exceed the limit.
             patch: AccountStoragePatch::from_raw(patches)
-                .expect("number of slot patches is bounded by the account's storage slots"),
+                .map_err(TransactionKernelError::InvalidAccountPatch)?,
         })
     }
 
@@ -132,6 +131,12 @@ impl StoragePatchTracker {
     ///
     /// This lets [`AccountStoragePatch::merge`] handle reconciling different delta operations, e.g.
     /// Create(X) + Update(Y) becomes Create(Y).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the merge fails, e.g. because the patch would exceed
+    /// [`AccountStoragePatch::MAX_NUM_UPDATES`]. The limit applies before normalization, so a slot
+    /// that returns to its initial value still counts.
     pub fn set_item(
         &mut self,
         slot_name: StorageSlotName,
@@ -143,9 +148,9 @@ impl StoragePatchTracker {
         )]))
         .expect("single entry does not exceed max num entries");
 
-        self.patch.merge(update_patch).map_err(|source| {
-            TransactionKernelError::other_with_source("failed to set_item on patch", source)
-        })?;
+        self.patch
+            .merge(update_patch)
+            .map_err(TransactionKernelError::InvalidAccountPatch)?;
 
         Ok(())
     }
@@ -154,6 +159,12 @@ impl StoragePatchTracker {
     ///
     /// This lets [`AccountStoragePatch::merge`] handle reconciling different delta operations, e.g.
     /// Create(X) + Update(Y) becomes Create(Y).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the merge fails, e.g. because the patch would exceed
+    /// [`AccountStoragePatch::MAX_NUM_UPDATES`]. The limit applies before normalization, so an
+    /// entry that returns to its initial value still counts.
     pub fn set_map_item(
         &mut self,
         slot_name: StorageSlotName,
@@ -173,9 +184,9 @@ impl StoragePatchTracker {
             )]))
             .expect("single entry does not exceed max num entries");
 
-            self.patch.merge(update_patch).map_err(|source| {
-                TransactionKernelError::other_with_source("failed to set_map_item on patch", source)
-            })?;
+            self.patch
+                .merge(update_patch)
+                .map_err(TransactionKernelError::InvalidAccountPatch)?;
         }
 
         Ok(())
@@ -249,10 +260,10 @@ impl StoragePatchTracker {
             },
         });
 
-        // Normalization only removes patches, so the count cannot exceed the limit that the
-        // input patch already satisfied.
+        // Normalization only removes patches and entries, so the patch stays within the limits
+        // that the input patch already satisfied.
         AccountStoragePatch::from_raw(patches)
-            .expect("normalization does not increase the number of slot patches")
+            .expect("normalization does not increase the number of slot patches or updates")
     }
 }
 

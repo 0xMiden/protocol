@@ -41,6 +41,19 @@ impl AccountStoragePatch {
     /// Domain separator for map storage slots in delta and patch commitments.
     const DOMAIN_MAP: Felt = Felt::new_unchecked(3);
 
+    /// The maximum number of updates in a storage patch.
+    ///
+    /// Each map entry counts as one update. A slot patch without map entries counts as one update,
+    /// so that every slot patch counts as at least one.
+    ///
+    /// Together with
+    /// [`AccountVaultPatch::MAX_NUM_UPDATES`](crate::account::AccountVaultPatch::MAX_NUM_UPDATES),
+    /// this bounds the size of public account updates. The limit applies to the patch of a
+    /// transaction and to the merged patch of a batch or block, so all updates to one account in a
+    /// batch or block must fit in it. The transaction kernel does not enforce the limits, so they
+    /// are not guaranteed for private accounts.
+    pub const MAX_NUM_UPDATES: usize = 512;
+
     // CONSTRUCTORS
     // --------------------------------------------------------------------------------------------
 
@@ -57,23 +70,25 @@ impl AccountStoragePatch {
     ///
     /// # Errors
     ///
-    /// Returns an error if the number of patches exceeds
-    /// [`AccountStorage::MAX_NUM_STORAGE_SLOTS`].
+    /// Returns an error if:
+    /// - the number of patches exceeds [`AccountStorage::MAX_NUM_STORAGE_SLOTS`].
+    /// - the number of updates exceeds [`Self::MAX_NUM_UPDATES`].
     pub fn from_raw(
         patches: BTreeMap<StorageSlotName, StorageSlotPatch>,
     ) -> Result<Self, AccountPatchError> {
-        if patches.len() > AccountStorage::MAX_NUM_STORAGE_SLOTS {
-            return Err(AccountPatchError::TooManyStorageSlotPatches(patches.len()));
-        }
+        let patch = Self { patches };
+        patch.validate()?;
 
-        Ok(Self { patches })
+        Ok(patch)
     }
 
     /// Creates a new storage patch from the provided sequence of slot patches.
     ///
     /// # Errors
     ///
-    /// Returns an error if the same [`StorageSlotName`] appears more than once.
+    /// Returns an error if:
+    /// - the same [`StorageSlotName`] appears more than once.
+    /// - [`Self::from_raw`] fails.
     pub fn from_entries(
         entries: impl IntoIterator<Item = (StorageSlotName, StorageSlotPatch)>,
     ) -> Result<Self, AccountPatchError> {
@@ -122,6 +137,19 @@ impl AccountStoragePatch {
             StorageSlotPatch::Value(_) => None,
             StorageSlotPatch::Map(map_patch) => Some((slot_name, map_patch)),
         })
+    }
+
+    /// Returns the number of updates in this patch, as defined by [`Self::MAX_NUM_UPDATES`].
+    pub(crate) fn num_updates(&self) -> usize {
+        self.patches
+            .values()
+            .map(|slot_patch| match slot_patch {
+                StorageSlotPatch::Value(_) => 1,
+                StorageSlotPatch::Map(map_patch) => {
+                    map_patch.entries().map_or(1, |entries| entries.num_entries().max(1))
+                },
+            })
+            .sum()
     }
 
     /// Returns true if storage patch contains no patches.
@@ -176,10 +204,19 @@ impl AccountStoragePatch {
     /// Value and map slots behave the same at the operation level, but map entries are merged
     /// entry-wise instead of being fully replaced.
     ///
-    /// The error cases never occur when merging patches coming out of transactions or patches that
-    /// were aggregated from transactions, as these are exactly the cases that would not be allowed
-    /// by the transaction kernel. For instance, updating a slot in tx 2 when tx 1 removed it would
-    /// be rejected in tx 2, since it would not exist.
+    /// The invalid operation pairs never occur when merging patches coming out of transactions or
+    /// patches that were aggregated from transactions, as these are exactly the cases that would
+    /// not be allowed by the transaction kernel. For instance, updating a slot in tx 2 when tx 1
+    /// removed it would be rejected in tx 2, since it would not exist.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if:
+    /// - the operations of a slot cannot be merged, as described above.
+    /// - the merged patch exceeds [`AccountStorage::MAX_NUM_STORAGE_SLOTS`] or
+    ///   [`Self::MAX_NUM_UPDATES`].
+    ///
+    /// If an error is returned, `self` may be partially merged.
     pub fn merge(&mut self, other: Self) -> Result<(), AccountPatchError> {
         for (slot_name, slot_patch) in other.patches {
             match self.patches.get_mut(&slot_name) {
@@ -194,16 +231,30 @@ impl AccountStoragePatch {
             }
         }
 
-        if self.patches.len() > AccountStorage::MAX_NUM_STORAGE_SLOTS {
-            return Err(AccountPatchError::TooManyStorageSlotPatches(self.patches.len()));
-        }
-
-        Ok(())
+        self.validate()
     }
 
     /// Consumes self and returns the underlying map of the storage patch.
     pub fn into_map(self) -> BTreeMap<StorageSlotName, StorageSlotPatch> {
         self.patches
+    }
+
+    // VALIDATION
+    // --------------------------------------------------------------------------------------------
+
+    /// Validates that the number of slot patches and the number of updates do not exceed their
+    /// limits.
+    fn validate(&self) -> Result<(), AccountPatchError> {
+        if self.patches.len() > AccountStorage::MAX_NUM_STORAGE_SLOTS {
+            return Err(AccountPatchError::TooManyStorageSlotPatches(self.patches.len()));
+        }
+
+        let num_updates = self.num_updates();
+        if num_updates > Self::MAX_NUM_UPDATES {
+            return Err(AccountPatchError::TooManyStorageUpdates(num_updates));
+        }
+
+        Ok(())
     }
 
     // COMMITMENT

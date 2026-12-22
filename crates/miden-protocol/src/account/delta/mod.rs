@@ -754,10 +754,10 @@ mod tests {
                     AccountVaultDelta::from_iters(add.then_some(added), remove.then_some(removed));
                 let mut vault_patch = AccountVaultPatch::default();
                 if add {
-                    vault_patch.insert_asset(added);
+                    vault_patch.insert_asset(added)?;
                 }
                 if remove {
-                    vault_patch.remove_asset(removed.id());
+                    vault_patch.remove_asset(removed.id())?;
                 }
                 let code = AccountCodePatch::new(has_code.then(AccountCode::mock));
                 let delta = AccountDelta::new(

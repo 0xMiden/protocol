@@ -239,14 +239,16 @@ impl MockChainBuilder {
                 let update_details = if account_id.is_private() {
                     AccountUpdateDetails::Private
                 } else {
-                    let account_patch = AccountPatch::try_from(account)
-                        .expect("chain builder should only store existing accounts without seeds");
+                    let account_patch = AccountPatch::try_from(account).with_context(|| {
+                        format!("failed to convert genesis account {account_id} into a patch")
+                    })?;
                     AccountUpdateDetails::Public(account_patch)
                 };
 
                 BlockAccountUpdate::new(account_id, account_commitment, update_details)
+                    .context("failed to create genesis account update")
             })
-            .collect::<Result<_, _>>()?;
+            .collect::<anyhow::Result<_>>()?;
 
         let account_tree = AccountTree::with_entries(
             block_account_updates

@@ -189,6 +189,10 @@ impl AccountPatch {
     /// - both patches carry a final nonce and the nonce in `other` is not greater than the nonce in
     ///   `self`.
     /// - a storage slot is used as different slot types in the two patches.
+    /// - the merged storage or vault patch exceeds its limit, see
+    ///   [`AccountStoragePatch::MAX_NUM_UPDATES`] and [`AccountVaultPatch::MAX_NUM_UPDATES`].
+    ///
+    /// If an error is returned, `self` may be partially merged.
     pub fn merge(&mut self, other: Self) -> Result<(), AccountPatchError> {
         if self.account_id != other.account_id {
             return Err(AccountPatchError::AccountIdMismatch {
@@ -219,7 +223,7 @@ impl AccountPatch {
         }
 
         self.storage.merge(other.storage)?;
-        self.vault.merge(other.vault);
+        self.vault.merge(other.vault)?;
         self.code.merge(other.code);
 
         Ok(())
