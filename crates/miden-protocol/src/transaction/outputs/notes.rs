@@ -2,7 +2,6 @@ use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 use core::fmt::Debug;
 
-use crate::constants::NOTE_MAX_SIZE;
 use crate::crypto::SequentialCommit;
 use crate::errors::{OutputNoteError, TransactionOutputError};
 use crate::note::{
@@ -16,7 +15,6 @@ use crate::note::{
     NoteRecipient,
     PartialNote,
 };
-use crate::utils::serde::Serializable;
 use crate::{Felt, Hasher, MAX_OUTPUT_NOTES_PER_TX, WORD_SIZE, Word};
 
 // OUTPUT NOTE COLLECTION
@@ -169,8 +167,8 @@ pub type RawOutputNotes = OutputNoteCollection<RawOutputNote>;
 /// - Partial notes (notes created with only recipient digest, not full recipient details)
 ///
 /// During proving, these are converted to [`OutputNote`] via the
-/// [`into_output_note`](Self::into_output_note) method, which enforces size limits on public notes
-/// and converts private/partial notes to headers.
+/// [`into_output_note`](Self::into_output_note) method, which minimizes public notes and converts
+/// private/partial notes to headers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RawOutputNote {
     Full(Note),
@@ -238,10 +236,10 @@ impl RawOutputNote {
     /// This method performs the following transformations:
     /// - Private notes (full or partial) are converted into note headers (only public info
     ///   retained).
-    /// - Full public notes are wrapped in [`PublicOutputNote`], which enforces size limits
+    /// - Full public notes are wrapped in [`PublicOutputNote`], which minimizes them.
     ///
     /// # Errors
-    /// Returns an error if a public note exceeds the maximum allowed size ([`NOTE_MAX_SIZE`]).
+    /// Returns an error if the attachments of a private note are invalid.
     pub fn into_output_note(self) -> Result<OutputNote, OutputNoteError> {
         match self {
             Self::Full(note) if note.metadata().is_private() => {
@@ -301,12 +299,12 @@ pub type OutputNotes = OutputNoteCollection<OutputNote>;
 /// This enum represents the final form of output notes after proving. Unlike [`RawOutputNote`],
 /// this enum:
 /// - Does not include partial notes (they are converted to headers).
-/// - Wraps public notes in [`PublicOutputNote`] which enforces size limits.
+/// - Wraps public notes in [`PublicOutputNote`], which minimizes them.
 /// - Contains only the minimal information needed for verification.
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OutputNote {
-    /// A public note with full details, size-validated.
+    /// A public note with full details and a minimal script.
     Public(PublicOutputNote),
     /// A private note with a header and attachments.
     Private(PrivateOutputNote),
@@ -381,40 +379,30 @@ impl From<&OutputNote> for NoteId {
 // PUBLIC OUTPUT NOTE
 // ================================================================================================
 
-/// A public output note with enforced size limits.
+/// A public output note with a minimal script.
 ///
 /// This struct wraps a [`Note`] and guarantees that:
 /// - The note is public (not private).
-/// - The serialized size does not exceed [`NOTE_MAX_SIZE`].
+/// - The note script only references its root.
 ///
-/// This type is used in [`OutputNote::Public`] to ensure that all public notes in proven
-/// transactions meet the protocol's size requirements.
+/// The transaction code patch publishes the code of the note script, so the note does not need to
+/// carry it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PublicOutputNote(Note);
 
 impl PublicOutputNote {
     /// Creates a new [`PublicOutputNote`] from the given note.
     ///
+    /// The note script is replaced by a reference to its root (see [`Note::with_minimal_script`]).
+    ///
     /// # Errors
-    /// Returns an error if:
-    /// - The note is private.
-    /// - The serialized size exceeds [`NOTE_MAX_SIZE`].
-    pub fn new(mut note: Note) -> Result<Self, OutputNoteError> {
-        // Ensure the note is public
+    /// Returns an error if the note is private.
+    pub fn new(note: Note) -> Result<Self, OutputNoteError> {
         if note.metadata().is_private() {
             return Err(OutputNoteError::NoteIsPrivate(note.id()));
         }
 
-        // Remove debug info from the note script (if any)
-        note.clear_debug_info();
-
-        // Check the size limit after stripping decorators
-        let note_size = note.get_size_hint();
-        if note_size > NOTE_MAX_SIZE as usize {
-            return Err(OutputNoteError::NoteSizeLimitExceeded { note_id: note.id(), note_size });
-        }
-
-        Ok(Self(note))
+        Ok(Self(note.with_minimal_script()))
     }
 
     /// Returns the unique identifier of this note.

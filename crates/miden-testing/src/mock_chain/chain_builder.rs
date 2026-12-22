@@ -22,7 +22,6 @@ use itertools::Itertools;
 use miden_protocol::account::{
     Account,
     AccountBuilder,
-    AccountCode,
     AccountComponent,
     AccountId,
     AccountPatch,
@@ -217,12 +216,17 @@ impl MockChainBuilder {
 
     /// Consumes the builder, creates the genesis block of the chain and returns the [`MockChain`].
     pub fn build(self) -> anyhow::Result<MockChain> {
-        let code_registry = genesis_code_registry(
-            self.accounts
-                .values()
-                .filter(|account| account.id().is_public())
-                .map(Account::code),
-        )?;
+        let public_account_forests = self
+            .accounts
+            .values()
+            .filter(|account| account.id().is_public())
+            .map(|account| account.code().mast());
+        let public_note_forests = self.notes.iter().filter_map(|note| match note {
+            RawOutputNote::Full(note) if note.metadata().is_public() => Some(note.script().mast()),
+            _ => None,
+        });
+        let code_registry =
+            genesis_code_registry(public_account_forests.chain(public_note_forests))?;
         let code_tree = code_registry.to_code_tree();
 
         // Create the genesis block, consisting of the provided accounts and notes.
@@ -1010,26 +1014,27 @@ static DEFAULT_CODE_REGISTRY: LazyLock<Result<CodeRegistry, MastForestError>> =
         Ok(CodeRegistry::new(Arc::new(mast)))
     });
 
-/// Returns the genesis code registry: the default libraries and the code of the public genesis
-/// accounts.
+/// Returns the genesis code registry: the default libraries, the code of the public genesis
+/// accounts and the scripts of the public genesis notes.
 ///
-/// The genesis block creates the public accounts, so it carries only their
-/// [minimal](AccountCode::to_minimal) code, and the registry is the only source of their code.
-fn genesis_code_registry<'code>(
-    public_account_codes: impl Iterator<Item = &'code AccountCode>,
+/// The genesis block carries only the [minimal](miden_protocol::account::AccountCode::to_minimal)
+/// code of the public accounts and the [minimal](Note::with_minimal_script) scripts of the public
+/// notes, so the registry is the only source of their code.
+fn genesis_code_registry(
+    public_forests: impl Iterator<Item = Arc<MastForest>>,
 ) -> anyhow::Result<CodeRegistry> {
     let default_registry = default_code_registry()?;
-    let account_forests: Vec<_> = public_account_codes.map(AccountCode::mast).collect();
+    let public_forests: Vec<_> = public_forests.collect();
     // Merging rebuilds the large forest of the default libraries, so skip it if possible.
-    if account_forests.is_empty() {
+    if public_forests.is_empty() {
         return Ok(default_registry);
     }
 
     let (mast, _) = MastForest::merge(
         core::iter::once(default_registry.mast().as_ref())
-            .chain(account_forests.iter().map(Arc::as_ref)),
+            .chain(public_forests.iter().map(Arc::as_ref)),
     )
-    .context("failed to merge the code of the genesis accounts into the code registry")?;
+    .context("failed to merge the code of the genesis accounts and notes into the code registry")?;
 
     Ok(CodeRegistry::new(Arc::new(mast)))
 }

@@ -1,14 +1,8 @@
-use alloc::sync::Arc;
-use alloc::vec::Vec;
-
 use assert_matches::assert_matches;
 use rstest::rstest;
 
 use super::{PrivateOutputNote, PublicOutputNote, RawOutputNote, RawOutputNotes};
 use crate::account::{AccountHeader, AccountId};
-use crate::assembly::mast::{DenseMastForestBuilder, ExternalNodeBuilder, JoinNodeBuilder};
-use crate::asset::FungibleAsset;
-use crate::constants::NOTE_MAX_SIZE;
 use crate::errors::{OutputNoteError, TransactionOutputError};
 use crate::note::{
     Note,
@@ -27,7 +21,6 @@ use crate::note::{
     PartialNoteMetadata,
 };
 use crate::testing::account_id::{
-    ACCOUNT_ID_PRIVATE_FUNGIBLE_FAUCET,
     ACCOUNT_ID_PRIVATE_SENDER,
     ACCOUNT_ID_REGULAR_PUBLIC_ACCOUNT_IMMUTABLE_CODE,
     ACCOUNT_ID_SENDER,
@@ -39,7 +32,6 @@ use crate::transaction::{
     TransactionLogs,
     TransactionOutputs,
 };
-use crate::utils::serde::Serializable;
 use crate::{Felt, Word};
 
 #[rstest]
@@ -129,91 +121,20 @@ fn private_note_header(attachments: &NoteAttachments) -> NoteHeader {
     NoteHeader::new(details_commitment, metadata)
 }
 
-// Construct a public note whose serialized size exceeds NOTE_MAX_SIZE by building a MastForest with
-// many reachable external nodes. External nodes carry no debug info, so `minify_script()` (called
-// inside `PublicOutputNote::new()`) cannot shrink them below the limit.
 #[test]
-fn oversized_public_note_triggers_size_limit_error() -> anyhow::Result<()> {
-    let sender_id = ACCOUNT_ID_SENDER.try_into().unwrap();
-
-    // Build a large reachable MastForest by joining many external nodes. Each external node stores
-    // a 32-byte digest, and each join node keeps the previous nodes reachable after compaction. The
-    // joins are balanced to keep recursive traversals shallow.
-    //
-    // The dense builder computes the forest commitment once in `build`, while adding nodes to a
-    // `MastForest` directly recomputes it on every external node, which is quadratic.
-    let mut builder = DenseMastForestBuilder::new();
-    let mut roots = Vec::new();
-    for i in 0..7_000_u16 {
-        let digest = Word::new([Felt::from(i + 1), Felt::ZERO, Felt::ZERO, Felt::ZERO]);
-        roots.push(builder.push_node(ExternalNodeBuilder::new(digest))?);
-    }
-    while roots.len() > 1 {
-        let mut next_roots = Vec::with_capacity(roots.len().div_ceil(2));
-        for chunk in roots.chunks(2) {
-            let root_id = match chunk {
-                [left, right] => builder.push_node(JoinNodeBuilder::new([*left, *right]))?,
-                [root] => *root,
-                _ => unreachable!("chunks of two have one or two elements"),
-            };
-            next_roots.push(root_id);
-        }
-        roots = next_roots;
-    }
-    let builder_root_id = roots.pop().expect("at least one root should exist");
-    builder.mark_root(builder_root_id);
-    let (mast, id_map) = builder.build_with_id_map()?;
-    let root_id = id_map.get(builder_root_id).expect("root should be mapped after build");
-
-    let script = NoteScript::from_parts(Arc::new(mast), root_id)
-        .expect("root_id should be in the MAST forest");
-
-    // Create a public note (NoteType::Public is required for PublicOutputNote)
-    let faucet_id = AccountId::try_from(ACCOUNT_ID_PRIVATE_FUNGIBLE_FAUCET).unwrap();
-    let asset = FungibleAsset::new(faucet_id, 100)?.into();
-    let assets = NoteAssets::new(vec![asset])?;
-
+fn public_output_note_minimizes_script() -> anyhow::Result<()> {
+    let sender_id = AccountId::try_from(ACCOUNT_ID_SENDER)?;
     let metadata = PartialNoteMetadata::new(sender_id, NoteType::Public)
         .with_tag(NoteTag::with_account_target(sender_id));
+    let recipient = NoteRecipient::new(Word::empty(), NoteScript::mock(), NoteStorage::default());
+    let note = Note::new(NoteAssets::default(), metadata, recipient);
+    let minimal_script = NoteScript::from_root(note.script().root());
+    assert_ne!(note.script(), &minimal_script);
 
-    let serial_num = Word::empty();
-    let storage = NoteStorage::default();
-    let recipient = NoteRecipient::new(serial_num, script, storage);
-    let oversized_note = Note::new(assets, metadata, recipient);
+    let public_note = PublicOutputNote::new(note.clone())?;
 
-    // Sanity-check that our constructed note is indeed larger than the configured
-    // maximum.
-    let computed_note_size = oversized_note.get_size_hint();
-    assert!(
-        computed_note_size > NOTE_MAX_SIZE as usize,
-        "Expected note size ({computed_note_size}) to exceed NOTE_MAX_SIZE ({NOTE_MAX_SIZE})"
-    );
-    let mut minified_note = oversized_note.clone();
-    minified_note.clear_debug_info();
-    let minified_note_size = minified_note.get_size_hint();
-    assert!(
-        minified_note_size > NOTE_MAX_SIZE as usize,
-        "Expected minified note size ({minified_note_size}) to exceed NOTE_MAX_SIZE ({NOTE_MAX_SIZE})"
-    );
-
-    // Creating a PublicOutputNote should fail with size limit error
-    let result = PublicOutputNote::new(oversized_note.clone());
-
-    assert_matches!(
-        result,
-        Err(OutputNoteError::NoteSizeLimitExceeded { note_id: _, note_size })
-            if note_size > NOTE_MAX_SIZE as usize
-    );
-
-    // into_output_note() should also fail
-    let output_note = RawOutputNote::Full(oversized_note);
-    let result = output_note.into_output_note();
-
-    assert_matches!(
-        result,
-        Err(OutputNoteError::NoteSizeLimitExceeded { note_id: _, note_size })
-            if note_size > NOTE_MAX_SIZE as usize
-    );
+    assert_eq!(public_note.id(), note.id());
+    assert_eq!(public_note.as_note().script(), &minimal_script);
 
     Ok(())
 }
