@@ -1,5 +1,4 @@
 use alloc::collections::BTreeMap;
-use alloc::string::ToString;
 use alloc::vec::Vec;
 
 use super::slot_patch::MergeOutcome;
@@ -12,13 +11,6 @@ use crate::account::{
     StorageValuePatch,
 };
 use crate::errors::AccountPatchError;
-use crate::utils::serde::{
-    ByteReader,
-    ByteWriter,
-    Deserializable,
-    DeserializationError,
-    Serializable,
-};
 
 // ACCOUNT STORAGE PATCH
 // ================================================================================================
@@ -331,33 +323,5 @@ impl AccountStoragePatch {
 impl Default for AccountStoragePatch {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-impl Serializable for AccountStoragePatch {
-    fn write_into<W: ByteWriter>(&self, target: &mut W) {
-        let num_slots = u8::try_from(self.patches.len()).expect("number of slots should fit in u8");
-        target.write_u8(num_slots);
-        target.write_many(self.slots());
-    }
-
-    fn get_size_hint(&self) -> usize {
-        let mut size = 0u8.get_size_hint();
-        for (slot_name, slot_patch) in self.patches.iter() {
-            size += slot_name.get_size_hint() + slot_patch.get_size_hint();
-        }
-        size
-    }
-}
-
-impl Deserializable for AccountStoragePatch {
-    fn read_from<R: ByteReader>(source: &mut R) -> Result<Self, DeserializationError> {
-        let num_slots = source.read_u8()? as usize;
-        let entries = source
-            .read_many_iter::<(StorageSlotName, StorageSlotPatch)>(num_slots)?
-            .collect::<Result<Vec<_>, _>>()?;
-
-        Self::from_entries(entries)
-            .map_err(|err| DeserializationError::InvalidValue(err.to_string()))
     }
 }

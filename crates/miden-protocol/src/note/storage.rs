@@ -1,13 +1,6 @@
 use alloc::vec::Vec;
 
 use crate::errors::NoteError;
-use crate::utils::serde::{
-    ByteReader,
-    ByteWriter,
-    Deserializable,
-    DeserializationError,
-    Serializable,
-};
 use crate::{Felt, Hasher, MAX_NOTE_STORAGE_ITEMS, Word};
 
 // NOTE STORAGE
@@ -112,38 +105,12 @@ impl TryFrom<Vec<Felt>> for NoteStorage {
     }
 }
 
-// SERIALIZATION
-// ================================================================================================
-
-impl Serializable for NoteStorage {
-    fn write_into<W: ByteWriter>(&self, target: &mut W) {
-        let NoteStorage { items, commitment: _commitment } = self;
-        target.write_u16(items.len().try_into().expect("storage items len is not a u16 value"));
-        target.write_many(items);
-    }
-
-    fn get_size_hint(&self) -> usize {
-        // 2 bytes for u16 length + 8 bytes per Felt
-        2 + self.items.len() * 8
-    }
-}
-
-impl Deserializable for NoteStorage {
-    fn read_from<R: ByteReader>(source: &mut R) -> Result<Self, DeserializationError> {
-        let len = source.read_u16()? as usize;
-        let items = source.read_many_iter(len)?.collect::<Result<Vec<Felt>, _>>()?;
-        Self::new(items).map_err(|v| DeserializationError::InvalidValue(format!("{v}")))
-    }
-}
-
 // TESTS
 // ================================================================================================
 
 #[cfg(test)]
 mod tests {
-    use miden_crypto::utils::Deserializable;
-
-    use super::{Felt, NoteStorage, Serializable};
+    use super::{Felt, NoteStorage};
 
     #[test]
     fn test_storage_item_ordering() {
@@ -154,15 +121,5 @@ mod tests {
 
         let note_storage = NoteStorage::new(storage_items).expect("note created should succeed");
         assert_eq!(&expected_ordering, note_storage.items());
-    }
-
-    #[test]
-    fn test_storage_serialization() {
-        let storage_items = vec![Felt::ONE, Felt::new_unchecked(2), Felt::new_unchecked(3)];
-        let note_storage = NoteStorage::new(storage_items).unwrap();
-
-        let bytes = note_storage.to_bytes();
-        let parsed_note_storage = NoteStorage::read_from_bytes(&bytes).unwrap();
-        assert_eq!(note_storage, parsed_note_storage);
     }
 }

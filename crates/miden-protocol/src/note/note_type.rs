@@ -3,13 +3,6 @@ use core::str::FromStr;
 
 use crate::Felt;
 use crate::errors::NoteError;
-use crate::utils::serde::{
-    ByteReader,
-    ByteWriter,
-    Deserializable,
-    DeserializationError,
-    Serializable,
-};
 
 // NOTE TYPE
 // ================================================================================================
@@ -95,37 +88,6 @@ impl FromStr for NoteType {
     }
 }
 
-// SERIALIZATION
-// ================================================================================================
-
-impl Serializable for NoteType {
-    fn write_into<W: ByteWriter>(&self, target: &mut W) {
-        (*self as u8).write_into(target)
-    }
-
-    fn get_size_hint(&self) -> usize {
-        core::mem::size_of::<u8>()
-    }
-}
-
-impl Deserializable for NoteType {
-    fn read_from<R: ByteReader>(source: &mut R) -> Result<Self, DeserializationError> {
-        let discriminant = u8::read_from(source)?;
-
-        let note_type = match discriminant {
-            NoteType::PRIVATE => NoteType::Private,
-            NoteType::PUBLIC => NoteType::Public,
-            discriminant => {
-                return Err(DeserializationError::InvalidValue(format!(
-                    "discriminant {discriminant} is not a valid NoteType"
-                )));
-            },
-        };
-
-        Ok(note_type)
-    }
-}
-
 // TESTS
 // ================================================================================================
 
@@ -143,9 +105,6 @@ mod tests {
     fn test_note_type_roundtrip(#[case] note_type: NoteType) -> anyhow::Result<()> {
         // String roundtrip
         assert_eq!(note_type, note_type.to_string().parse()?);
-
-        // Serialization roundtrip
-        assert_eq!(note_type, NoteType::read_from_bytes(&note_type.to_bytes())?);
 
         // Byte conversion roundtrip
         assert_eq!(note_type, NoteType::try_from(note_type.as_u8())?);

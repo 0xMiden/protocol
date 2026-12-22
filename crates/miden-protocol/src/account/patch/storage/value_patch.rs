@@ -2,13 +2,6 @@ use super::slot_patch::MergeOutcome;
 use crate::Word;
 use crate::account::{StoragePatchOperation, StorageSlotName};
 use crate::errors::AccountPatchError;
-use crate::utils::serde::{
-    ByteReader,
-    ByteWriter,
-    Deserializable,
-    DeserializationError,
-    Serializable,
-};
 
 // STORAGE VALUE PATCH
 // ================================================================================================
@@ -27,13 +20,6 @@ pub enum StorageValuePatch {
 }
 
 impl StorageValuePatch {
-    // CONSTANTS
-    // ----------------------------------------------------------------------------------------
-
-    const CREATE: u8 = 0;
-    const UPDATE: u8 = 1;
-    const REMOVE: u8 = 2;
-
     // ACCESSORS
     // ----------------------------------------------------------------------------------------
 
@@ -65,12 +51,6 @@ impl StorageValuePatch {
     /// Slot removal commits to [`Word::empty`].
     pub(super) fn committed_value(&self) -> Word {
         self.value().unwrap_or_default()
-    }
-
-    /// Maps a [`Word::empty`] value to `None` and any other value to `Some`, so that empty values
-    /// serialize compactly as a single `None` tag instead of a full [`Word`].
-    fn compact_value(value: &Word) -> Option<&Word> {
-        (!value.is_empty()).then_some(value)
     }
 
     /// Merges `other` into `self`, with `other` taking precedence.
@@ -127,50 +107,5 @@ impl StorageValuePatch {
         }
 
         Ok(MergeOutcome::Keep)
-    }
-}
-
-impl Serializable for StorageValuePatch {
-    fn write_into<W: ByteWriter>(&self, target: &mut W) {
-        match self {
-            StorageValuePatch::Create { value } => {
-                target.write_u8(Self::CREATE);
-                target.write(Self::compact_value(value));
-            },
-            StorageValuePatch::Update { value } => {
-                target.write_u8(Self::UPDATE);
-                target.write(Self::compact_value(value));
-            },
-            StorageValuePatch::Remove => {
-                target.write_u8(Self::REMOVE);
-            },
-        }
-    }
-
-    fn get_size_hint(&self) -> usize {
-        let tag_size = 0u8.get_size_hint();
-        match self {
-            StorageValuePatch::Create { value } | StorageValuePatch::Update { value } => {
-                tag_size + Self::compact_value(value).get_size_hint()
-            },
-            StorageValuePatch::Remove => tag_size,
-        }
-    }
-}
-
-impl Deserializable for StorageValuePatch {
-    fn read_from<R: ByteReader>(source: &mut R) -> Result<Self, DeserializationError> {
-        match source.read_u8()? {
-            Self::CREATE => Ok(Self::Create {
-                value: source.read::<Option<Word>>()?.unwrap_or_default(),
-            }),
-            Self::UPDATE => Ok(Self::Update {
-                value: source.read::<Option<Word>>()?.unwrap_or_default(),
-            }),
-            Self::REMOVE => Ok(Self::Remove),
-            other => Err(DeserializationError::InvalidValue(format!(
-                "unknown storage value patch variant {other}"
-            ))),
-        }
     }
 }

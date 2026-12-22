@@ -1,17 +1,9 @@
 use alloc::collections::BTreeMap;
-use alloc::string::ToString;
 use alloc::vec::Vec;
 
 use crate::account::AccountVaultDelta;
 use crate::asset::{Asset, AssetId};
 use crate::errors::AccountPatchError;
-use crate::utils::serde::{
-    ByteReader,
-    ByteWriter,
-    Deserializable,
-    DeserializationError,
-    Serializable,
-};
 use crate::{Felt, Word};
 
 /// Describes the updates to an [`AssetVault`](crate::account::AssetVault) after a transaction.
@@ -168,72 +160,12 @@ impl AccountVaultPatch {
     }
 }
 
-impl Serializable for AccountVaultPatch {
-    fn write_into<W: ByteWriter>(&self, target: &mut W) {
-        target.write_usize(self.removed_asset_ids().count());
-        target.write_many(self.removed_asset_ids());
-
-        target.write_usize(self.updated_assets().count());
-        target.write_many(self.updated_assets());
-    }
-
-    fn get_size_hint(&self) -> usize {
-        let removed_size: usize =
-            self.removed_asset_ids().map(|asset_id| asset_id.get_size_hint()).sum();
-        let updated_size: usize = self.updated_assets().map(|asset| asset.get_size_hint()).sum();
-
-        2 * 0usize.get_size_hint() + removed_size + updated_size
-    }
-}
-
-impl Deserializable for AccountVaultPatch {
-    fn read_from<R: ByteReader>(source: &mut R) -> Result<Self, DeserializationError> {
-        let num_removed_assets = source.read_usize()?;
-        let mut entries: BTreeMap<AssetId, Word> = source
-            .read_many_iter::<AssetId>(num_removed_assets)?
-            .map(|result| result.map(|id| (id, Word::empty())))
-            .collect::<Result<_, _>>()?;
-
-        let num_added_assets = source.read_usize()?;
-        for result in source.read_many_iter::<Asset>(num_added_assets)? {
-            let asset = result?;
-            entries.insert(asset.id(), asset.to_value_word());
-        }
-
-        Self::new(entries).map_err(|err| DeserializationError::InvalidValue(err.to_string()))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use assert_matches::assert_matches;
 
     use super::*;
-    use crate::asset::{FungibleAsset, NonFungibleAsset};
-    use crate::testing::account_id::ACCOUNT_ID_PRIVATE_SENDER;
-
-    #[test]
-    fn account_vault_patch_serde() -> anyhow::Result<()> {
-        let empty_patch = AccountVaultPatch::default();
-        let serialized = empty_patch.to_bytes();
-        let deserialized = AccountVaultPatch::read_from_bytes(&serialized)?;
-        assert_eq!(empty_patch, deserialized);
-        assert_eq!(empty_patch.get_size_hint(), serialized.len());
-
-        let asset_0: Asset = FungibleAsset::mock(100);
-        let asset_1: Asset =
-            FungibleAsset::new(ACCOUNT_ID_PRIVATE_SENDER.try_into()?, 500_000)?.into();
-        let asset_2: Asset = NonFungibleAsset::mock(&[10]);
-        let asset_3: Asset = NonFungibleAsset::mock(&[20]);
-        let patch = AccountVaultPatch::from_iters([asset_0, asset_1, asset_2], [asset_3]);
-
-        let serialized = patch.to_bytes();
-        let deserialized = AccountVaultPatch::read_from_bytes(&serialized)?;
-        assert_eq!(deserialized, patch);
-        assert_eq!(patch.get_size_hint(), serialized.len());
-
-        Ok(())
-    }
+    use crate::asset::NonFungibleAsset;
 
     /// Returns a vault patch that adds `num_updates` distinct non-fungible assets.
     fn vault_patch_with_updates(num_updates: usize) -> anyhow::Result<AccountVaultPatch> {

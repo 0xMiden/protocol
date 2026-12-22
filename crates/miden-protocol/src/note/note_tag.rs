@@ -2,15 +2,7 @@ use core::fmt;
 
 use miden_crypto::Felt;
 
-use super::{
-    AccountId,
-    ByteReader,
-    ByteWriter,
-    Deserializable,
-    DeserializationError,
-    NoteError,
-    Serializable,
-};
+use super::{AccountId, NoteError};
 // NOTE TAG
 // ================================================================================================
 
@@ -151,26 +143,6 @@ impl From<NoteTag> for u32 {
 impl From<NoteTag> for Felt {
     fn from(tag: NoteTag) -> Self {
         Felt::from(tag.as_u32())
-    }
-}
-
-// SERIALIZATION
-// ================================================================================================
-
-impl Serializable for NoteTag {
-    fn write_into<W: ByteWriter>(&self, target: &mut W) {
-        self.as_u32().write_into(target);
-    }
-
-    fn get_size_hint(&self) -> usize {
-        core::mem::size_of::<u32>()
-    }
-}
-
-impl Deserializable for NoteTag {
-    fn read_from<R: ByteReader>(source: &mut R) -> Result<Self, DeserializationError> {
-        let tag = u32::read_from(source)?;
-        Ok(Self::new(tag))
     }
 }
 
