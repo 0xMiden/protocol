@@ -183,3 +183,26 @@ fn transaction_script_rejects_invalid_entrypoint_and_malformed_mast() {
         Some(DeserializationError::InvalidValue(message)) if message.contains("budget exhausted")
     );
 }
+
+/// The seed is secret, so its bytes must not appear in the `Debug` output of the decoded message.
+#[test]
+fn decoded_ies_seal_seed_debug_omits_seed() -> anyhow::Result<()> {
+    let seed = miden_protocol::transaction::IesSealSeed::new([171; 32]);
+    let decoded = proto::transaction::IesSealSeed::from(&seed).decode_fields()?;
+
+    assert!(!format!("{decoded:?}").contains("171"));
+    assert_eq!(decoded.verify()?, seed);
+
+    Ok(())
+}
+
+#[rstest::rstest]
+#[case::too_short(31)]
+#[case::too_long(33)]
+fn ies_seal_seed_rejects_invalid_length(#[case] num_bytes: usize) {
+    let error = proto::transaction::IesSealSeed { seed: vec![0; num_bytes] }
+        .decode_fields()
+        .unwrap_err();
+
+    assert!(error_source::<DeserializationError>(&error).is_some());
+}

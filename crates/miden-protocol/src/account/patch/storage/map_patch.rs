@@ -4,13 +4,6 @@ use super::slot_patch::MergeOutcome;
 use crate::Word;
 use crate::account::{StorageMap, StorageMapKey, StoragePatchOperation, StorageSlotName};
 use crate::errors::AccountPatchError;
-use crate::utils::serde::{
-    ByteReader,
-    ByteWriter,
-    Deserializable,
-    DeserializationError,
-    Serializable,
-};
 
 // STORAGE MAP PATCH
 // ================================================================================================
@@ -33,13 +26,6 @@ pub enum StorageMapPatch {
 }
 
 impl StorageMapPatch {
-    // CONSTANTS
-    // ----------------------------------------------------------------------------------------
-
-    const CREATE: u8 = 0;
-    const UPDATE: u8 = 1;
-    const REMOVE: u8 = 2;
-
     // ACCESSORS
     // ----------------------------------------------------------------------------------------
 
@@ -134,47 +120,6 @@ impl StorageMapPatch {
     }
 }
 
-impl Serializable for StorageMapPatch {
-    fn write_into<W: ByteWriter>(&self, target: &mut W) {
-        match self {
-            StorageMapPatch::Create { entries } => {
-                target.write_u8(Self::CREATE);
-                target.write(entries);
-            },
-            StorageMapPatch::Update { entries } => {
-                target.write_u8(Self::UPDATE);
-                target.write(entries);
-            },
-            StorageMapPatch::Remove => {
-                target.write_u8(Self::REMOVE);
-            },
-        }
-    }
-
-    fn get_size_hint(&self) -> usize {
-        let tag_size = 0u8.get_size_hint();
-        match self {
-            StorageMapPatch::Create { entries } | StorageMapPatch::Update { entries } => {
-                tag_size + entries.get_size_hint()
-            },
-            StorageMapPatch::Remove => tag_size,
-        }
-    }
-}
-
-impl Deserializable for StorageMapPatch {
-    fn read_from<R: ByteReader>(source: &mut R) -> Result<Self, DeserializationError> {
-        match source.read_u8()? {
-            Self::CREATE => Ok(Self::Create { entries: source.read()? }),
-            Self::UPDATE => Ok(Self::Update { entries: source.read()? }),
-            Self::REMOVE => Ok(Self::Remove),
-            other => Err(DeserializationError::InvalidValue(format!(
-                "unknown storage map patch variant {other}"
-            ))),
-        }
-    }
-}
-
 // STORAGE MAP PATCH ENTRIES
 // ================================================================================================
 
@@ -216,17 +161,6 @@ impl StorageMapPatchEntries {
         self.0.is_empty()
     }
 
-    /// Returns an iterator over the keys of the cleared entries, i.e. those whose value is
-    /// [`Word::empty`].
-    fn cleared_entries(&self) -> impl Iterator<Item = &StorageMapKey> + Clone {
-        self.0.iter().filter(|(_, value)| value.is_empty()).map(|(key, _)| key)
-    }
-
-    /// Returns an iterator over the updated entries, i.e. those whose value is not [`Word::empty`].
-    fn updated_entries(&self) -> impl Iterator<Item = (&StorageMapKey, &Word)> + Clone {
-        self.0.iter().filter(|(_, value)| !value.is_empty())
-    }
-
     /// Merges `other` into these entries, with the entries of `other` taking precedence.
     fn merge(&mut self, other: Self) {
         self.0.extend(other.0);
@@ -255,56 +189,5 @@ impl FromIterator<(StorageMapKey, Word)> for StorageMapPatchEntries {
 impl From<StorageMap> for StorageMapPatchEntries {
     fn from(map: StorageMap) -> Self {
         StorageMapPatchEntries::from_raw(map.into_entries().into_iter().collect())
-    }
-}
-
-impl Serializable for StorageMapPatchEntries {
-    /// Serializes the cleared and updated entries separately. Because the value of a cleared entry
-    /// is always [`Word::empty`], only its key is written, saving [`Word::SERIALIZED_SIZE`] bytes
-    /// per cleared entry compared to writing the empty value.
-    fn write_into<W: ByteWriter>(&self, target: &mut W) {
-        target.write_usize(self.cleared_entries().count());
-        target.write_many(self.cleared_entries());
-
-        target.write_usize(self.updated_entries().count());
-        target.write_many(self.updated_entries());
-    }
-
-    fn get_size_hint(&self) -> usize {
-        let num_cleared = self.cleared_entries().count();
-        let num_updated = self.updated_entries().count();
-
-        num_cleared.get_size_hint()
-            + num_cleared * StorageMapKey::SERIALIZED_SIZE
-            + num_updated.get_size_hint()
-            + num_updated * (StorageMapKey::SERIALIZED_SIZE + Word::SERIALIZED_SIZE)
-    }
-}
-
-impl Deserializable for StorageMapPatchEntries {
-    fn read_from<R: ByteReader>(source: &mut R) -> Result<Self, DeserializationError> {
-        let mut entries = BTreeMap::new();
-
-        let num_cleared = source.read_usize()?;
-        for key in source.read_many_iter::<StorageMapKey>(num_cleared)? {
-            let key = key?;
-            if entries.insert(key, Word::empty()).is_some() {
-                return Err(DeserializationError::InvalidValue(format!(
-                    "duplicate key {key} in storage map patch entries"
-                )));
-            }
-        }
-
-        let num_updated = source.read_usize()?;
-        for entry in source.read_many_iter::<(StorageMapKey, Word)>(num_updated)? {
-            let (key, value) = entry?;
-            if entries.insert(key, value).is_some() {
-                return Err(DeserializationError::InvalidValue(format!(
-                    "duplicate key {key} in storage map patch entries"
-                )));
-            }
-        }
-
-        Ok(Self::from_raw(entries))
     }
 }

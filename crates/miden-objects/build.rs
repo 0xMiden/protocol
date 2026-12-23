@@ -245,10 +245,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     prost.field_attribute(
         ".transaction.IesSealSeed.seed",
-        quote!(#[proto_decode(bytes = crate::decoded::primitives::Canonical<
-            miden_protocol::transaction::IesSealSeed
-        >)])
-        .to_string(),
+        quote!(#[proto_decode(bytes = crate::decoded::transaction::IesSealSeedBytes)]).to_string(),
     );
     prost.field_attribute(
         ".account_file.AuthSecretKey.key.ecdsa_k256_keccak",

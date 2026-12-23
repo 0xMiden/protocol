@@ -1,5 +1,4 @@
 use alloc::boxed::Box;
-use alloc::string::ToString;
 use core::fmt;
 
 use miden_crypto::merkle::smt::LeafIndex;
@@ -10,16 +9,7 @@ use crate::asset::vault::AssetClass;
 use crate::asset::{Asset, AssetComposition, FungibleAsset, NonFungibleAsset};
 use crate::crypto::merkle::smt::SMT_DEPTH;
 use crate::errors::AssetError;
-use crate::utils::serde::{
-    ByteReader,
-    ByteWriter,
-    Deserializable,
-    DeserializationError,
-    Serializable,
-};
 use crate::{Felt, Hasher, Word};
-
-type AssetIdVersion = u8;
 
 /// The unique identifier of an [`Asset`] in the [`AssetVault`](crate::asset::AssetVault).
 ///
@@ -54,17 +44,6 @@ pub struct AssetId {
 }
 
 impl AssetId {
-    /// The serialized size of an [`AssetId`] with [`AssetComposition::Fungible`] in bytes.
-    ///
-    /// The asset class of a fungible asset is always empty and so it is not serialized.
-    const FUNGIBLE_SERIALIZED_SIZE: usize = core::mem::size_of::<AssetIdVersion>()
-        + AssetComposition::SERIALIZED_SIZE
-        + AccountId::SERIALIZED_SIZE;
-
-    /// The serialized size of an [`AssetId`] with any other [`AssetComposition`] in bytes.
-    const NON_FUNGIBLE_SERIALIZED_SIZE: usize =
-        Self::FUNGIBLE_SERIALIZED_SIZE + AssetClass::SERIALIZED_SIZE;
-
     // BIT LAYOUT CONSTANTS
     // --------------------------------------------------------------------------------------------
 
@@ -302,63 +281,12 @@ impl From<NonFungibleAsset> for AssetId {
     }
 }
 
-// SERIALIZATION
-// ================================================================================================
-
-impl Serializable for AssetId {
-    /// Serializes the ID from its parts rather than from its [`Word`] representation. Because the
-    /// asset class of a fungible asset is always empty, it is not written, saving
-    /// [`AssetClass::SERIALIZED_SIZE`] bytes per fungible ID.
-    fn write_into<W: ByteWriter>(&self, target: &mut W) {
-        target.write(AssetId::VERSION_1);
-        target.write(self.composition);
-        target.write(self.faucet_id);
-
-        if !self.composition.is_fungible() {
-            target.write(self.asset_class);
-        }
-    }
-
-    fn get_size_hint(&self) -> usize {
-        if self.composition.is_fungible() {
-            Self::FUNGIBLE_SERIALIZED_SIZE
-        } else {
-            Self::NON_FUNGIBLE_SERIALIZED_SIZE
-        }
-    }
-}
-
-impl Deserializable for AssetId {
-    fn read_from<R: ByteReader>(source: &mut R) -> Result<Self, DeserializationError> {
-        let version: u8 = source.read()?;
-
-        if version != Self::VERSION_1 {
-            return Err(DeserializationError::InvalidValue(format!(
-                "asset version is {} but only version {} is supported",
-                version,
-                Self::VERSION_1,
-            )));
-        }
-
-        let composition: AssetComposition = source.read()?;
-        let faucet_id: AccountId = source.read()?;
-        let asset_class = if composition.is_fungible() {
-            AssetClass::default()
-        } else {
-            source.read()?
-        };
-
-        Self::new(asset_class, faucet_id, composition)
-            .map_err(|err| DeserializationError::InvalidValue(err.to_string()))
-    }
-}
-
 // TESTS
 // ================================================================================================
 
 #[cfg(test)]
 mod tests {
-    use assert_matches::assert_matches;
+    use alloc::string::ToString;
 
     use super::*;
     use crate::asset::AssetComposition;
@@ -378,9 +306,6 @@ mod tests {
         assert_eq!(id.composition(), AssetComposition::Fungible);
         let roundtripped = AssetId::try_from(id.to_word())?;
         assert_eq!(id, roundtripped);
-        assert_eq!(id, AssetId::read_from_bytes(&id.to_bytes())?);
-        assert_eq!(id.to_bytes().len(), AssetId::FUNGIBLE_SERIALIZED_SIZE);
-        assert_eq!(id.to_bytes().len(), id.get_size_hint());
 
         // Non-fungible: asset_class can be non-zero.
         let id = AssetId::new(
@@ -391,9 +316,6 @@ mod tests {
         assert_eq!(id.composition(), AssetComposition::None);
         let roundtripped = AssetId::try_from(id.to_word())?;
         assert_eq!(id, roundtripped);
-        assert_eq!(id, AssetId::read_from_bytes(&id.to_bytes())?);
-        assert_eq!(id.to_bytes().len(), AssetId::NON_FUNGIBLE_SERIALIZED_SIZE);
-        assert_eq!(id.to_bytes().len(), id.get_size_hint());
 
         Ok(())
     }
@@ -437,14 +359,5 @@ mod tests {
         assert_eq!(asset_metadata(non_fungible), 0b0000_0001);
 
         Ok(())
-    }
-
-    #[test]
-    fn asset_id_deserialization_rejects_unsupported_version() {
-        let error = AssetId::read_from_bytes(&[0]).unwrap_err();
-
-        assert_matches!(error, DeserializationError::InvalidValue(message) => {
-            assert!(message.contains("asset version is 0"));
-        });
     }
 }

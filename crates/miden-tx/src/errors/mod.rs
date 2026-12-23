@@ -24,6 +24,7 @@ use miden_protocol::crypto::merkle::smt::SmtProofError;
 use miden_protocol::errors::{
     AccountCodeUpgradeError,
     AccountDeltaError,
+    AccountPatchError,
     AssetError,
     BoundSignatureError,
     CodePatchError,
@@ -237,6 +238,8 @@ pub enum TransactionKernelError {
     AccountDeltaAddAssetFailed(#[source] AccountDeltaError),
     #[error("failed to remove asset from account delta")]
     AccountDeltaRemoveAssetFailed(#[source] AccountDeltaError),
+    #[error("account patch of the transaction is invalid")]
+    InvalidAccountPatch(#[source] AccountPatchError),
     #[error("failed to add asset to note")]
     FailedToAddAssetToNote(#[source] NoteError),
     #[error(

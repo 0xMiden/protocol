@@ -14,7 +14,6 @@ use miden_protocol::transaction::{
     TransactionScript,
     TxAccountUpdate,
 };
-use miden_protocol::utils::serde::Serializable;
 
 use crate::proto;
 
@@ -59,7 +58,7 @@ impl From<&TransactionArgs> for proto::transaction::TransactionArgs {
 
 impl From<&IesSealSeed> for proto::transaction::IesSealSeed {
     fn from(value: &IesSealSeed) -> Self {
-        Self { seed: value.to_bytes() }
+        Self { seed: value.as_bytes().to_vec() }
     }
 }
 

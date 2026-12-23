@@ -754,10 +754,10 @@ mod tests {
                     AccountVaultDelta::from_iters(add.then_some(added), remove.then_some(removed));
                 let mut vault_patch = AccountVaultPatch::default();
                 if add {
-                    vault_patch.insert_asset(added);
+                    vault_patch.insert_asset(added)?;
                 }
                 if remove {
-                    vault_patch.remove_asset(removed.id());
+                    vault_patch.remove_asset(removed.id())?;
                 }
                 let code = AccountCodePatch::new(has_code.then(AccountCode::mock));
                 let delta = AccountDelta::new(
@@ -789,29 +789,7 @@ mod tests {
     }
 
     #[test]
-    fn account_delta_size_hint() {
-        let storage_patch = AccountStoragePatch::new();
-        assert_eq!(storage_patch.to_bytes().len(), storage_patch.get_size_hint());
-
-        let storage_patch = AccountStoragePatch::from_iters(
-            [StorageSlotName::mock(1)],
-            [
-                (StorageSlotName::mock(2), Word::from([1, 1, 1, 1u32])),
-                (StorageSlotName::mock(3), Word::from([1, 1, 0, 1u32])),
-            ],
-            [(
-                StorageSlotName::mock(4),
-                StorageMapPatch::from_iters(
-                    [
-                        StorageMapKey::from_array([1, 1, 1, 0]),
-                        StorageMapKey::from_array([0, 1, 1, 1]),
-                    ],
-                    [(StorageMapKey::from_array([1, 1, 1, 1]), Word::from([1, 1, 1, 1u32]))],
-                ),
-            )],
-        );
-        assert_eq!(storage_patch.to_bytes().len(), storage_patch.get_size_hint());
-
+    fn account_code_size_hint() {
         let account_code = AccountCode::mock();
         assert_eq!(account_code.to_bytes().len(), account_code.get_size_hint());
     }
