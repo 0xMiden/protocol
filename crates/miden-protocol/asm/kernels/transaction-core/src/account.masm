@@ -1059,7 +1059,7 @@ pub proc upgrade(code_upgrade_commitment: Commitment, storage_upgrade_commitment
         # => [NEW_AUTH_ROOT, procedures_ptr, removed_roots_ptr, removed_roots_end_ptr,
         #     added_roots_ptr, added_roots_end_ptr, STORAGE_UPGRADE_COMMITMENT]
 
-        exec.compute_upgraded_code_commitment
+        exec.merge_code_upgrade
         # => [NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
 
         # store the empty word if the upgraded code is the current code, so that the upgrade is a
@@ -2400,7 +2400,7 @@ end
 #!
 #! The procedures following the authentication procedure at index 0 are sorted and unique, which
 #! `validate_procedures` enforces for new accounts and the strictly sorted merge of
-#! `compute_upgraded_code_commitment` guarantees for code upgrades. They are searched with
+#! `merge_code_upgrade` guarantees for code upgrades. They are searched with
 #! `sorted_array::find_word`, whose cost does not depend on the number of procedures, and the
 #! authentication procedure is compared against directly.
 #!
@@ -2567,13 +2567,13 @@ proc pipe_upgrade_procedure_roots(
     # => [ROOTS_COMMITMENT, end_ptr]
 end
 
-#! Computes the procedures of the native account code after the loaded code upgrade and returns
-#! their commitment.
+#! Merges the loaded code upgrade into the procedures of the native account code and returns the
+#! commitment to the upgraded procedures.
 #!
-#! The procedures are written to procedures_ptr. The authentication procedure is the new one of the
-#! upgrade, or the current one if the upgrade keeps it. The other procedures are the union of the
-#! current procedures that the upgrade does not remove and the procedures it adds, merged in
-#! ascending order in one pass over the sorted lists.
+#! The upgraded procedures are written to procedures_ptr. The authentication procedure is the new
+#! one of the upgrade, or the current one if the upgrade keeps it. The other procedures are the
+#! union of the current procedures that the upgrade does not remove and the procedures it adds,
+#! merged in ascending order in one pass over the sorted lists.
 #!
 #! Inputs:  [NEW_AUTH_ROOT, procedures_ptr, removed_roots_ptr, removed_roots_end_ptr,
 #!           added_roots_ptr, added_roots_end_ptr]
@@ -2592,7 +2592,7 @@ end
 #! - an added procedure is already a current procedure following the authentication procedure.
 #! - the number of upgraded procedures is less than 2 or more than 256.
 #! - the root of the upgraded authentication procedure appears among the other upgraded procedures.
-proc compute_upgraded_code_commitment(
+proc merge_code_upgrade(
     new_auth_root: AccountProcedureRoot,
     procedures_ptr: ptr<AccountProcedureRoot>,
     removed_roots_ptr: ptr<AccountProcedureRoot>,
