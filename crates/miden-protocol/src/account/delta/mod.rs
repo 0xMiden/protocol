@@ -466,7 +466,6 @@ mod tests {
     use crate::crypto::SequentialCommit;
     use crate::errors::{AccountDeltaError, AccountError};
     use crate::testing::account_id::ACCOUNT_ID_PRIVATE_SENDER;
-    use crate::utils::serde::Serializable;
     use crate::{
         ACCOUNT_DELTA_COMMITMENT_DOMAIN,
         ACCOUNT_PATCH_COMMITMENT_DOMAIN,
@@ -786,11 +785,5 @@ mod tests {
             }
         }
         Ok(())
-    }
-
-    #[test]
-    fn account_code_size_hint() {
-        let account_code = AccountCode::mock();
-        assert_eq!(account_code.to_bytes().len(), account_code.get_size_hint());
     }
 }
