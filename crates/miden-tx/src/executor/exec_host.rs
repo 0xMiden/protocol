@@ -244,10 +244,10 @@ where
     ///
     /// The kernel asserts that the code patch creates or the code tree contains the procedures
     /// that an upgrade of a public account adds, so the patch of a public account carries minimal
-    /// code. The upgraded code of a private account must contain the full code of its procedures,
-    /// so the host gets the code of each added procedure and of the new authentication procedure
-    /// that the current code does not contain from the data store, and rejects the upgrade if the
-    /// data store does not provide it.
+    /// code. The upgraded code of a private account must contain the code of its procedures, so the
+    /// host gets the forest of each added procedure and of the new authentication procedure that
+    /// the current code does not contain from the data store, and rejects the upgrade if the data
+    /// store does not provide one.
     async fn on_account_before_code_upgrade(
         &mut self,
         code_upgrade: AccountCodeUpgrade,

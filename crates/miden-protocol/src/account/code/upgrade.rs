@@ -259,9 +259,11 @@ fn into_sorted_set(
 #[cfg(test)]
 mod tests {
     use alloc::collections::BTreeSet;
+    use alloc::sync::Arc;
     use alloc::vec::Vec;
 
     use assert_matches::assert_matches;
+    use miden_core::advice::AdviceMap;
 
     use super::AccountCodeUpgrade;
     use crate::account::component::AccountComponentMetadata;
@@ -487,6 +489,28 @@ mod tests {
             let node_id = mast.find_procedure_root(procedure.as_word());
             assert!(node_id.is_some_and(|node_id| !mast[node_id].is_external()));
         }
+
+        Ok(())
+    }
+
+    /// The advice map entries of the provided forests override the entries of the current code
+    /// with the same key.
+    #[test]
+    fn apply_upgrade_overrides_advice_map_entries_of_current_code() -> anyhow::Result<()> {
+        let key = Word::from([1, 2, 3, 4u32]);
+        let with_advice_value = |code: AccountCode, value: u32| {
+            let advice_map = AdviceMap::from_iter([(key, vec![Felt::from(value)])]);
+            let mast = (*code.mast()).clone().with_advice_map(advice_map);
+            AccountCode::from_parts(Arc::new(mast), code.procedures().to_vec())
+        };
+        let current_code = with_advice_value(AccountCode::mock(), 1)?;
+        let new_code = with_advice_value(add_code(NoopAuthComponent.into()), 2)?;
+        let upgrade = AccountCodeUpgrade::from_code_diff(&current_code, &new_code);
+
+        let upgraded_code = current_code.apply_upgrade(&upgrade, &[new_code.mast()])?;
+
+        let value = upgraded_code.mast().advice_map().get(&key).map(|value| value.to_vec());
+        assert_eq!(value, Some(vec![Felt::from(2u32)]));
 
         Ok(())
     }
