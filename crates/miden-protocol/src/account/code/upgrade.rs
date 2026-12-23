@@ -304,7 +304,8 @@ mod tests {
     }
 
     /// Applying the upgrade from the difference of two codes to the first code results in the
-    /// procedures of the second code.
+    /// procedures of the second code. The procedures that the first code lacks have code if the
+    /// forest of the second code is provided and are external otherwise.
     #[rstest::rstest]
     #[case::add_procedures(AccountCode::mock(), add_code(NoopAuthComponent.into()))]
     #[case::remove_procedures(add_code(NoopAuthComponent.into()), AccountCode::mock())]
@@ -315,13 +316,28 @@ mod tests {
     fn upgrade_from_code_diff_results_in_new_code(
         #[case] current_code: AccountCode,
         #[case] new_code: AccountCode,
+        #[values(false, true)] provides_new_code: bool,
     ) -> anyhow::Result<()> {
         let upgrade = AccountCodeUpgrade::from_code_diff(&current_code, &new_code);
+        let procedure_forests = if provides_new_code {
+            vec![new_code.mast()]
+        } else {
+            Vec::new()
+        };
 
-        let upgraded_code = current_code.apply_upgrade(&upgrade)?;
+        let upgraded_code = current_code.apply_upgrade(&upgrade, &procedure_forests)?;
 
         assert_eq!(upgraded_code.procedures(), new_code.procedures());
         assert_eq!(upgraded_code.commitment(), new_code.commitment());
+
+        let mast = upgraded_code.mast();
+        for procedure in upgraded_code.procedures() {
+            let node_id = mast
+                .find_procedure_root(procedure.as_word())
+                .expect("upgraded procedure should be a root of the upgraded code");
+            let has_code = current_code.procedures().contains(procedure) || provides_new_code;
+            assert_eq!(!mast[node_id].is_external(), has_code);
+        }
 
         // the code of the removed procedures is left out of the upgraded code
         let removed_procedures = current_code
@@ -442,7 +458,7 @@ mod tests {
         #[case] upgrade: AccountCodeUpgrade,
         #[case] is_expected_error: fn(&AccountCodeUpgradeError) -> bool,
     ) -> anyhow::Result<()> {
-        let result = add_code(NoopAuthComponent.into()).apply_upgrade(&upgrade);
+        let result = add_code(NoopAuthComponent.into()).apply_upgrade(&upgrade, &[]);
 
         assert!(result.as_ref().is_err_and(is_expected_error), "unexpected result: {result:?}");
 
@@ -462,7 +478,7 @@ mod tests {
             Some(procedure),
         )?;
 
-        let upgraded_code = code.apply_upgrade(&upgrade)?;
+        let upgraded_code = code.apply_upgrade(&upgrade, &[])?;
 
         assert_eq!(upgraded_code.procedures()[0], procedure);
         assert!(upgraded_code.procedures()[1..].contains(&auth_procedure));

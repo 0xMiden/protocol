@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::Context;
 use assert_matches::assert_matches;
 use miden_crypto::rand::EidosRandomCoin;
+use miden_processor::mast::MastForest;
 use miden_processor::{ProcessorError, Word};
 use miden_protocol::account::auth::AuthScheme;
 use miden_protocol::account::component::AccountComponentMetadata;
@@ -1376,6 +1377,10 @@ async fn test_account_upgrade_stores_code_upgrade(
 /// Tests that a transaction replaces the code of the native account in its final state and patch,
 /// and that an upgrade to the current code leaves the code unchanged.
 ///
+/// The patch of a private account carries the code of each upgraded procedure that the code built
+/// from the new components contains, and the patch of a public account carries minimal code.
+/// Neither carries the code of the removed procedures.
+///
 /// The final state takes the code commitment from the kernel and the patch takes the code from the
 /// host, so both must compute the same upgraded code.
 ///
@@ -1405,8 +1410,10 @@ async fn test_account_upgrade_stores_code_upgrade(
 async fn test_account_upgrade_replaces_code(
     #[case] initial_components: Vec<AccountComponent>,
     #[case] new_components: Vec<AccountComponent>,
+    #[values(AccountType::Private, AccountType::Public)] account_type: AccountType,
 ) -> anyhow::Result<()> {
     let account = AccountBuilder::new([7; 32])
+        .account_type(account_type)
         .with_components(initial_components)
         .build_existing()?;
     let new_code = AccountCode::from_components(&new_components)?;
@@ -1453,11 +1460,37 @@ async fn test_account_upgrade_replaces_code(
     assert_eq!(patch_code.is_some(), is_upgrade);
     if let Some(patch_code) = patch_code {
         assert_eq!(patch_code.procedures(), new_code.procedures());
+
+        let mast = patch_code.mast();
+        let new_mast = new_code.mast();
+        for procedure in patch_code.procedures() {
+            let is_external = |mast: &MastForest| {
+                mast.find_procedure_root(procedure.as_word())
+                    .map(|node_id| mast[node_id].is_external())
+                    .context("upgraded procedure is not a procedure root")
+            };
+            if account_type.is_public() {
+                assert!(is_external(&mast)?);
+            } else if !is_external(&new_mast)? {
+                assert!(!is_external(&mast)?);
+            }
+        }
+        let removed_procedures = account
+            .code()
+            .procedures()
+            .iter()
+            .filter(|procedure| !new_code.procedures().contains(procedure));
+        for procedure in removed_procedures {
+            assert!(mast.find_procedure_root(procedure.as_word()).is_none());
+        }
     }
 
     let mut expected_account = account;
     expected_account.apply_patch(executed_tx.account_patch())?;
     assert_eq!(expected_account.to_commitment(), executed_tx.final_account().to_commitment());
+    if let Some(patch_code) = patch_code {
+        assert_eq!(expected_account.code(), patch_code);
+    }
 
     // Check account upgrades can be proven.
     LocalTransactionProver::default().prove(provable_tx)?;
