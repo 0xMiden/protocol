@@ -4,6 +4,7 @@ an entry is the `(#N)` that GitHub appends to the subject of the squash commit t
 holding just the name of another entry adds its PR to the links of that entry instead.
 """
 
+import argparse
 import re
 import subprocess
 import sys
@@ -27,6 +28,13 @@ def pr_of(path: Path) -> int:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "release_tag",
+        help="tag of the GitHub release to prepare (e.g. v1.0.0-rc.1), used as the .changelog/<tag>/ directory name",
+    )
+    args = parser.parse_args()
+
     nested = [str(p) for p in SRC.rglob("*.md") if p.parent != SRC]
     if nested:
         sys.exit(f"Entries must be directly in {SRC}/, move or remove: {', '.join(nested)}")
@@ -45,7 +53,7 @@ def main() -> None:
             entries.append(f)
         links[target].add(prs[f.stem])
 
-    dst = Path(".changelog") / sys.argv[1]
+    dst = Path(".changelog") / args.release_tag
     dst.mkdir(exist_ok=True)
     for f in entries:
         refs = ", ".join(f"[#{n}]({PR_URL}/{n})" for n in sorted(links[f.stem]))
