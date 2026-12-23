@@ -28,7 +28,8 @@ use {
 const INPUT_NOTE_LIST_KEY = word("miden::batch_kernel::input_note_list")
 const OUTPUT_NOTE_LIST_KEY = word("miden::batch_kernel::output_note_list")
 
-# Initial value of the `batch_expiration_block_num` running minimum (`u32::MAX`).
+# Initial value of the `batch_expiration_block_num` running minimum (`u32::MAX`). Equals
+# `BlockNumber::MAX` in `src/block/block_number.rs`, the initial value `ProposedBatch` uses.
 const MAX_BLOCK_NUM = 0xFFFFFFFF
 
 # ERRORS
@@ -241,7 +242,7 @@ end
 
 #! Loads to memory and verifies the batch's structural commitments from the advice provider.
 #!
-#! Performs two steps:
+#! Performs three steps:
 #! - Layer 1: pipes the `(tx_id, account_id)` tuples from the advice map keyed by `BATCH_ID` into
 #!   [`memory::TX_TUPLES_PTR`], asserting that the sequential hash of the piped data matches
 #!   `BATCH_ID`. The number of transactions is derived from the piped length, validated to be
@@ -366,25 +367,18 @@ pub proc prepare_batch(batch_id: BatchId)
         # => [tx_index]
 
         # Accumulate the expiration running minimum from the advice stack.
-        # AS => [expiration, ...]
+        # AS => [expiration_block_num_i, ...]
         adv_push
-        # OS => [expiration, tx_index]
+        # OS => [expiration_block_num_i, tx_index]
         # AS => [...]
 
         u32assert.err=ERR_BATCH_TX_EXPIRATION_NOT_U32
-        # => [expiration, tx_index]
+        # => [expiration_block_num_i, tx_index]
 
-        dup exec.memory::get_batch_expiration_block_num
-        # => [current_min, expiration, expiration, tx_index]
+        exec.memory::get_batch_expiration_block_num u32min
+        # => [batch_expiration_block_num, tx_index]
 
-        u32lt
-        # => [is_new_min, expiration, tx_index]
-
-        if.true
-            exec.memory::set_batch_expiration_block_num
-        else
-            drop
-        end
+        exec.memory::set_batch_expiration_block_num
         # => [tx_index]
 
         dup neq.0
