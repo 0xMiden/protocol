@@ -26,7 +26,7 @@ impl StandardNoteAttachment {
             StandardNoteAttachment::PswapAttachment => NoteAttachmentScheme::new_const(3u16),
             StandardNoteAttachment::UsdcxMint => NoteAttachmentScheme::new_const(4u16),
             StandardNoteAttachment::UsdcxBurn => NoteAttachmentScheme::new_const(5u16),
-            StandardNoteAttachment::EncryptedAssets => NoteAttachmentScheme::new_const(8u16),
+            StandardNoteAttachment::EncryptedAssets => NoteAttachmentScheme::new_const(6u16),
         }
     }
 }
