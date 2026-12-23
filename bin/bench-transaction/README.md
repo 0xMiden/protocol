@@ -80,6 +80,20 @@ Cycle counts and elapsed time are measured separately:
 
   This group uses [Criterion.rs](https://github.com/bheisler/criterion.rs) to measure elapsed time. Benchmark IDs use separate path segments for the account's signing scheme (`falcon` or `ecdsa`) and, for proving benchmarks, the proof hash (`eidos`). Network-authenticated CLAIM and B2AGG transactions omit the signing-scheme segment. Example IDs include `Execute transaction/falcon/single-p2id-note` and `Execute and prove transaction/eidos/falcon/single-p2id-note`.
 
+### Batch Benchmarks
+
+The batch kernel is benchmarked over batches of synthetic transactions built with `MockProvenTxBuilder`, which carry dummy proofs and are never executed:
+
+- 1 transaction consuming and creating 1 note
+- 8, 32 and 128 transactions, each consuming and creating 2 notes
+- 1024 transactions, each consuming and creating 1 note
+- 8 transactions, each consuming the note the previous one created, so that all but the first input and the last output are erased within the batch
+
+The kernel does not yet verify transaction proofs, so its work depends only on the number of transactions and notes. Once it verifies them, these figures become a lower bound.
+
+- Cycle counts: the trace lengths of each batch kernel execution, with the same fields as the `trace` section of `bench-tx.json`, are stored in [`bench-batch.json`](bench-batch.json).
+- Elapsed time: `Execute batch` measures batch kernel execution with Criterion.rs, excluding batch construction. Batch proving is not benchmarked: its cost follows from the trace lengths in `bench-batch.json`, which do not depend on the machine.
+
 ## Running Benchmarks
 
 From the repository root, run cycle counting and latency measurements independently:
@@ -87,9 +101,10 @@ From the repository root, run cycle counting and latency measurements independen
 ```bash
 make bench-tx-cycles
 make bench-tx-time
+make bench-batch-time
 ```
 
-`make bench-tx-cycles` updates `bench-tx.json` and `code-registry-size.json` using a release build. `make bench-tx-time` measures transaction latency using Cargo's bench profile. `make bench-tx` runs both commands in sequence.
+`make bench-tx-cycles` updates `bench-tx.json`, `bench-batch.json` and `code-registry-size.json` using a release build. `make bench-tx-time` measures transaction latency and `make bench-batch-time` batch execution latency, using Cargo's bench profile. `make bench-tx` runs all three commands in sequence.
 
 To measure execution and proving of a single-note ECDSA P2ID transaction with eight Rayon workers:
 
