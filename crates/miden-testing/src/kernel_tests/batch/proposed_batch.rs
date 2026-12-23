@@ -10,6 +10,7 @@ use miden_protocol::asset::NonFungibleAsset;
 use miden_protocol::batch::{BatchCodePatch, BatchNoteTree, ProposedBatch};
 use miden_protocol::block::BlockNumber;
 use miden_protocol::crypto::merkle::MerkleError;
+use miden_protocol::crypto::merkle::smt::LeafIndex;
 use miden_protocol::errors::{BatchAccountUpdateError, ProposedBatchError, ProvenBatchError};
 use miden_protocol::note::{
     Note,
@@ -39,6 +40,7 @@ use miden_tx::LocalTransactionProver;
 use miden_tx_batch::{BatchExecutor, LocalBatchProver};
 use rand::rngs::SmallRng;
 use rand::{RngExt, SeedableRng};
+use rstest::rstest;
 
 use super::proven_tx_builder::MockProvenTxBuilder;
 use crate::kernel_tests::block::utils::code_patch_sharing_mock_code;
@@ -375,38 +377,45 @@ fn too_many_output_notes_before_erasure() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Tests that the batch note tree is built over the batch's final output notes: its root matches a
-/// tree built independently from `output_notes()` and it has one leaf per output note.
-#[test]
-fn batch_note_tree_built_over_output_notes() -> anyhow::Result<()> {
+/// Tests that the batch note tree is built over the batch's final output notes, with the note at
+/// index `i` of `output_notes()` at leaf `i`, and that proving the batch carries its root onto the
+/// proven batch. The maximum case fills the tree to capacity.
+#[rstest]
+#[case::no_output_notes(0)]
+#[case::three_output_notes(3)]
+#[case::max_output_notes(MAX_OUTPUT_NOTES_PER_BATCH)]
+fn batch_note_tree_built_over_output_notes(#[case] num_notes: usize) -> anyhow::Result<()> {
     let TestSetup { mut chain, account1, .. } = setup_chain();
     let block1 = chain.block_header(1);
     let block2 = chain.prove_next_block()?;
 
-    let output_notes = (40..43).map(mock_output_note).collect::<Vec<_>>();
+    let output_notes = mock_notes(num_notes)
+        .into_iter()
+        .map(|note| RawOutputNote::Full(note).into_output_note())
+        .collect::<Result<Vec<_>, _>>()?;
     let tx =
         MockProvenTxBuilder::with_account(account1.id(), Word::empty(), account1.to_commitment())
             .reference_block(&block1)
-            .output_notes(output_notes.clone())
+            .output_notes(output_notes)
             .build()?;
 
-    let batch = ProposedBatch::new_unverified(
+    let proposed_batch = ProposedBatch::new_unverified(
         [tx].into_iter().map(Arc::new).collect(),
         block2.header().clone(),
         chain.latest_partial_blockchain(),
         BTreeMap::default(),
     )?;
+    assert_eq!(proposed_batch.output_notes().len(), num_notes);
 
-    assert_eq!(batch.output_notes().len(), output_notes.len());
+    let tree = proposed_batch.batch_note_tree().clone().into_smt();
+    assert_eq!(tree.num_leaves(), num_notes);
+    for (index, note) in proposed_batch.output_notes().iter().enumerate() {
+        let leaf_index = LeafIndex::new(u64::try_from(index)?)?;
+        assert_eq!(tree.get_leaf(&leaf_index), note.id().as_word());
+    }
 
-    let expected_tree =
-        BatchNoteTree::with_contiguous_leaves(batch.output_notes().iter().map(Into::into))?;
-    assert_eq!(batch.batch_note_tree().root(), expected_tree.root());
-    assert_eq!(batch.batch_note_tree().num_leaves(), output_notes.len());
-    assert_ne!(
-        batch.batch_note_tree().root(),
-        BatchNoteTree::with_contiguous_leaves([])?.root()
-    );
+    let proven_batch = chain.prove_transaction_batch(proposed_batch.clone())?;
+    assert_eq!(proven_batch.note_tree_root(), proposed_batch.batch_note_tree().root());
 
     Ok(())
 }
@@ -451,67 +460,6 @@ fn batch_note_tree_excludes_erased_notes() -> anyhow::Result<()> {
         core::slice::from_ref(&kept_note).iter().map(Into::into),
     )?;
     assert_eq!(batch.batch_note_tree().root(), expected_tree.root());
-
-    Ok(())
-}
-
-/// Tests that a batch without output notes has an empty batch note tree, and that the root carried
-/// on the proven batch matches the proposed batch's tree root.
-#[test]
-fn batch_note_tree_empty_when_no_output_notes() -> anyhow::Result<()> {
-    let TestSetup { mut chain, account1, .. } = setup_chain();
-    let block1 = chain.block_header(1);
-    let block2 = chain.prove_next_block()?;
-
-    let tx =
-        MockProvenTxBuilder::with_account(account1.id(), Word::empty(), account1.to_commitment())
-            .reference_block(&block1)
-            .build()?;
-
-    let proposed_batch = ProposedBatch::new_unverified(
-        [tx].into_iter().map(Arc::new).collect(),
-        block2.header().clone(),
-        chain.latest_partial_blockchain(),
-        BTreeMap::default(),
-    )?;
-
-    assert_eq!(proposed_batch.output_notes().len(), 0);
-    assert_eq!(proposed_batch.batch_note_tree().num_leaves(), 0);
-    assert_eq!(
-        proposed_batch.batch_note_tree().root(),
-        BatchNoteTree::with_contiguous_leaves([])?.root(),
-    );
-
-    // The proven batch carries the same note tree root.
-    let proven_batch = chain.prove_transaction_batch(proposed_batch.clone())?;
-    assert_eq!(proven_batch.note_tree_root(), proposed_batch.batch_note_tree().root());
-
-    Ok(())
-}
-
-/// Tests that proving a batch carries the proposed batch's note tree root onto the proven batch.
-#[test]
-fn proven_batch_carries_note_tree_root() -> anyhow::Result<()> {
-    let TestSetup { mut chain, account1, .. } = setup_chain();
-    let block1 = chain.block_header(1);
-    let block2 = chain.prove_next_block()?;
-
-    let output_notes = (40..43).map(mock_output_note).collect::<Vec<_>>();
-    let tx =
-        MockProvenTxBuilder::with_account(account1.id(), Word::empty(), account1.to_commitment())
-            .reference_block(&block1)
-            .output_notes(output_notes)
-            .build()?;
-
-    let proposed_batch = ProposedBatch::new_unverified(
-        [tx].into_iter().map(Arc::new).collect(),
-        block2.header().clone(),
-        chain.latest_partial_blockchain(),
-        BTreeMap::default(),
-    )?;
-    let expected_root = proposed_batch.batch_note_tree().root();
-    let proven_batch = chain.prove_transaction_batch(proposed_batch)?;
-    assert_eq!(proven_batch.note_tree_root(), expected_root);
 
     Ok(())
 }
