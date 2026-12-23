@@ -131,6 +131,7 @@ pub struct MockChainBuilder {
     notes: Vec<RawOutputNote>,
     rng: EidosRandomCoin,
     validator_signing_keys: Option<Vec<SigningKey>>,
+    registered_code: Vec<Arc<MastForest>>,
     // Fee parameters.
     fee_faucet_id: AccountId,
     verification_base_fee: u32,
@@ -158,6 +159,7 @@ impl MockChainBuilder {
             notes: Vec::new(),
             rng: EidosRandomCoin::new(Default::default()),
             validator_signing_keys: None,
+            registered_code: Vec::new(),
             fee_faucet_id,
             verification_base_fee: 0,
         }
@@ -225,8 +227,9 @@ impl MockChainBuilder {
             RawOutputNote::Full(note) if note.metadata().is_public() => Some(note.script().mast()),
             _ => None,
         });
-        let code_registry =
-            genesis_code_registry(public_account_forests.chain(public_note_forests))?;
+        let code_registry = genesis_code_registry(
+            public_account_forests.chain(public_note_forests).chain(self.registered_code),
+        )?;
         let code_tree = code_registry.to_code_tree();
 
         // Create the genesis block, consisting of the provided accounts and notes.
@@ -800,6 +803,15 @@ impl MockChainBuilder {
         // This returns a Result to be conservative in case we need to return an error in the future
         // and do not want to break this API.
         Ok(())
+    }
+
+    // CODE ADD METHODS
+    // ----------------------------------------------------------------------------------------
+
+    /// Adds `mast_forest` to the code that the initial chain state registers, in addition to the
+    /// default libraries.
+    pub fn add_registered_code(&mut self, mast_forest: Arc<MastForest>) {
+        self.registered_code.push(mast_forest);
     }
 
     // NOTE ADD METHODS

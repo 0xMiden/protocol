@@ -5,9 +5,8 @@ use core::error::Error;
 
 use miden_processor::ExecutionError;
 use miden_processor::mast::MastForestError;
-use miden_processor::serde::DeserializationError;
 use miden_protocol::account::auth::{PublicKeyCommitment, Signature};
-use miden_protocol::account::{AccountId, StorageMapKey, StorageSlotName};
+use miden_protocol::account::{AccountId, AccountProcedureRoot, StorageMapKey, StorageSlotName};
 use miden_protocol::assembly::diagnostics::reporting::PrintDiagnostic;
 use miden_protocol::asset::AssetId;
 use miden_protocol::block::BlockNumber;
@@ -16,6 +15,7 @@ use miden_protocol::code::ProcedureRoot;
 use miden_protocol::crypto::ecdh::ecgfp5::InvalidPublicKey;
 use miden_protocol::crypto::merkle::smt::SmtProofError;
 use miden_protocol::errors::{
+    AccountCodeUpgradeError,
     AccountDeltaError,
     AccountPatchError,
     AssetError,
@@ -236,20 +236,30 @@ pub enum TransactionKernelError {
     #[error("failed to add asset to note")]
     FailedToAddAssetToNote(#[source] NoteError),
     #[error(
-        "transaction initialized an upgrade to account code {0} but the advice map did not provide the new code"
+        "transaction initialized account code upgrade {0} but the advice map does not provide the upgrade"
     )]
     AccountCodeUpgradeMissing(Word),
     #[error(
-        "transaction initialized an upgrade to account code {new_code_commitment} but the advice map provides invalid code"
+        "transaction initialized account code upgrade {code_upgrade_commitment} but the advice map provides an invalid upgrade"
     )]
     AccountCodeUpgradeInvalid {
-        new_code_commitment: Word,
-        source: DeserializationError,
+        code_upgrade_commitment: Word,
+        source: AccountCodeUpgradeError,
     },
     #[error(
-        "transaction initialized an upgrade to account code {expected} but the advice map provides code {actual}"
+        "failed to get the code of procedure {procedure_root} added by the account code upgrade from data store"
     )]
-    AccountCodeUpgradeCommitmentMismatch { expected: Word, actual: Word },
+    GetUpgradeProcedureCode {
+        procedure_root: AccountProcedureRoot,
+        // thiserror will return this when calling Error::source on TransactionKernelError.
+        source: DataStoreError,
+    },
+    #[error(
+        "data store does not provide the code of procedure {0} added by the account code upgrade"
+    )]
+    UpgradeProcedureCodeMissing(AccountProcedureRoot),
+    #[error("account code upgrade cannot be applied to the account code")]
+    AccountCodeUpgradeFailed(#[source] AccountCodeUpgradeError),
     #[error("account code upgrade is not allowed for new accounts")]
     AccountCodeUpgradeNotAllowedForNewAccount,
     #[error("note storage has commitment {actual} but expected commitment {expected}")]

@@ -666,7 +666,7 @@ mod tests {
         )?;
 
         account.apply_patch(&patch)?;
-        assert_eq!(account.code(), &new_code);
+        assert_eq!(account.code(), &new_code.to_minimal());
         assert_eq!(account.nonce(), Felt::from(2_u32));
 
         Ok(())

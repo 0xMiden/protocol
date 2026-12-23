@@ -29,6 +29,7 @@ use crate::account::component::{SchemaTypeError, StorageValueName, StorageValueN
 use crate::account::delta::AssetDeltaOperation;
 use crate::account::{
     AccountCode,
+    AccountCodeUpgrade,
     AccountHeader,
     AccountIdPrefix,
     AccountProcedureRoot,
@@ -340,6 +341,49 @@ pub enum AccountCodeInterfaceError {
         AccountCode::MAX_NUM_PROCEDURES
     )]
     TooManyProcedures { actual: usize },
+}
+
+// ACCOUNT CODE UPGRADE ERROR
+// ================================================================================================
+
+#[derive(Debug, Error)]
+pub enum AccountCodeUpgradeError {
+    #[error(
+        "account code upgrade removes {0} procedures but it may remove at most {max}",
+        max = AccountCodeUpgrade::MAX_NUM_PROCEDURE_ROOTS
+    )]
+    TooManyRemovedProcedures(usize),
+    #[error(
+        "account code upgrade adds {0} procedures but it may add at most {max}",
+        max = AccountCodeUpgrade::MAX_NUM_PROCEDURE_ROOTS
+    )]
+    TooManyAddedProcedures(usize),
+    #[error("procedure {0} is both removed and added by the account code upgrade")]
+    ProcedureRemovedAndAdded(AccountProcedureRoot),
+    #[error(
+        "new auth procedure {0} is also added as a regular procedure by the account code upgrade"
+    )]
+    NewAuthProcedureAdded(AccountProcedureRoot),
+    #[error("new auth procedure of the account code upgrade is the empty word")]
+    EmptyNewAuthProcedure,
+    #[error("procedure {0} removed by the account code upgrade is not part of the account code")]
+    RemovedProcedureNotInCode(AccountProcedureRoot),
+    #[error("procedure {0} added by the account code upgrade is already part of the account code")]
+    AddedProcedureAlreadyInCode(AccountProcedureRoot),
+    #[error("failed to build the code of the procedures of the upgraded account code")]
+    MastForest(#[source] MastForestError),
+    #[error("account code upgrade results in invalid account code")]
+    InvalidUpgradedCode(#[source] AccountError),
+    #[error("encoded account code upgrade is shorter than its header")]
+    EncodedHeaderMissing,
+    #[error("padding of the encoded account code upgrade header must be zero")]
+    EncodedHeaderPaddingNotZero,
+    #[error("encoded account code upgrade must consist of whole words")]
+    EncodingNotWordAligned,
+    #[error("number of roots of the encoded account code upgrade does not match its header")]
+    EncodedRootCountMismatch,
+    #[error("procedure roots of the encoded account code upgrade must be sorted and unique")]
+    EncodedRootsNotSorted,
 }
 
 // ACCOUNT COMPONENT NAME ERROR
