@@ -617,3 +617,71 @@ fn merge_rejects_exceeding_max_patches() -> anyhow::Result<()> {
 
     Ok(())
 }
+
+/// Returns a storage patch that updates the keys in `key_range` of a single map slot.
+fn map_update_patch(key_range: core::ops::Range<u32>) -> anyhow::Result<AccountStoragePatch> {
+    let entries = key_range
+        .map(|index| (StorageMapKey::from_index(index), Word::from([index + 1, 0, 0, 0])))
+        .collect();
+    let patches = BTreeMap::from([(
+        StorageSlotName::mock(1),
+        StorageSlotPatch::Map(StorageMapPatch::Update {
+            entries: StorageMapPatchEntries::from_raw(entries),
+        }),
+    )]);
+
+    Ok(AccountStoragePatch::from_raw(patches)?)
+}
+
+/// Each map entry counts as one update, and each slot patch counts as at least one.
+#[test]
+fn num_updates_counts_each_slot_patch_at_least_once() {
+    let entries = [
+        (StorageMapKey::from_index(0), Word::from([1u32, 0, 0, 0])),
+        (StorageMapKey::from_index(1), Word::from([2u32, 0, 0, 0])),
+    ];
+    let storage_patch = AccountStoragePatch::builder()
+        .update_value(StorageSlotName::mock(0), Word::from([1u32, 0, 0, 0]))
+        .remove_value(StorageSlotName::mock(1))
+        .update_map(StorageSlotName::mock(2), entries)
+        .create_map(StorageSlotName::mock(3), [])
+        .remove_map(StorageSlotName::mock(4))
+        .build();
+
+    assert_eq!(storage_patch.num_updates(), 6);
+}
+
+#[test]
+fn from_raw_rejects_too_many_updates() -> anyhow::Result<()> {
+    let max_num_updates = u32::try_from(AccountStoragePatch::MAX_NUM_UPDATES)?;
+    map_update_patch(0..max_num_updates)?;
+
+    let err = map_update_patch(0..max_num_updates + 1)
+        .err()
+        .context("from_raw should reject too many updates")?;
+    let err = err.downcast::<AccountPatchError>()?;
+    assert_matches!(
+        err,
+        AccountPatchError::TooManyStorageUpdates(count)
+            if count == AccountStoragePatch::MAX_NUM_UPDATES + 1
+    );
+
+    Ok(())
+}
+
+/// Two patches within the limit cannot merge into a patch that exceeds it.
+#[test]
+fn merge_rejects_too_many_updates() -> anyhow::Result<()> {
+    let max_num_updates = u32::try_from(AccountStoragePatch::MAX_NUM_UPDATES)?;
+    let mut current_patch = map_update_patch(0..max_num_updates)?;
+    let incoming_patch = map_update_patch(max_num_updates..max_num_updates + 1)?;
+
+    let err = current_patch.merge(incoming_patch).err().context("merge should fail")?;
+    assert_matches!(
+        err,
+        AccountPatchError::TooManyStorageUpdates(count)
+            if count == AccountStoragePatch::MAX_NUM_UPDATES + 1
+    );
+
+    Ok(())
+}
