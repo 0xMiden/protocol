@@ -449,18 +449,18 @@ impl TransactionEvent {
             },
 
             TransactionEventId::AccountBeforeCodeUpgrade => {
-                // Expected stack state: [event, CODE_UPGRADES_COMMITMENT,
+                // Expected stack state: [event, CODE_UPGRADE_COMMITMENT,
                 // STORAGE_UPGRADE_COMMITMENT]
-                let code_upgrades_commitment = process.get_stack_word(1);
+                let code_upgrade_commitment = process.get_stack_word(1);
 
                 let upgrade_data =
-                    process.advice_provider().get_mapped_values(&code_upgrades_commitment).ok_or(
-                        TransactionKernelError::AccountCodeUpgradeMissing(code_upgrades_commitment),
+                    process.advice_provider().get_mapped_values(&code_upgrade_commitment).ok_or(
+                        TransactionKernelError::AccountCodeUpgradeMissing(code_upgrade_commitment),
                     )?;
                 let code_upgrade =
                     AccountCodeUpgrade::try_from_elements(upgrade_data).map_err(|source| {
                         TransactionKernelError::AccountCodeUpgradeInvalid {
-                            code_upgrades_commitment,
+                            code_upgrade_commitment,
                             source,
                         }
                     })?;

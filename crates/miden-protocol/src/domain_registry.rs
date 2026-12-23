@@ -100,11 +100,11 @@ miden_crypto::eidos_domain_registry! {
                 schema: "param0 = 8 Felts; param1 = param2 = 0; \
                     created procedures commitment, dependencies commitment",
             }
-            pub ACCOUNT_CODE_UPGRADES_COMMITMENT_DOMAIN: AccountCodeUpgradesCommitmentDomain {
+            pub ACCOUNT_CODE_UPGRADE_COMMITMENT_DOMAIN: AccountCodeUpgradeCommitmentDomain {
                 local_id: 9,
                 version: DomainVersion::numbered(1),
                 encoding: FeltSequence,
-                description: "Account code upgrades commitments.",
+                description: "Account code upgrade commitments.",
                 schema: "param0 = 12 Felts; param1 = param2 = 0; \
                     removed procedures commitment, added procedures commitment, \
                     new auth procedure root or empty word; zero-pad the final block",

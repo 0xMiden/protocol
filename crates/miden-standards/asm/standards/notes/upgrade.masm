@@ -11,10 +11,10 @@ use miden::standards::note::note_target
 # Memory base at which the note storage is written by `active_note::get_bounded_storage`.
 const STORAGE_PTR = 0
 
-# Memory address of the code upgrades commitment in the Upgrade note storage.
-const CODE_UPGRADES_COMMITMENT_PTR = STORAGE_PTR
+# Memory address of the code upgrade commitment in the Upgrade note storage.
+const CODE_UPGRADE_COMMITMENT_PTR = STORAGE_PTR
 
-# Expected note storage item count: the code upgrades commitment.
+# Expected note storage item count: the code upgrade commitment.
 const NUM_STORAGE_ITEMS = 4
 
 # The attachment scheme of `AccountCodeUpgradeAttachment` chunks.
@@ -37,8 +37,8 @@ const ERR_UPGRADE_NOTE_MISSING_CODE_ATTACHMENT = "upgrade note does not carry an
 
 #! Upgrade script: upgrades the code of the consuming account by calling its `upgrade` procedure.
 #!
-#! The code upgrades commitment is read from the note storage:
-#! - `[CODE_UPGRADES_COMMITMENT]`.
+#! The code upgrade commitment is read from the note storage:
+#! - `[CODE_UPGRADE_COMMITMENT]`.
 #!
 #! The note is bound to a specific target account by a `NetworkAccountTarget` attachment: this
 #! script asserts the consuming account matches that target before doing anything else, so the note
@@ -92,11 +92,11 @@ pub proc main(args: NoteArgs)
 
     # storage upgrade commitment is set to the empty word to signal no change
     padw padw padw padw
-    mem_loadw_le.CODE_UPGRADES_COMMITMENT_PTR
-    # => [CODE_UPGRADES_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8), pad(16)]
+    mem_loadw_le.CODE_UPGRADE_COMMITMENT_PTR
+    # => [CODE_UPGRADE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8), pad(16)]
 
     dupw exec.insert_code_into_advice_map
-    # => [CODE_UPGRADES_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8), pad(16)]
+    # => [CODE_UPGRADE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8), pad(16)]
 
     call.account_upgrade::upgrade
     # => [pad(16), pad(16)]
@@ -115,29 +115,29 @@ end
 #! The code upgrade must be split in the order in which the `AccountCodeUpgradeAttachment`s appear,
 #! but they do not necessarily have to appear contiguously.
 #!
-#! Inputs:  [CODE_UPGRADES_COMMITMENT]
+#! Inputs:  [CODE_UPGRADE_COMMITMENT]
 #! Outputs: []
 #!
 #! Where:
-#! - CODE_UPGRADES_COMMITMENT is the commitment to the code upgrade, under which it is inserted.
+#! - CODE_UPGRADE_COMMITMENT is the commitment to the code upgrade, under which it is inserted.
 #!
 #! Panics if:
 #! - the note does not carry an `AccountCodeUpgradeAttachment` chunk.
-#! - the advice map already holds a different value under CODE_UPGRADES_COMMITMENT.
+#! - the advice map already holds a different value under CODE_UPGRADE_COMMITMENT.
 #!
 #! Invocation: exec
 # the locals fit all attachments of a note: MAX_ATTACHMENT_TOTAL_WORDS * WORD_NUM_ELEMENTS
 @locals(2048)
-proc insert_code_into_advice_map(code_upgrades_commitment: word)
+proc insert_code_into_advice_map(code_upgrade_commitment: word)
     exec.active_note::get_metadata
-    # => [METADATA, CODE_UPGRADES_COMMITMENT]
+    # => [METADATA, CODE_UPGRADE_COMMITMENT]
 
     exec.note::metadata_into_attachment_schemes
-    # => [scheme_0, scheme_1, scheme_2, scheme_3, CODE_UPGRADES_COMMITMENT]
+    # => [scheme_0, scheme_1, scheme_2, scheme_3, CODE_UPGRADE_COMMITMENT]
 
     locaddr.CODE_LOC push.0
     # => [attachment_idx = 0, write_ptr, scheme_0, scheme_1, scheme_2, scheme_3,
-    #     CODE_UPGRADES_COMMITMENT]
+    #     CODE_UPGRADE_COMMITMENT]
 
     # append the chunks to the local memory region in the order of their attachment slots
     repeat.4
@@ -162,17 +162,17 @@ proc insert_code_into_advice_map(code_upgrades_commitment: word)
         add.1
         # => [attachment_idx + 1, write_ptr, scheme_n+1, ...]
     end
-    # => [attachment_idx, end_ptr, CODE_UPGRADES_COMMITMENT]
+    # => [attachment_idx, end_ptr, CODE_UPGRADE_COMMITMENT]
 
     # the end pointer only moved past the start of the region if at least one chunk was written
     drop dup locaddr.CODE_LOC neq assert.err=ERR_UPGRADE_NOTE_MISSING_CODE_ATTACHMENT
-    # => [end_ptr, CODE_UPGRADES_COMMITMENT]
+    # => [end_ptr, CODE_UPGRADE_COMMITMENT]
 
     movdn.4 locaddr.CODE_LOC movdn.4
-    # => [CODE_UPGRADES_COMMITMENT, start_ptr, end_ptr]
+    # => [CODE_UPGRADE_COMMITMENT, start_ptr, end_ptr]
 
     adv.insert_mem
-    # => [CODE_UPGRADES_COMMITMENT, start_ptr, end_ptr]
+    # => [CODE_UPGRADE_COMMITMENT, start_ptr, end_ptr]
 
     dropw drop drop
     # => []

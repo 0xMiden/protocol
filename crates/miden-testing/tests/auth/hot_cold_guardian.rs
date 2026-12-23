@@ -680,12 +680,12 @@ async fn test_hot_cold_guardian_code_upgrade_requires_both_categories() -> anyho
             "
             @transaction_script
             pub proc main
-                padw push.{code_upgrades_commitment}
+                padw push.{code_upgrade_commitment}
                 call.::miden::standards::components::upgrade::manager::upgrade
                 dropw dropw
             end
             ",
-            code_upgrades_commitment = code_upgrade.commitment(),
+            code_upgrade_commitment = code_upgrade.commitment(),
         ))?;
     let upgrade_tx = || {
         mock_chain

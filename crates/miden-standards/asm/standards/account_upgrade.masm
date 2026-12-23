@@ -9,7 +9,7 @@
 use miden::standards::access::authority
 use miden::protocol::native_account
 
-pub type CodeUpgradesCommitment = word
+pub type CodeUpgradeCommitment = word
 pub type StorageUpgradeCommitment = word
 
 # PUBLIC INTERFACE
@@ -20,11 +20,11 @@ pub type StorageUpgradeCommitment = word
 #! See the protocol `native_account::upgrade` procedure for how the upgrade is applied and why the
 #! upgraded code must use the same storage layout as the current code.
 #!
-#! Inputs:  [CODE_UPGRADES_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8)]
+#! Inputs:  [CODE_UPGRADE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8)]
 #! Outputs: [pad(16)]
 #!
 #! Where:
-#! - CODE_UPGRADES_COMMITMENT is the commitment to the account code upgrade.
+#! - CODE_UPGRADE_COMMITMENT is the commitment to the account code upgrade.
 #! - STORAGE_UPGRADE_COMMITMENT is reserved for storage upgrades and must be empty.
 #!
 #! Panics if:
@@ -35,11 +35,11 @@ pub type StorageUpgradeCommitment = word
 #! Invocation: call
 @account_procedure
 pub proc upgrade(
-    code_upgrades_commitment: CodeUpgradesCommitment,
+    code_upgrade_commitment: CodeUpgradeCommitment,
     storage_upgrade_commitment: StorageUpgradeCommitment
 )
     exec.authority::assert_authorized
-    # => [CODE_UPGRADES_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8)]
+    # => [CODE_UPGRADE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8)]
 
     exec.native_account::upgrade
     # => [pad(16)]

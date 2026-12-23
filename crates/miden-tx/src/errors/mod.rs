@@ -238,10 +238,10 @@ pub enum TransactionKernelError {
     )]
     AccountCodeUpgradeMissing(Word),
     #[error(
-        "transaction initialized account code upgrade {code_upgrades_commitment} but the advice map provides an invalid upgrade"
+        "transaction initialized account code upgrade {code_upgrade_commitment} but the advice map provides an invalid upgrade"
     )]
     AccountCodeUpgradeInvalid {
-        code_upgrades_commitment: Word,
+        code_upgrade_commitment: Word,
         source: DeserializationError,
     },
     #[error(

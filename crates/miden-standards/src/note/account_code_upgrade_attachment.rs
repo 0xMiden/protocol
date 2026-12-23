@@ -141,7 +141,7 @@ impl AccountCodeUpgradeAttachment {
             .map_err(AccountCodeUpgradeAttachmentError::DecodeCodeUpgrade)
     }
 
-    /// Validates the chunks among `attachments` against `code_upgrades_commitment`, returning
+    /// Validates the chunks among `attachments` against `code_upgrade_commitment`, returning
     /// whether any chunk is present.
     ///
     /// # Errors
@@ -149,14 +149,14 @@ impl AccountCodeUpgradeAttachment {
     /// Returns an error if the chunks do not decode or carry an upgrade with another commitment.
     fn validate_code_upgrade(
         attachments: &[NoteAttachment],
-        code_upgrades_commitment: Word,
+        code_upgrade_commitment: Word,
     ) -> Result<bool, AccountCodeUpgradeAttachmentError> {
         match Self::from_chunks(attachments) {
             Ok(attachment) => {
                 let actual = attachment.code_upgrade.commitment();
-                if actual != code_upgrades_commitment {
+                if actual != code_upgrade_commitment {
                     return Err(AccountCodeUpgradeAttachmentError::CodeUpgradeCommitmentMismatch {
-                        expected: code_upgrades_commitment,
+                        expected: code_upgrade_commitment,
                         actual,
                     });
                 }

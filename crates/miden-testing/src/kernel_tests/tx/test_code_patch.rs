@@ -933,15 +933,15 @@ fn absent_procedure_root() -> Word {
 
 /// Returns a transaction script that initializes the code upgrade with the provided commitment
 /// through the mock account component.
-fn upgrade_tx_script(code_upgrades_commitment: Word) -> anyhow::Result<TransactionScript> {
+fn upgrade_tx_script(code_upgrade_commitment: Word) -> anyhow::Result<TransactionScript> {
     let tx_script = format!(
         "
         use mock::account as mock_account
 
         @transaction_script
         pub proc main
-            padw push.{code_upgrades_commitment}
-            # => [CODE_UPGRADES_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
+            padw push.{code_upgrade_commitment}
+            # => [CODE_UPGRADE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
 
             call.mock_account::upgrade
             dropw dropw

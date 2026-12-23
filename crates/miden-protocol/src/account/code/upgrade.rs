@@ -12,7 +12,7 @@ use crate::utils::serde::{
     DeserializationError,
     Serializable,
 };
-use crate::{ACCOUNT_CODE_UPGRADES_COMMITMENT_DOMAIN, Felt, Hasher, Word};
+use crate::{ACCOUNT_CODE_UPGRADE_COMMITMENT_DOMAIN, Felt, Hasher, Word};
 
 // ACCOUNT CODE UPGRADE
 // ================================================================================================
@@ -139,9 +139,9 @@ impl AccountCodeUpgrade {
     }
 
     /// Returns the commitment to the upgrade, which `native_account::upgrade` takes as its
-    /// `CODE_UPGRADES_COMMITMENT`.
+    /// `CODE_UPGRADE_COMMITMENT`.
     ///
-    /// The commitment is the hash in the [`ACCOUNT_CODE_UPGRADES_COMMITMENT_DOMAIN`] of the
+    /// The commitment is the hash in the [`ACCOUNT_CODE_UPGRADE_COMMITMENT_DOMAIN`] of the
     /// sequential hash of the removed procedure roots, the sequential hash of the added procedure
     /// roots, and the root of the new authentication procedure, or the empty word if the upgrade
     /// keeps the current one. The roots in each list are sorted in ascending order.
@@ -157,7 +157,7 @@ impl AccountCodeUpgrade {
             .copied()
             .collect();
 
-        Hasher::hash_elements_in_domain(&elements, ACCOUNT_CODE_UPGRADES_COMMITMENT_DOMAIN)
+        Hasher::hash_elements_in_domain(&elements, ACCOUNT_CODE_UPGRADE_COMMITMENT_DOMAIN)
     }
 
     /// Returns the encoding of the upgrade as field elements:

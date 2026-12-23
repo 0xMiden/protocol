@@ -83,7 +83,7 @@ impl TransactionAdviceInputs {
             ),
         );
 
-        // CODE_UPGRADES_COMMITMENT |-> [UPGRADE_ELEMENTS], which the kernel and the host read when
+        // CODE_UPGRADE_COMMITMENT |-> [UPGRADE_ELEMENTS], which the kernel and the host read when
         // the kernel initializes the upgrade.
         if let Some(code_upgrade) = tx_inputs.tx_args().account_code_upgrade() {
             let (key, elements) = code_upgrade.to_advice_map_entry();

@@ -267,13 +267,13 @@ end
 #! authentication procedure, and optionally replaces the authentication procedure. See
 #! `account::upgrade` for details.
 #!
-#! An empty CODE_UPGRADES_COMMITMENT is a no-op, and so is an upgrade that results in the current
+#! An empty CODE_UPGRADE_COMMITMENT is a no-op, and so is an upgrade that results in the current
 #! code.
 #!
 #! Inputs:
-#!   Operand stack: [CODE_UPGRADES_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8)]
+#!   Operand stack: [CODE_UPGRADE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8)]
 #!   Advice map: {
-#!     CODE_UPGRADES_COMMITMENT: [
+#!     CODE_UPGRADE_COMMITMENT: [
 #!       num_removed_roots, num_added_roots, 0, 0, NEW_AUTH_ROOT, [REMOVED_ROOT*], [ADDED_ROOT*]
 #!     ],
 #!   }
@@ -281,7 +281,7 @@ end
 #!   Operand stack: [pad(16)]
 #!
 #! Where:
-#! - CODE_UPGRADES_COMMITMENT is the commitment to the code upgrade.
+#! - CODE_UPGRADE_COMMITMENT is the commitment to the code upgrade.
 #! - STORAGE_UPGRADE_COMMITMENT is reserved for storage upgrades and must be empty.
 #! - num_removed_roots and num_added_roots are the number of roots in the respective list, and the
 #!   two zeros pad them to a word.
@@ -298,22 +298,22 @@ end
 #! - the native account is new.
 #! - the epilogue executes the authentication procedure.
 #! - a code upgrade is already pending.
-#! - the procedure roots do not match CODE_UPGRADES_COMMITMENT.
+#! - the procedure roots do not match CODE_UPGRADE_COMMITMENT.
 #! - the upgrade cannot be applied to the current code or results in invalid account code.
 #!
 #! Invocation: dynexec
-pub proc account_upgrade(code_upgrades_commitment: Commitment, storage_upgrade_commitment: Commitment, padding: [felt; 8]) -> [felt; 16]
+pub proc account_upgrade(code_upgrade_commitment: Commitment, storage_upgrade_commitment: Commitment, padding: [felt; 8]) -> [felt; 16]
     # check that this procedure was executed against the native account
     exec.memory::assert_native_account
-    # => [CODE_UPGRADES_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8)]
+    # => [CODE_UPGRADE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8)]
 
     # check that this procedure was not invoked by an asset callback
     exec.memory::assert_not_in_asset_callback
-    # => [CODE_UPGRADES_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8)]
+    # => [CODE_UPGRADE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8)]
 
     # authenticate that the procedure invocation originates from the account context
     exec.authenticate_account_origin
-    # => [CODE_UPGRADES_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8)]
+    # => [CODE_UPGRADE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8)]
 
     exec.account::upgrade
     # => [pad(16)]

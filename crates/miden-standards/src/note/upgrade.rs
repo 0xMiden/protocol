@@ -46,7 +46,7 @@ static UPGRADE_SCRIPT: LazyLock<NoteScript> = LazyLock::new(|| {
 /// component.
 ///
 /// The [commitment](AccountCodeUpgrade::commitment) to the code upgrade is carried in the note's
-/// storage as `[CODE_UPGRADES_COMMITMENT]`. The called `upgrade` procedure authorizes the sender
+/// storage as `[CODE_UPGRADE_COMMITMENT]`. The called `upgrade` procedure authorizes the sender
 /// through the account-wide [`Authority`](crate::account::access::Authority) component.
 ///
 /// The [`AccountCodeUpgrade`] itself is carried in an [`AccountCodeUpgradeAttachment`], which the
@@ -61,7 +61,7 @@ static UPGRADE_SCRIPT: LazyLock<NoteScript> = LazyLock::new(|| {
 pub struct UpgradeNote {
     sender: AccountId,
     target: AccountId,
-    code_upgrades_commitment: Word,
+    code_upgrade_commitment: Word,
     serial_number: Word,
     attachments: NoteAttachments,
 }
@@ -88,7 +88,7 @@ impl UpgradeNote {
         code_upgrade: AccountCodeUpgrade,
         serial_number: Word,
     ) -> Result<Self, NoteError> {
-        let code_upgrades_commitment = code_upgrade.commitment();
+        let code_upgrade_commitment = code_upgrade.commitment();
         AccountCodeUpgradeAttachment::ensure_presence(&mut attachments, code_upgrade)?;
 
         // Bind the note to `target`.
@@ -104,7 +104,7 @@ impl UpgradeNote {
         Ok(Self {
             sender,
             target,
-            code_upgrades_commitment,
+            code_upgrade_commitment,
             serial_number,
             attachments,
         })
@@ -115,7 +115,7 @@ impl UpgradeNote {
     // CONSTANTS
     // --------------------------------------------------------------------------------------------
 
-    /// Number of storage items of an Upgrade note: the code upgrades commitment.
+    /// Number of storage items of an Upgrade note: the code upgrade commitment.
     ///
     /// Must be kept in sync with `NUM_STORAGE_ITEMS` in the note script.
     pub const NUM_STORAGE_ITEMS: usize = Word::NUM_ELEMENTS;
@@ -144,8 +144,8 @@ impl UpgradeNote {
     }
 
     /// Returns the commitment to the code upgrade the note applies to the target account.
-    pub fn code_upgrades_commitment(&self) -> Word {
-        self.code_upgrades_commitment
+    pub fn code_upgrade_commitment(&self) -> Word {
+        self.code_upgrade_commitment
     }
 
     /// Returns the note's serial number.
@@ -198,10 +198,10 @@ where
 impl From<UpgradeNote> for Note {
     fn from(note: UpgradeNote) -> Self {
         // Upgrade notes carry no assets and are always public for network execution; the code
-        // upgrades commitment lives in the note storage and the code upgrade in an attachment.
+        // upgrade commitment lives in the note storage and the code upgrade in an attachment.
         let metadata = PartialNoteMetadata::new(note.sender, NoteType::Public)
             .with_tag(NoteTag::with_account_target(note.target));
-        let storage = NoteStorage::new(note.code_upgrades_commitment.as_elements().to_vec())
+        let storage = NoteStorage::new(note.code_upgrade_commitment.as_elements().to_vec())
             .expect("number of storage items should not exceed max storage items");
         let recipient = NoteRecipient::new(note.serial_number, UpgradeNote::script(), storage);
 
@@ -284,7 +284,7 @@ mod tests {
 
         assert_eq!(note.sender(), sender);
         assert_eq!(note.target(), target);
-        assert_eq!(note.code_upgrades_commitment(), code_upgrade.commitment());
+        assert_eq!(note.code_upgrade_commitment(), code_upgrade.commitment());
 
         let note = Note::from(note);
         assert_eq!(note.metadata().note_type(), NoteType::Public);

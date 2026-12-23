@@ -84,7 +84,7 @@ use miden_protocol::transaction::memory::{
 use miden_protocol::transaction::{RawOutputNote, TransactionKernel, TransactionScript};
 use miden_protocol::utils::sync::LazyLock;
 use miden_protocol::vm::Package;
-use miden_protocol::{ACCOUNT_CODE_UPGRADES_COMMITMENT_DOMAIN, Hasher};
+use miden_protocol::{ACCOUNT_CODE_UPGRADE_COMMITMENT_DOMAIN, Hasher};
 use miden_standards::code_builder::CodeBuilder;
 use miden_standards::testing::account_component::{
     IncrNonceAuthComponent,
@@ -1194,11 +1194,11 @@ fn upgrade_tx_script(
 ) -> anyhow::Result<TransactionScript> {
     let upgrade_calls: String = upgrades
         .into_iter()
-        .map(|(code_upgrades_commitment, storage_upgrade_commitment)| {
+        .map(|(code_upgrade_commitment, storage_upgrade_commitment)| {
             format!(
                 "
                 push.{storage_upgrade_commitment}
-                push.{code_upgrades_commitment}
+                push.{code_upgrade_commitment}
                 call.mock_account::upgrade
                 dropw dropw
                 "
@@ -1221,8 +1221,8 @@ fn upgrade_tx_script(
 }
 
 /// Returns a program that runs the prologue and then initializes the upgrade of the native
-/// account's code with `code_upgrades_commitment`.
-fn upgrade_program(code_upgrades_commitment: Word) -> String {
+/// account's code with `code_upgrade_commitment`.
+fn upgrade_program(code_upgrade_commitment: Word) -> String {
     format!(
         r#"
         use mock::account as mock_account
@@ -1231,8 +1231,8 @@ fn upgrade_program(code_upgrades_commitment: Word) -> String {
         begin
             exec.prologue::prepare_transaction
 
-            padw push.{code_upgrades_commitment}
-            # => [CODE_UPGRADES_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8)]
+            padw push.{code_upgrade_commitment}
+            # => [CODE_UPGRADE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8)]
 
             call.mock_account::upgrade
             # => [pad(16)]
@@ -1260,7 +1260,7 @@ async fn test_account_upgrade_stores_code_upgrade(
     let code_upgrade = new_code
         .as_ref()
         .map(|new_code| AccountCodeUpgrade::from_code_diff(account.code(), new_code));
-    let code_upgrades_commitment =
+    let code_upgrade_commitment =
         code_upgrade.as_ref().map_or(Word::empty(), AccountCodeUpgrade::commitment);
     let expected_code_commitment = new_code
         .as_ref()
@@ -1274,10 +1274,8 @@ async fn test_account_upgrade_stores_code_upgrade(
             .account_code_upgrade(code_upgrade.clone())
             .registered_code(new_code.mast());
     }
-    let exec_output = &builder
-        .build()?
-        .execute_code(&upgrade_program(code_upgrades_commitment))
-        .await?;
+    let exec_output =
+        &builder.build()?.execute_code(&upgrade_program(code_upgrade_commitment)).await?;
 
     assert_eq!(
         exec_output.get_kernel_mem_word(CODE_UPGRADE_COMMITMENT_PTR),
@@ -1355,8 +1353,8 @@ async fn test_account_upgrade_replaces_code(
 
         @transaction_script
         pub proc main
-            padw push.{code_upgrades_commitment}
-            # => [CODE_UPGRADES_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
+            padw push.{code_upgrade_commitment}
+            # => [CODE_UPGRADE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
 
             call.mock_account::upgrade
             dropw dropw
@@ -1370,7 +1368,7 @@ async fn test_account_upgrade_replaces_code(
             # => []
         end
         "#,
-        code_upgrades_commitment = code_upgrade.commitment(),
+        code_upgrade_commitment = code_upgrade.commitment(),
         is_upgrade = u8::from(is_upgrade),
     );
     let tx_script = CodeBuilder::with_mock_packages().compile_tx_script(tx_script)?;
@@ -1491,7 +1489,7 @@ async fn test_account_upgrade_rejects_new_account() -> anyhow::Result<()> {
 /// known before the epilogue for the creation of the code patch.
 #[tokio::test]
 async fn test_account_upgrade_rejects_upgrade_in_auth_procedure() -> anyhow::Result<()> {
-    // The code upgrades commitment is passed as the auth args, so that the auth component does not
+    // The code upgrade commitment is passed as the auth args, so that the auth component does not
     // depend on it.
     let auth_source = "
         use miden::protocol::native_account
@@ -1515,9 +1513,9 @@ async fn test_account_upgrade_rejects_upgrade_in_auth_procedure() -> anyhow::Res
         .with_component(MockAccountComponent::with_empty_slots())
         .build_existing()?;
 
-    let code_upgrades_commitment = Word::from([1, 2, 3, 4u32]);
+    let code_upgrade_commitment = Word::from([1, 2, 3, 4u32]);
     let result = TestTransactionBuilder::new(account.clone())
-        .auth_args(code_upgrades_commitment)
+        .auth_args(code_upgrade_commitment)
         .build()?
         .execute()
         .await;
@@ -1541,12 +1539,12 @@ async fn test_account_upgrade_host_rejects_invalid_upgrade(
     #[case] upgrade_data: Option<Vec<Felt>>,
     #[case] is_expected_error: fn(&TransactionKernelError) -> bool,
 ) -> anyhow::Result<()> {
-    let code_upgrades_commitment = mock_code_upgrade()?.commitment();
+    let code_upgrade_commitment = mock_code_upgrade()?.commitment();
 
     let mut builder = TestTransactionBuilder::new(existing_mock_account())
-        .tx_script(upgrade_tx_script([(code_upgrades_commitment, Word::empty())])?);
+        .tx_script(upgrade_tx_script([(code_upgrade_commitment, Word::empty())])?);
     if let Some(upgrade_data) = upgrade_data {
-        builder = builder.add_advice_map_entry(code_upgrades_commitment, upgrade_data);
+        builder = builder.add_advice_map_entry(code_upgrade_commitment, upgrade_data);
     }
     let result = builder.build()?.execute().await;
 
@@ -1564,7 +1562,7 @@ fn mock_account_procedures() -> Vec<AccountProcedureRoot> {
     existing_mock_account().code().procedures()[1..].to_vec()
 }
 
-/// Returns the code upgrades commitment and the advice map value from which the kernel loads the
+/// Returns the code upgrade commitment and the advice map value from which the kernel loads the
 /// procedure roots of an upgrade.
 ///
 /// Unlike [`AccountCodeUpgrade`], this does not validate the procedure roots, so that the kernel
@@ -1594,13 +1592,13 @@ fn upgrade_procedure_roots(
 
     let commitment = Hasher::hash_elements_in_domain(
         &commitment_elements,
-        ACCOUNT_CODE_UPGRADES_COMMITMENT_DOMAIN,
+        ACCOUNT_CODE_UPGRADE_COMMITMENT_DOMAIN,
     );
 
     (commitment, data)
 }
 
-/// Tests that the upgrade rejects procedure roots that do not match the code upgrades commitment,
+/// Tests that the upgrade rejects procedure roots that do not match the code upgrade commitment,
 /// so that a malicious host cannot swap the upgrade the transaction commits to, and procedure roots
 /// that match it but are invalid or cannot be applied to the code of the account, which only a
 /// malicious host could provide.
@@ -1614,10 +1612,10 @@ fn upgrade_procedure_roots(
 )]
 #[case::non_zero_header_padding(
     {
-        let (code_upgrades_commitment, mut procedure_roots_data) =
+        let (code_upgrade_commitment, mut procedure_roots_data) =
             upgrade_procedure_roots(&[], &[], None);
         procedure_roots_data[2] = Felt::ONE;
-        (code_upgrades_commitment, procedure_roots_data)
+        (code_upgrade_commitment, procedure_roots_data)
     },
     ERR_ACCOUNT_UPGRADE_HEADER_PADDING_NOT_ZERO,
 )]
@@ -1670,16 +1668,16 @@ async fn test_account_upgrade_rejects_invalid_procedures(
     #[case] procedure_roots: (Word, Vec<Felt>),
     #[case] expected_error: MasmError,
 ) -> anyhow::Result<()> {
-    let (code_upgrades_commitment, procedure_roots_data) = procedure_roots;
+    let (code_upgrade_commitment, procedure_roots_data) = procedure_roots;
 
     // Without lazy loading, the host does not handle the upgrade event, so it cannot reject the
     // procedure roots, and the kernel loads the invalid procedure roots from the advice map.
     let mock_tx = TestTransactionBuilder::new(existing_mock_account())
-        .add_advice_map_entry(code_upgrades_commitment, procedure_roots_data)
+        .add_advice_map_entry(code_upgrade_commitment, procedure_roots_data)
         .build()?;
 
     let result = mock_tx
-        .execute_code_without_lazy_loading(&upgrade_program(code_upgrades_commitment))
+        .execute_code_without_lazy_loading(&upgrade_program(code_upgrade_commitment))
         .await;
 
     assert_execution_error!(result, expected_error);
@@ -1712,13 +1710,13 @@ async fn test_account_upgrade_at_max_merge_size(
     let procedures = account.code().procedures();
     let removed_procedures = if removes_all { &procedures[1..] } else { &[] };
     let added_procedures = sorted_procedure_roots(AccountCodeUpgrade::MAX_NUM_PROCEDURE_ROOTS);
-    let (code_upgrades_commitment, procedure_roots_data) =
+    let (code_upgrade_commitment, procedure_roots_data) =
         upgrade_procedure_roots(removed_procedures, &added_procedures, None);
 
     let result = TestTransactionBuilder::new(account.clone())
-        .add_advice_map_entry(code_upgrades_commitment, procedure_roots_data)
+        .add_advice_map_entry(code_upgrade_commitment, procedure_roots_data)
         .build()?
-        .execute_code_without_lazy_loading(&upgrade_program(code_upgrades_commitment))
+        .execute_code_without_lazy_loading(&upgrade_program(code_upgrade_commitment))
         .await;
 
     match expected_error {
@@ -1779,7 +1777,7 @@ async fn test_native_account_upgrade_from_tx_script_is_rejected() -> anyhow::Res
         pub proc main
             push.{storage_upgrade_commitment}
             push.{code_upgrade_commitment}
-            # => [CODE_UPGRADES_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
+            # => [CODE_UPGRADE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
 
             exec.native_account::upgrade
         end

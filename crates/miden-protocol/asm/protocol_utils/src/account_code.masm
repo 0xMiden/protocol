@@ -4,21 +4,21 @@ use miden::core::crypto::hashes::eidos
 # CONSTANTS
 # =================================================================================================
 
-# Eidos domain tag of the account code upgrades commitment, see the Rust `ProtocolDomainRegistry`.
-const ACCOUNT_CODE_UPGRADES_COMMITMENT_DOMAIN = 0x02000901
+# Eidos domain tag of the account code upgrade commitment, see the Rust `ProtocolDomainRegistry`.
+const ACCOUNT_CODE_UPGRADE_COMMITMENT_DOMAIN = 0x02000901
 
-# The number of elements the account code upgrades commitment hashes: the removed and added
+# The number of elements the account code upgrade commitment hashes: the removed and added
 # procedures commitments and the new authentication procedure root.
-const CODE_UPGRADES_COMMITMENT_NUM_ELEMENTS = 12
+const CODE_UPGRADE_COMMITMENT_NUM_ELEMENTS = 12
 
 # PUBLIC PROCEDURES
 # =================================================================================================
 
 #! Computes the commitment to an account code upgrade, which `native_account::upgrade` takes as its
-#! CODE_UPGRADES_COMMITMENT.
+#! CODE_UPGRADE_COMMITMENT.
 #!
 #! Inputs:  [REMOVED_ROOTS_COMMITMENT, ADDED_ROOTS_COMMITMENT, NEW_AUTH_ROOT]
-#! Outputs: [CODE_UPGRADES_COMMITMENT]
+#! Outputs: [CODE_UPGRADE_COMMITMENT]
 #!
 #! Where:
 #! - REMOVED_ROOTS_COMMITMENT is the sequential hash of the removed procedure roots, sorted in
@@ -27,16 +27,16 @@ const CODE_UPGRADES_COMMITMENT_NUM_ELEMENTS = 12
 #!   ascending order.
 #! - NEW_AUTH_ROOT is the root of the new authentication procedure, or the empty word if the
 #!   upgrade keeps the current one.
-#! - CODE_UPGRADES_COMMITMENT is the hash of the inputs in the account code upgrades commitment
+#! - CODE_UPGRADE_COMMITMENT is the hash of the inputs in the account code upgrade commitment
 #!   domain.
 #!
 #! Invocation: exec
-pub proc compute_code_upgrades_commitment(
+pub proc compute_code_upgrade_commitment(
     removed_roots_commitment: word,
     added_roots_commitment: word,
     new_auth_root: AccountProcedureRoot
 ) -> word
-    push.CODE_UPGRADES_COMMITMENT_NUM_ELEMENTS push.ACCOUNT_CODE_UPGRADES_COMMITMENT_DOMAIN
+    push.CODE_UPGRADE_COMMITMENT_NUM_ELEMENTS push.ACCOUNT_CODE_UPGRADE_COMMITMENT_DOMAIN
     exec.eidos::init_chaining_word_in_domain
     # => [CHAINING_WORD, REMOVED_ROOTS_COMMITMENT, ADDED_ROOTS_COMMITMENT, NEW_AUTH_ROOT]
 
@@ -48,5 +48,5 @@ pub proc compute_code_upgrades_commitment(
     # => [NEW_AUTH_ROOT, EMPTY_WORD, CHAINING_WORD']
 
     exec.eidos::compress exec.eidos::digest
-    # => [CODE_UPGRADES_COMMITMENT]
+    # => [CODE_UPGRADE_COMMITMENT]
 end
