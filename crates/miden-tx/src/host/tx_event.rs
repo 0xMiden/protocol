@@ -453,17 +453,16 @@ impl TransactionEvent {
                 // STORAGE_UPGRADE_COMMITMENT]
                 let code_upgrade_commitment = process.get_stack_word(1);
 
-                let upgrade_data =
-                    process.advice_provider().get_mapped_values(&code_upgrade_commitment).ok_or(
-                        TransactionKernelError::AccountCodeUpgradeMissing(code_upgrade_commitment),
-                    )?;
-                let code_upgrade =
-                    AccountCodeUpgrade::try_from_elements(upgrade_data).map_err(|source| {
-                        TransactionKernelError::AccountCodeUpgradeInvalid {
-                            code_upgrade_commitment,
-                            source,
-                        }
-                    })?;
+                let code_upgrade = AccountCodeUpgrade::try_from_advice_map(
+                    process.advice_provider().map(),
+                    code_upgrade_commitment,
+                )
+                .map_err(|source| {
+                    TransactionKernelError::AccountCodeUpgradeInvalid {
+                        code_upgrade_commitment,
+                        source,
+                    }
+                })?;
 
                 Some(TransactionEvent::AccountBeforeCodeUpgrade { code_upgrade })
             },

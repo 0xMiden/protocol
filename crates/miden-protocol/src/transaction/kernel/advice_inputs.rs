@@ -83,11 +83,11 @@ impl TransactionAdviceInputs {
             ),
         );
 
-        // CODE_UPGRADE_COMMITMENT |-> [UPGRADE_ELEMENTS], which the kernel and the host read when
-        // the kernel initializes the upgrade.
+        // CODE_UPGRADE_COMMITMENT |-> [REMOVED_ROOTS_COMMITMENT, ADDED_ROOTS_COMMITMENT,
+        // NEW_AUTH_ROOT] and each list commitment |-> [ROOT*], which the kernel and the host read
+        // when the kernel initializes the upgrade.
         if let Some(code_upgrade) = tx_inputs.tx_args().account_code_upgrade() {
-            let (key, elements) = code_upgrade.to_advice_map_entry();
-            inputs.add_map_entry(key, elements);
+            inputs.extend_map(code_upgrade.to_advice_map_entries());
         }
 
         // Extend with extra user-supplied advice.

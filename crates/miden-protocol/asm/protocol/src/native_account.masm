@@ -174,8 +174,9 @@ end
 #!
 #! Where:
 #! - CODE_UPGRADE_COMMITMENT is the commitment to the code upgrade, see
-#!   `compute_code_upgrade_commitment`. The advice map must provide the procedure roots of the
-#!   upgrade under it, see the Rust `AccountCodeUpgrade::to_advice_map_entry`.
+#!   `compute_code_upgrade_commitment`. The advice map must provide the commitments under it and
+#!   the procedure roots under their commitments, see the Rust
+#!   `AccountCodeUpgrade::to_advice_map_entries`.
 #! - STORAGE_UPGRADE_COMMITMENT is reserved for storage upgrades and must be empty.
 #!
 #! Panics if:
@@ -186,7 +187,7 @@ end
 #! - the native account is new.
 #! - the epilogue executes the authentication procedure.
 #! - a code upgrade is already pending.
-#! - the procedure roots of the upgrade do not match CODE_UPGRADE_COMMITMENT.
+#! - the advice map entries of the upgrade do not match CODE_UPGRADE_COMMITMENT.
 #! - the upgrade cannot be applied to the current code or results in invalid account code.
 #!
 #! Invocation: exec

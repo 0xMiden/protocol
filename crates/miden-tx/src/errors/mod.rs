@@ -233,11 +233,7 @@ pub enum TransactionKernelError {
     #[error("failed to add asset to note")]
     FailedToAddAssetToNote(#[source] NoteError),
     #[error(
-        "transaction initialized account code upgrade {0} but the advice map does not provide the upgrade"
-    )]
-    AccountCodeUpgradeMissing(Word),
-    #[error(
-        "transaction initialized account code upgrade {code_upgrade_commitment} but the advice map provides an invalid upgrade"
+        "transaction initialized account code upgrade {code_upgrade_commitment} but the advice map does not provide a valid upgrade"
     )]
     AccountCodeUpgradeInvalid {
         code_upgrade_commitment: Word,

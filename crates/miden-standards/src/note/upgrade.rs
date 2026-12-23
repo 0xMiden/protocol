@@ -18,7 +18,7 @@ use miden_protocol::note::{
     PartialNoteMetadata,
 };
 use miden_protocol::utils::sync::LazyLock;
-use miden_protocol::{MAX_NOTE_STORAGE_ITEMS, Word};
+use miden_protocol::{Felt, MAX_NOTE_STORAGE_ITEMS, Word};
 use rand::{Rng, RngExt};
 
 use crate::StandardsLib;
@@ -46,12 +46,13 @@ static UPGRADE_SCRIPT: LazyLock<NoteScript> = LazyLock::new(|| {
 /// `upgrade` procedure of its [`UpgradeManager`](crate::account::upgrade::UpgradeManager)
 /// component.
 ///
-/// The note's storage holds the [elements](AccountCodeUpgrade::to_elements) of the
-/// [`AccountCodeUpgrade`]. The note script computes the
-/// [commitment](AccountCodeUpgrade::commitment) to the upgrade and inserts the storage into the
-/// advice map under it (see [`AccountCodeUpgrade::to_advice_map_entry`]), from which the
+/// The note's storage holds the [`AccountCodeUpgrade`] as
+/// `[num_removed, num_added, 0, 0, NEW_AUTH_ROOT, [REMOVED_ROOT*], [ADDED_ROOT*]]`, where the roots
+/// in each list are sorted in ascending order and `NEW_AUTH_ROOT` is the empty word if the upgrade
+/// keeps the current authentication procedure. The note script inserts the
+/// [advice map entries](AccountCodeUpgrade::to_advice_map_entries) of the upgrade, from which the
 /// transaction kernel and host load the upgrade. If the transaction already provides a different
-/// value under the commitment through the advice map, consuming the note fails.
+/// value under one of their keys through the advice map, consuming the note fails.
 ///
 /// The upgrade carries only procedure roots, so the code of the procedures it adds must be
 /// available to the transaction executor, e.g. because it is registered.
@@ -196,6 +197,29 @@ impl UpgradeNote {
     pub fn attachments(&self) -> &NoteAttachments {
         &self.attachments
     }
+
+    // HELPERS
+    // --------------------------------------------------------------------------------------------
+
+    /// Returns the storage items of an Upgrade note that applies `code_upgrade`, see
+    /// [`UpgradeNote`] for the layout.
+    fn storage_items(code_upgrade: &AccountCodeUpgrade) -> Vec<Felt> {
+        let header = [
+            Felt::from(code_upgrade.removed_procedures().len() as u32),
+            Felt::from(code_upgrade.added_procedures().len() as u32),
+            Felt::ZERO,
+            Felt::ZERO,
+        ];
+        let new_auth_procedure =
+            code_upgrade.new_auth_procedure().map_or(Word::empty(), Word::from);
+        let roots = code_upgrade
+            .removed_procedures()
+            .iter()
+            .chain(code_upgrade.added_procedures())
+            .flat_map(AccountProcedureRoot::as_elements);
+
+        header.into_iter().chain(new_auth_procedure).chain(roots.copied()).collect()
+    }
 }
 
 // BUILDER EXTENSIONS
@@ -268,7 +292,7 @@ impl From<UpgradeNote> for Note {
         // upgrade lives in the note storage.
         let metadata = PartialNoteMetadata::new(note.sender, NoteType::Public)
             .with_tag(NoteTag::with_account_target(note.target));
-        let storage = NoteStorage::new(note.code_upgrade.to_elements())
+        let storage = NoteStorage::new(UpgradeNote::storage_items(&note.code_upgrade))
             .expect("upgrade note constructor should limit the number of procedure roots");
         let recipient = NoteRecipient::new(note.serial_number, UpgradeNote::script(), storage);
 
@@ -358,7 +382,13 @@ mod tests {
         assert_eq!(note.metadata().note_type(), NoteType::Public);
         assert_eq!(note.metadata().tag(), NoteTag::with_account_target(target));
         assert_eq!(note.assets().num_assets(), 0);
-        assert_eq!(note.storage().items(), expected_upgrade.to_elements());
+        let expected_storage: Vec<Felt> = [1u32, 2, 0, 0]
+            .into_iter()
+            .map(Felt::from)
+            .chain(Word::from(root(4)))
+            .chain([root(1), root(2), root(3)].into_iter().flat_map(Word::from))
+            .collect();
+        assert_eq!(note.storage().items(), expected_storage);
         assert_eq!(NetworkAccountTarget::try_from(note.attachments())?.target_id(), target);
 
         Ok(())
