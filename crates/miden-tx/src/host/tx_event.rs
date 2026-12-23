@@ -881,7 +881,7 @@ fn extract_created_slot_name(
         .advice_provider()
         .get_mapped_values(&AccountStorageUpgrade::slot_name_advice_map_key(slot_id))
         .ok_or(TransactionKernelError::AccountStorageUpgradeSlotNameMissing(slot_id))?;
-    let slot_name = AccountStorageUpgrade::slot_name_from_elements(elements).map_err(|source| {
+    let slot_name = StorageSlotName::try_from_elements(elements).map_err(|source| {
         TransactionKernelError::AccountStorageUpgradeSlotNameInvalid { slot_id, source }
     })?;
 
