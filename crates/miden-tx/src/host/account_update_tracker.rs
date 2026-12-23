@@ -45,7 +45,7 @@ impl AccountUpdateTracker {
         let code = if account.is_new() {
             AccountCodeState::New(account.code().clone())
         } else {
-            AccountCodeState::None
+            AccountCodeState::Unchanged(account.code().clone())
         };
 
         Ok(Self {
@@ -68,28 +68,58 @@ impl AccountUpdateTracker {
         self.nonce_delta += Felt::ONE;
     }
 
-    /// Records the code upgrade the kernel is initializing.
+    /// Records the code that results from the code upgrade the kernel is initializing.
+    ///
+    /// An upgrade that results in the current code is not recorded, matching the kernel, which
+    /// treats it as a no-op.
     ///
     /// # Errors
     ///
     /// Returns an error if:
     /// - the account is new.
     /// - the upgrade was already initialized.
+    /// - the upgrade cannot be applied to the current code.
     pub fn record_code_upgrade(
         &mut self,
-        code_upgrade: AccountCodeUpgrade,
+        code_upgrade: &AccountCodeUpgrade,
     ) -> Result<(), TransactionKernelError> {
-        match self.code {
-            AccountCodeState::None => {
-                self.code = AccountCodeState::UpgradeInitialized(code_upgrade);
+        match &self.code {
+            AccountCodeState::Unchanged(code) => {
+                let upgraded_code = code
+                    .apply_upgrade(code_upgrade)
+                    .map_err(TransactionKernelError::AccountCodeUpgradeFailed)?;
+                if upgraded_code.commitment() != code.commitment() {
+                    self.code = AccountCodeState::Upgraded {
+                        code: upgraded_code,
+                        code_upgrade: code_upgrade.clone(),
+                    };
+                }
                 Ok(())
             },
             AccountCodeState::New(_) => {
                 Err(TransactionKernelError::AccountCodeUpgradeNotAllowedForNewAccount)
             },
-            AccountCodeState::UpgradeInitialized(_) => {
+            AccountCodeState::Upgraded { .. } => {
                 Err(TransactionKernelError::other("account code upgrade was already initialized"))
             },
+        }
+    }
+
+    /// Returns the code of the account, which reflects the code upgrade if one was recorded.
+    pub(crate) fn code(&self) -> &AccountCode {
+        match &self.code {
+            AccountCodeState::Unchanged(code)
+            | AccountCodeState::New(code)
+            | AccountCodeState::Upgraded { code, .. } => code,
+        }
+    }
+
+    /// Returns the code upgrade of the transaction, or `None` if the transaction does not upgrade
+    /// the code.
+    pub(crate) fn code_upgrade(&self) -> Option<&AccountCodeUpgrade> {
+        match &self.code {
+            AccountCodeState::Upgraded { code_upgrade, .. } => Some(code_upgrade),
+            AccountCodeState::Unchanged(_) | AccountCodeState::New(_) => None,
         }
     }
 
@@ -126,7 +156,7 @@ impl AccountUpdateTracker {
         AccountPatch::commitment_body_block_count(
             vault_patch.num_assets(),
             &storage_patch,
-            !matches!(self.code, AccountCodeState::None),
+            !matches!(self.code, AccountCodeState::Unchanged(_)),
         )
     }
 
@@ -140,7 +170,7 @@ impl AccountUpdateTracker {
         AccountDelta::commitment_body_block_count(
             self.vault.num_changed_assets(),
             &storage_patch,
-            !matches!(self.code, AccountCodeState::None),
+            !matches!(self.code, AccountCodeState::Unchanged(_)),
         )
     }
 
@@ -196,25 +226,28 @@ impl AccountUpdateTracker {
 
 /// The account code that the resulting [`AccountCodePatch`] carries.
 ///
-/// New accounts and code upgrades both put the full code into the patch, but they are kept
-/// separate because only an existing account can upgrade its code.
+/// New accounts and code upgrades both put their code into the patch, but they are kept separate
+/// because only an existing account can upgrade its code.
 #[derive(Debug, Clone)]
 enum AccountCodeState {
-    /// The transaction does not change the code of an existing account.
-    None,
+    /// The code of an existing account, which the transaction does not change.
+    Unchanged(AccountCode),
     /// The code of a new account, which the transaction creates.
     New(AccountCode),
-    /// The code upgrade the transaction applies to an existing account.
-    UpgradeInitialized(AccountCodeUpgrade),
+    /// The upgraded code of an existing account, which the transaction applies, and the code
+    /// upgrade that results in it.
+    Upgraded {
+        code: AccountCode,
+        code_upgrade: AccountCodeUpgrade,
+    },
 }
 
 impl AccountCodeState {
     /// Consumes `self` and returns the code for the [`AccountCodePatch`], if any.
     fn into_option_code(self) -> Option<AccountCode> {
         match self {
-            AccountCodeState::None => None,
-            AccountCodeState::New(account_code) => Some(account_code),
-            AccountCodeState::UpgradeInitialized(code_upgrade) => Some(code_upgrade.into_code()),
+            AccountCodeState::Unchanged(_) => None,
+            AccountCodeState::New(code) | AccountCodeState::Upgraded { code, .. } => Some(code),
         }
     }
 }

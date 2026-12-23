@@ -1,0 +1,1 @@
+[BREAKING] `AccountCodeUpgrade` now removes, adds and replaces individual procedures by their roots instead of carrying the full new code, the procedures that an upgrade of a public account adds must be created by the code patch or be present in the code tree, and upgrade patches of public accounts carry minimal code.
