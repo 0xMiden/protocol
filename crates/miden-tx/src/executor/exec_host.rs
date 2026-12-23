@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 
 use miden_processor::advice::AdviceMutation;
 use miden_processor::event::EventError;
+use miden_processor::mast::MastForest;
 use miden_processor::{
     BaseHost,
     FutureMaybeSend,
@@ -242,25 +243,31 @@ where
     /// Handles the initialization of a code upgrade by the kernel.
     ///
     /// The kernel asserts that the code patch creates or the code tree contains the procedures
-    /// that an upgrade of a public account adds. For a private account, the host instead rejects
-    /// an upgrade if the data store cannot resolve the code of an added procedure or of the new
-    /// authentication procedure that the current code does not contain, since the account could
-    /// not execute it.
+    /// that an upgrade of a public account adds, so the patch of a public account carries minimal
+    /// code. The upgraded code of a private account must contain the code of its procedures, so the
+    /// host gets the forest of each added procedure and of the new authentication procedure that
+    /// the current code does not contain from the data store, and rejects the upgrade if the data
+    /// store does not provide one.
     async fn on_account_before_code_upgrade(
         &mut self,
         code_upgrade: AccountCodeUpgrade,
     ) -> Result<Vec<AdviceMutation>, TransactionKernelError> {
+        let mut procedure_forests: Vec<Arc<MastForest>> = Vec::new();
         if !self.base_host.native_account_id().is_public() {
-            // the upgraded code takes the code of these procedures from the current code if it
-            // contains it, see `AccountCode::apply_upgrade`
-            let mast = self.base_host.account_update_tracker().code().mast();
-            let procedures_without_code = code_upgrade.new_procedures().filter(|procedure_root| {
-                mast.find_procedure_root(procedure_root.as_word())
-                    .is_none_or(|node_id| mast[node_id].is_external())
-            });
+            let code_mast = self.base_host.account_update_tracker().code().mast();
+            for procedure_root in code_upgrade.new_procedures() {
+                let has_code = |forest: &MastForest| {
+                    forest
+                        .find_procedure_root(procedure_root.as_word())
+                        .is_some_and(|node_id| !forest[node_id].is_external())
+                };
+                // the same forest can provide the code of several procedures
+                if has_code(&code_mast) || procedure_forests.iter().any(|forest| has_code(forest)) {
+                    continue;
+                }
 
-            for procedure_root in procedures_without_code {
-                self.base_host
+                let forest = self
+                    .base_host
                     .store()
                     .get_mast_forest(ProcedureRoot::from_raw(procedure_root.into()))
                     .await
@@ -269,10 +276,11 @@ where
                         source,
                     })?
                     .ok_or(TransactionKernelError::UpgradeProcedureCodeMissing(procedure_root))?;
+                procedure_forests.push(Arc::clone(forest.mast_forest()));
             }
         }
 
-        self.base_host.on_account_before_code_upgrade(code_upgrade)
+        self.base_host.on_account_before_code_upgrade(code_upgrade, &procedure_forests)
     }
 
     /// Handles the load of the code patch by the kernel.

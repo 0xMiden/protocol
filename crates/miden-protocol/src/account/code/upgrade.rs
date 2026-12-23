@@ -259,9 +259,11 @@ fn into_sorted_set(
 #[cfg(test)]
 mod tests {
     use alloc::collections::BTreeSet;
+    use alloc::sync::Arc;
     use alloc::vec::Vec;
 
     use assert_matches::assert_matches;
+    use miden_core::advice::AdviceMap;
 
     use super::AccountCodeUpgrade;
     use crate::account::component::AccountComponentMetadata;
@@ -304,7 +306,8 @@ mod tests {
     }
 
     /// Applying the upgrade from the difference of two codes to the first code results in the
-    /// procedures of the second code.
+    /// procedures of the second code. The procedures that the first code lacks have code if the
+    /// forest of the second code is provided and are external otherwise.
     #[rstest::rstest]
     #[case::add_procedures(AccountCode::mock(), add_code(NoopAuthComponent.into()))]
     #[case::remove_procedures(add_code(NoopAuthComponent.into()), AccountCode::mock())]
@@ -315,13 +318,28 @@ mod tests {
     fn upgrade_from_code_diff_results_in_new_code(
         #[case] current_code: AccountCode,
         #[case] new_code: AccountCode,
+        #[values(false, true)] provides_new_code: bool,
     ) -> anyhow::Result<()> {
         let upgrade = AccountCodeUpgrade::from_code_diff(&current_code, &new_code);
+        let procedure_forests = if provides_new_code {
+            vec![new_code.mast()]
+        } else {
+            Vec::new()
+        };
 
-        let upgraded_code = current_code.apply_upgrade(&upgrade)?;
+        let upgraded_code = current_code.apply_upgrade(&upgrade, &procedure_forests)?;
 
         assert_eq!(upgraded_code.procedures(), new_code.procedures());
         assert_eq!(upgraded_code.commitment(), new_code.commitment());
+
+        let mast = upgraded_code.mast();
+        for procedure in upgraded_code.procedures() {
+            let node_id = mast
+                .find_procedure_root(procedure.as_word())
+                .expect("upgraded procedure should be a root of the upgraded code");
+            let has_code = current_code.procedures().contains(procedure) || provides_new_code;
+            assert_eq!(!mast[node_id].is_external(), has_code);
+        }
 
         // the code of the removed procedures is left out of the upgraded code
         let removed_procedures = current_code
@@ -442,7 +460,7 @@ mod tests {
         #[case] upgrade: AccountCodeUpgrade,
         #[case] is_expected_error: fn(&AccountCodeUpgradeError) -> bool,
     ) -> anyhow::Result<()> {
-        let result = add_code(NoopAuthComponent.into()).apply_upgrade(&upgrade);
+        let result = add_code(NoopAuthComponent.into()).apply_upgrade(&upgrade, &[]);
 
         assert!(result.as_ref().is_err_and(is_expected_error), "unexpected result: {result:?}");
 
@@ -462,7 +480,7 @@ mod tests {
             Some(procedure),
         )?;
 
-        let upgraded_code = code.apply_upgrade(&upgrade)?;
+        let upgraded_code = code.apply_upgrade(&upgrade, &[])?;
 
         assert_eq!(upgraded_code.procedures()[0], procedure);
         assert!(upgraded_code.procedures()[1..].contains(&auth_procedure));
@@ -471,6 +489,28 @@ mod tests {
             let node_id = mast.find_procedure_root(procedure.as_word());
             assert!(node_id.is_some_and(|node_id| !mast[node_id].is_external()));
         }
+
+        Ok(())
+    }
+
+    /// The advice map entries of the provided forests override the entries of the current code
+    /// with the same key.
+    #[test]
+    fn apply_upgrade_overrides_advice_map_entries_of_current_code() -> anyhow::Result<()> {
+        let key = Word::from([1, 2, 3, 4u32]);
+        let with_advice_value = |code: AccountCode, value: u32| {
+            let advice_map = AdviceMap::from_iter([(key, vec![Felt::from(value)])]);
+            let mast = (*code.mast()).clone().with_advice_map(advice_map);
+            AccountCode::from_parts(Arc::new(mast), code.procedures().to_vec())
+        };
+        let current_code = with_advice_value(AccountCode::mock(), 1)?;
+        let new_code = with_advice_value(add_code(NoopAuthComponent.into()), 2)?;
+        let upgrade = AccountCodeUpgrade::from_code_diff(&current_code, &new_code);
+
+        let upgraded_code = current_code.apply_upgrade(&upgrade, &[new_code.mast()])?;
+
+        let value = upgraded_code.mast().advice_map().get(&key).map(|value| value.to_vec());
+        assert_eq!(value, Some(vec![Felt::from(2u32)]));
 
         Ok(())
     }

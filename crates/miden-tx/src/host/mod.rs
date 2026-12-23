@@ -561,14 +561,18 @@ impl<'store, STORE> TransactionBaseHost<'store, STORE> {
 
     /// Handles the before code upgrade event by recording the upgraded code in the update tracker.
     ///
+    /// The upgraded code takes the code of the procedures that the current code lacks from
+    /// `procedure_forests` (see [`AccountCode::apply_upgrade`]).
+    ///
     /// # Errors
     ///
     /// Returns an error if the update tracker rejects the upgrade.
     pub fn on_account_before_code_upgrade(
         &mut self,
         code_upgrade: AccountCodeUpgrade,
+        procedure_forests: &[Arc<MastForest>],
     ) -> Result<Vec<AdviceMutation>, TransactionKernelError> {
-        self.update_tracker.record_code_upgrade(&code_upgrade)?;
+        self.update_tracker.record_code_upgrade(&code_upgrade, procedure_forests)?;
 
         Ok(Vec::new())
     }
