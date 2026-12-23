@@ -1549,6 +1549,18 @@ pub proc get_account_procedure_ptr(proc_idx: u16) -> ptr<AccountProcedureRoot>
     mul.ACCOUNT_PROCEDURE_DATA_LENGTH exec.get_account_procedures_section_ptr add
 end
 
+#! Returns the root of the authentication procedure of the active account, which is the procedure
+#! at index 0.
+#!
+#! Inputs:  []
+#! Outputs: [AUTH_PROC_ROOT]
+#!
+#! Where:
+#! - AUTH_PROC_ROOT is the root of the authentication procedure of the active account.
+pub proc get_account_auth_proc_root() -> AccountProcedureRoot
+    padw exec.get_account_procedures_section_ptr mem_loadw_le
+end
+
 ### ACCOUNT STORAGE #################################################
 
 #! Returns the account storage commitment.

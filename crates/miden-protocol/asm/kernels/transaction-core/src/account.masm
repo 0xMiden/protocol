@@ -2378,7 +2378,7 @@ pub proc has_procedure(proc_root: AccountProcedureRoot) -> Bool
     # => [PROC_ROOT, is_found]
 
     # the auth procedure is exempt from the sort order, so compare against it directly
-    push.0 exec.memory::get_account_procedure_ptr padw movup.4 mem_loadw_le
+    exec.memory::get_account_auth_proc_root
     # => [AUTH_PROC_ROOT, PROC_ROOT, is_found]
 
     exec.word::eq
@@ -2658,7 +2658,7 @@ proc merge_code_upgrade(
     # write the authentication procedure
     # ---------------------------------------------------------------------------------------------
 
-    push.0 exec.memory::get_account_procedure_ptr padw movup.4 mem_loadw_le
+    exec.memory::get_account_auth_proc_root
     # => [CURRENT_AUTH_ROOT, NEW_AUTH_ROOT, procedures_ptr, removed_roots_ptr,
     #     removed_roots_end_ptr, added_roots_ptr, added_roots_end_ptr]
 
