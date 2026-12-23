@@ -17,6 +17,9 @@ pub use mock_chain::{
     MockTransactionNoteInput,
 };
 
+mod mock_proven_tx_builder;
+pub use mock_proven_tx_builder::MockProvenTxBuilder;
+
 mod mock_transaction;
 #[cfg(test)]
 pub(crate) use mock_transaction::TestTransactionBuilder;
