@@ -55,10 +55,11 @@ static UPGRADE_SCRIPT: LazyLock<NoteScript> = LazyLock::new(|| {
 /// [`UpgradeManager`](crate::account::upgrade::UpgradeManager) component.
 ///
 /// The note's storage holds the [`AccountCodeUpgrade`] and the created storage slots with their
-/// names and map entries; the note script documents the layout. The script inserts this data into
-/// the advice map, from which the transaction kernel and host load the upgrade. If the transaction
-/// already provides a different value under one of the keys through the advice map, consuming the
-/// note fails.
+/// names and map entries; the note script documents the layout. The script inserts the
+/// [advice map entries](AccountCodeUpgrade::to_advice_map_entries) of the code upgrade and the
+/// corresponding entries of the storage upgrade, from which the transaction kernel and host load
+/// the upgrade. If the transaction already provides a different value under one of the keys through
+/// the advice map, consuming the note fails.
 ///
 /// The upgrade carries only procedure roots, so the code of the procedures it adds must be
 /// available to the transaction executor, e.g. because it is registered.
@@ -207,7 +208,22 @@ impl UpgradeNote {
     ///
     /// Returns an error if the upgrade does not fit into the note storage.
     fn to_note_storage(&self) -> Result<NoteStorage, NoteError> {
-        let mut storage_items = self.code_upgrade.to_elements();
+        let code_upgrade = &self.code_upgrade;
+        let mut storage_items = Vec::from([
+            Felt::from(code_upgrade.removed_procedures().len() as u32),
+            Felt::from(code_upgrade.added_procedures().len() as u32),
+            Felt::ZERO,
+            Felt::ZERO,
+        ]);
+        storage_items.extend(code_upgrade.new_auth_procedure().map_or(Word::empty(), Word::from));
+        storage_items.extend(
+            code_upgrade
+                .removed_procedures()
+                .iter()
+                .chain(code_upgrade.added_procedures())
+                .flat_map(AccountProcedureRoot::as_elements)
+                .copied(),
+        );
         storage_items.extend([
             Felt::from(self.created_slots.len() as u32),
             Felt::ZERO,
@@ -415,7 +431,13 @@ mod tests {
         assert_eq!(note.metadata().tag(), NoteTag::with_account_target(target));
         assert_eq!(note.assets().num_assets(), 0);
         // the header of the storage upgrade is empty because the note creates no slots
-        let expected_storage = [expected_upgrade.to_elements(), Word::empty().to_vec()].concat();
+        let expected_storage: Vec<Felt> = [1u32, 2, 0, 0]
+            .into_iter()
+            .map(Felt::from)
+            .chain(Word::from(root(4)))
+            .chain([root(1), root(2), root(3)].into_iter().flat_map(Word::from))
+            .chain(Word::empty())
+            .collect();
         assert_eq!(note.storage().items(), expected_storage);
         assert_eq!(NetworkAccountTarget::try_from(note.attachments())?.target_id(), target);
 

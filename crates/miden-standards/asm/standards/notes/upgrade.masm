@@ -13,10 +13,6 @@ use miden::standards::note::note_target
 # Memory base at which the note storage is written by `active_note::get_storage`.
 const STORAGE_PTR = 0
 
-# Memory addresses of the number of removed and added procedure roots in the Upgrade note storage.
-const NUM_REMOVED_ROOTS_PTR = STORAGE_PTR
-const NUM_ADDED_ROOTS_PTR = STORAGE_PTR + 1
-
 # Memory address of the new authentication procedure root in the Upgrade note storage.
 const NEW_AUTH_ROOT_PTR = STORAGE_PTR + 4
 
@@ -40,6 +36,14 @@ const ACCOUNT_STORAGE_SLOT_NAME_ADVICE_DOMAIN = 0x02000B01
 
 # Number of elements of a slot ID.
 const SLOT_ID_NUM_ELEMENTS = 2
+
+# Local memory offsets of insert_code_upgrade, which hold the advice map value of the code upgrade.
+const INSERT_CODE_UPGRADE_REMOVED_ROOTS_COMMITMENT_LOC = 0
+const INSERT_CODE_UPGRADE_ADDED_ROOTS_COMMITMENT_LOC = 4
+const INSERT_CODE_UPGRADE_NEW_AUTH_ROOT_LOC = 8
+
+# Number of elements of the advice map value of the code upgrade in local memory.
+const CODE_UPGRADE_NUM_ELEMENTS = 12
 
 # Local memory offsets of insert_storage_upgrade.
 const INSERT_STORAGE_UPGRADE_CREATED_SLOTS_COMMITMENT_LOC = 0
@@ -71,8 +75,7 @@ const ERR_UPGRADE_NOTE_IS_NOT_PUBLIC = "upgrade note must be public"
 #! ]
 #! ```
 #! where:
-#! - the first line is the encoding of the code upgrade, see the Rust
-#!   `AccountCodeUpgrade::to_elements`.
+#! - the first line is the code upgrade, and the two zeros pad its header to a word.
 #! - the roots in each list are sorted in ascending order.
 #! - NEW_AUTH_ROOT is the empty word if the upgrade keeps the current authentication procedure.
 #! - CREATED_SLOT is `[0, slot_type, slot_id_suffix, slot_id_prefix, SLOT_VALUE]`, sorted by slot
@@ -134,8 +137,11 @@ pub proc main(args: NoteArgs)
     # compute the end of the code upgrade
     # ---------------------------------------------------------------------------------------------
 
-    # the kernel validates the padding that follows the counts
-    mem_load.NUM_ADDED_ROOTS_PTR mem_load.NUM_REMOVED_ROOTS_PTR
+    padw mem_loadw_le.STORAGE_PTR
+    # => [num_removed_roots, num_added_roots, 0, 0, storage_end_ptr, pad(16)]
+
+    movup.2 assertz.err=ERR_UPGRADE_NOTE_HEADER_PADDING_NOT_ZERO
+    movup.2 assertz.err=ERR_UPGRADE_NOTE_HEADER_PADDING_NOT_ZERO
     # => [num_removed_roots, num_added_roots, storage_end_ptr, pad(16)]
 
     # the u32 counts cannot make the pointers wrap around the field modulus
@@ -217,34 +223,58 @@ end
 
 #! Inserts the code upgrade in the note storage into the advice map and returns its commitment.
 #!
-#! The advice map value is the note storage up to the end of the added roots.
+#! The removed and the added procedure roots are inserted under their commitments, and these
+#! commitments and NEW_AUTH_ROOT under the code upgrade commitment.
 #!
 #! Inputs:  [removed_roots_end_ptr, added_roots_end_ptr]
 #! Outputs: [CODE_UPGRADE_COMMITMENT]
 #!
 #! Panics if:
-#! - the advice map already holds a different value under CODE_UPGRADE_COMMITMENT.
+#! - the advice map already holds a different value under an inserted key.
 #!
 #! Invocation: exec
+@locals(12)
 proc insert_code_upgrade(
     removed_roots_end_ptr: ptr<word>,
     added_roots_end_ptr: ptr<word>
 ) -> CodeUpgradeCommitment
-    padw mem_loadw_le.NEW_AUTH_ROOT_PTR
-    # => [NEW_AUTH_ROOT, removed_roots_end_ptr, added_roots_end_ptr]
-
     # the added roots start where the removed roots end
-    dup.5 dup.5 exec.eidos::hash_words
-    # => [ADDED_ROOTS_COMMITMENT, NEW_AUTH_ROOT, removed_roots_end_ptr, added_roots_end_ptr]
+    dup movdn.2
+    # => [added_roots_ptr, added_roots_end_ptr, removed_roots_end_ptr]
 
-    movup.8 push.REMOVED_ROOTS_PTR exec.eidos::hash_words
-    # => [REMOVED_ROOTS_COMMITMENT, ADDED_ROOTS_COMMITMENT, NEW_AUTH_ROOT, added_roots_end_ptr]
+    exec.insert_words_into_advice_map
+    # => [ADDED_ROOTS_COMMITMENT, removed_roots_end_ptr]
+
+    loc_storew_le.INSERT_CODE_UPGRADE_ADDED_ROOTS_COMMITMENT_LOC
+    # => [ADDED_ROOTS_COMMITMENT, removed_roots_end_ptr]
+
+    movup.4 push.REMOVED_ROOTS_PTR
+    # => [removed_roots_ptr, removed_roots_end_ptr, ADDED_ROOTS_COMMITMENT]
+
+    exec.insert_words_into_advice_map
+    # => [REMOVED_ROOTS_COMMITMENT, ADDED_ROOTS_COMMITMENT]
+
+    loc_storew_le.INSERT_CODE_UPGRADE_REMOVED_ROOTS_COMMITMENT_LOC
+    # => [REMOVED_ROOTS_COMMITMENT, ADDED_ROOTS_COMMITMENT]
+
+    padw mem_loadw_le.NEW_AUTH_ROOT_PTR
+    # => [NEW_AUTH_ROOT, REMOVED_ROOTS_COMMITMENT, ADDED_ROOTS_COMMITMENT]
+
+    loc_storew_le.INSERT_CODE_UPGRADE_NEW_AUTH_ROOT_LOC
+    # => [NEW_AUTH_ROOT, REMOVED_ROOTS_COMMITMENT, ADDED_ROOTS_COMMITMENT]
+
+    movdnw.2
+    # => [REMOVED_ROOTS_COMMITMENT, ADDED_ROOTS_COMMITMENT, NEW_AUTH_ROOT]
 
     exec.native_account::compute_code_upgrade_commitment
-    # => [CODE_UPGRADE_COMMITMENT, added_roots_end_ptr]
+    # => [CODE_UPGRADE_COMMITMENT]
 
-    push.STORAGE_PTR movdn.4
-    # => [CODE_UPGRADE_COMMITMENT, storage_ptr, added_roots_end_ptr]
+    locaddr.INSERT_CODE_UPGRADE_REMOVED_ROOTS_COMMITMENT_LOC
+    dup add.CODE_UPGRADE_NUM_ELEMENTS
+    # => [commitments_end_ptr, commitments_ptr, CODE_UPGRADE_COMMITMENT]
+
+    movdn.5 movdn.4
+    # => [CODE_UPGRADE_COMMITMENT, commitments_ptr, commitments_end_ptr]
 
     adv.insert_mem movup.4 drop movup.4 drop
     # => [CODE_UPGRADE_COMMITMENT]
@@ -440,6 +470,31 @@ proc insert_slot_data(
         # => [slot_data_end_ptr]
     end
     # => [slot_data_end_ptr]
+end
+
+#! Inserts the words in the memory range [start_ptr, end_ptr) into the advice map under their
+#! sequential hash and returns the hash.
+#!
+#! Inputs:  [start_ptr, end_ptr]
+#! Outputs: [WORDS_COMMITMENT]
+#!
+#! Where:
+#! - start_ptr and end_ptr are the word-aligned memory addresses at which the words begin and end.
+#! - WORDS_COMMITMENT is the sequential hash of the words.
+#!
+#! Panics if:
+#! - the advice map already holds a different value under WORDS_COMMITMENT.
+#!
+#! Invocation: exec
+proc insert_words_into_advice_map(start_ptr: ptr<word>, end_ptr: ptr<word>) -> word
+    dup.1 dup.1 exec.eidos::hash_words
+    # => [WORDS_COMMITMENT, start_ptr, end_ptr]
+
+    adv.insert_mem
+    # => [WORDS_COMMITMENT, start_ptr, end_ptr]
+
+    movup.4 drop movup.4 drop
+    # => [WORDS_COMMITMENT]
 end
 
 #! Computes the advice map key under which the transaction host looks up the name of a created slot,

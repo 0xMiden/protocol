@@ -1495,6 +1495,14 @@ async fn consume_upgrade_note_with_storage(
     ),
     ERR_UPGRADE_NOTE_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS,
 )]
+#[case::non_zero_code_header_padding_1(
+    upgrade_note_storage([Felt::ZERO, Felt::ONE, Felt::ONE, Felt::ZERO], &[1], [Felt::ZERO; 4]),
+    ERR_UPGRADE_NOTE_HEADER_PADDING_NOT_ZERO,
+)]
+#[case::non_zero_code_header_padding_2(
+    upgrade_note_storage([Felt::ZERO, Felt::ONE, Felt::ZERO, Felt::ONE], &[1], [Felt::ZERO; 4]),
+    ERR_UPGRADE_NOTE_HEADER_PADDING_NOT_ZERO,
+)]
 #[case::non_zero_storage_header_padding_1(
     upgrade_note_storage(
         [Felt::ZERO, Felt::ONE, Felt::ZERO, Felt::ZERO],
@@ -1585,11 +1593,6 @@ async fn test_auth_network_account_rejects_upgrade_note_with_negative_num_remove
 #[case::duplicate_roots(upgrade_note_storage(
     [Felt::ZERO, Felt::from(2u32), Felt::ZERO, Felt::ZERO],
     &[1, 1],
-    [Felt::ZERO; 4],
-))]
-#[case::non_zero_header_padding(upgrade_note_storage(
-    [Felt::ZERO, Felt::ONE, Felt::ZERO, Felt::ONE],
-    &[1],
     [Felt::ZERO; 4],
 ))]
 #[tokio::test]
