@@ -133,7 +133,7 @@ fn proven_batch_rejects_changed_proposal_fields() {
             "reference block commitment" => {
                 wire.reference_block_commitment = Some(Word::empty().into())
             },
-            "note tree root" => wire.note_tree_root = Some(Word::empty().into()),
+            "note tree root" => wire.batch_note_tree_root = Some(Word::empty().into()),
             "expiration block" => wire.expiration_block_num.as_mut().unwrap().block_num += 1,
             "code patch" => wire.code_patch = Some((&BatchCodePatch::default()).into()),
             _ => unreachable!(),

@@ -1,6 +1,5 @@
 use alloc::vec;
 
-use miden_protocol::Word;
 use miden_protocol::batch::ProvenBatch;
 use miden_protocol::block::{BlockBody, BlockCodePatch};
 use miden_protocol::transaction::{TransactionLogError, TransactionLogsCollection};
@@ -156,7 +155,7 @@ fn checked_owners_revalidate_public_log_associations() {
         batch.account_updates().values().cloned(),
         batch.input_notes().clone(),
         batch.output_notes().to_vec(),
-        Word::empty(),
+        batch.batch_note_tree_root(),
         batch.batch_expiration_block_num(),
         batch.transactions().clone(),
         TransactionLogsCollection::default(),

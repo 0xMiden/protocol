@@ -415,7 +415,7 @@ fn batch_note_tree_built_over_output_notes(#[case] num_notes: usize) -> anyhow::
     }
 
     let proven_batch = chain.prove_transaction_batch(proposed_batch.clone())?;
-    assert_eq!(proven_batch.note_tree_root(), proposed_batch.batch_note_tree().root());
+    assert_eq!(proven_batch.batch_note_tree_root(), proposed_batch.batch_note_tree().root());
 
     Ok(())
 }

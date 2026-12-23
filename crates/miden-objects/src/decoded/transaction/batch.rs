@@ -92,7 +92,7 @@ impl crate::BuildUnchecked for ProvenBatch {
             updates,
             miden_protocol::transaction::InputNotes::new_unchecked(inputs),
             outputs,
-            self.note_tree_root,
+            self.batch_note_tree_root,
             unwrap_infallible(self.expiration_block_num.verify()),
             transactions,
             transaction_logs,
@@ -131,7 +131,7 @@ impl VerifyWith<&miden_protocol::batch::ProposedBatch> for ProvenBatch {
             Some("input notes")
         } else if batch.output_notes() != proposed.output_notes() {
             Some("output notes")
-        } else if batch.note_tree_root() != proposed.batch_note_tree().root() {
+        } else if batch.batch_note_tree_root() != proposed.batch_note_tree().root() {
             Some("note tree root")
         } else if batch.batch_expiration_block_num() != proposed.batch_expiration_block_num() {
             Some("expiration block")

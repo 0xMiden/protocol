@@ -46,7 +46,7 @@ pub struct ProvenBatch {
     /// by [`ProvenBatch::new`] or [`ProvenBatch::new_unchecked`]. It must therefore not be trusted
     /// at a trust boundary until a consumer binds it to `output_notes` (e.g. the block kernel,
     /// which will verify it against the per-batch note tree it reconstructs).
-    note_tree_root: Word,
+    batch_note_tree_root: Word,
     batch_expiration_block_num: BlockNumber,
     transactions: OrderedTransactionHeaders,
     transaction_logs: TransactionLogsCollection,
@@ -72,7 +72,7 @@ impl ProvenBatch {
     /// batch verifier. For the same reason, it does not verify that the code patch is the merge of
     /// the transaction patches.
     ///
-    /// It also does not verify that `note_tree_root` is the root of the
+    /// It also does not verify that `batch_note_tree_root` is the root of the
     /// [`BatchNoteTree`](crate::batch::BatchNoteTree) built over `output_notes`, and the batch
     /// proof does not bind it yet.
     ///
@@ -87,7 +87,7 @@ impl ProvenBatch {
         account_updates: impl IntoIterator<Item = BatchAccountUpdate>,
         input_notes: InputNotes<InputNoteCommitment>,
         output_notes: Vec<OutputNote>,
-        note_tree_root: Word,
+        batch_note_tree_root: Word,
         batch_expiration_block_num: BlockNumber,
         transactions: OrderedTransactionHeaders,
         transaction_logs: TransactionLogsCollection,
@@ -144,7 +144,7 @@ impl ProvenBatch {
             account_updates_by_id,
             input_notes,
             output_notes,
-            note_tree_root,
+            batch_note_tree_root,
             batch_expiration_block_num,
             transactions,
             transaction_logs,
@@ -171,7 +171,7 @@ impl ProvenBatch {
         account_updates: BTreeMap<AccountId, BatchAccountUpdate>,
         input_notes: InputNotes<InputNoteCommitment>,
         output_notes: Vec<OutputNote>,
-        note_tree_root: Word,
+        batch_note_tree_root: Word,
         batch_expiration_block_num: BlockNumber,
         transactions: OrderedTransactionHeaders,
         transaction_logs: TransactionLogsCollection,
@@ -193,7 +193,7 @@ impl ProvenBatch {
             account_updates,
             input_notes,
             output_notes,
-            note_tree_root,
+            batch_note_tree_root,
             batch_expiration_block_num,
             transactions,
             transaction_logs,
@@ -268,8 +268,8 @@ impl ProvenBatch {
     ///
     /// This root is not validated against [`Self::output_notes`] by the constructors, so it must
     /// not be trusted at a trust boundary until a consumer binds it to the output notes.
-    pub fn note_tree_root(&self) -> Word {
-        self.note_tree_root
+    pub fn batch_note_tree_root(&self) -> Word {
+        self.batch_note_tree_root
     }
 
     /// Returns the [`OrderedTransactionHeaders`] included in this batch.
