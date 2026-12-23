@@ -1,7 +1,15 @@
-use alloc::collections::BTreeSet;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
-use miden_protocol::account::{AccountCodeUpgrade, AccountId, AccountProcedureRoot};
+use miden_protocol::account::{
+    AccountCodeUpgrade,
+    AccountId,
+    AccountProcedureRoot,
+    StorageSlot,
+    StorageSlotContent,
+    StorageSlotHeader,
+    StorageSlotName,
+};
 use miden_protocol::assembly::Path;
 use miden_protocol::errors::NoteError;
 use miden_protocol::note::{
@@ -18,7 +26,7 @@ use miden_protocol::note::{
     PartialNoteMetadata,
 };
 use miden_protocol::utils::sync::LazyLock;
-use miden_protocol::{MAX_NOTE_STORAGE_ITEMS, Word};
+use miden_protocol::{DoubleWord, Felt, MAX_NOTE_STORAGE_ITEMS, Word};
 use rand::{Rng, RngExt};
 
 use crate::StandardsLib;
@@ -42,16 +50,15 @@ static UPGRADE_SCRIPT: LazyLock<NoteScript> = LazyLock::new(|| {
 // UPGRADE NOTE
 // ================================================================================================
 
-/// An Upgrade note: upgrades the code of the network account that consumes it by calling the
-/// `upgrade` procedure of its [`UpgradeManager`](crate::account::upgrade::UpgradeManager)
-/// component.
+/// An Upgrade note: upgrades the code and storage of the network account that consumes it by
+/// calling the `upgrade` procedure of its
+/// [`UpgradeManager`](crate::account::upgrade::UpgradeManager) component.
 ///
-/// The note's storage holds the [elements](AccountCodeUpgrade::to_elements) of the
-/// [`AccountCodeUpgrade`]. The note script computes the
-/// [commitment](AccountCodeUpgrade::commitment) to the upgrade and inserts the storage into the
-/// advice map under it (see [`AccountCodeUpgrade::to_advice_map_entry`]), from which the
-/// transaction kernel and host load the upgrade. If the transaction already provides a different
-/// value under the commitment through the advice map, consuming the note fails.
+/// The note's storage holds the [`AccountCodeUpgrade`] and the created storage slots with their
+/// names and map entries; the note script documents the layout. The script inserts this data into
+/// the advice map, from which the transaction kernel and host load the upgrade. If the transaction
+/// already provides a different value under one of the keys through the advice map, consuming the
+/// note fails.
 ///
 /// The upgrade carries only procedure roots, so the code of the procedures it adds must be
 /// available to the transaction executor, e.g. because it is registered.
@@ -66,22 +73,25 @@ pub struct UpgradeNote {
     sender: AccountId,
     target: AccountId,
     code_upgrade: AccountCodeUpgrade,
+    /// The created slots, which the slot name sorts by slot ID.
+    created_slots: BTreeMap<StorageSlotName, StorageSlotContent>,
     serial_number: Word,
     attachments: NoteAttachments,
 }
 
 #[bon::bon]
 impl UpgradeNote {
-    /// Builds a new [`UpgradeNote`] that removes the procedures set with the builder's `remove`,
-    /// adds the procedures set with `add` and replaces the authentication procedure with the one
-    /// set with `replace_auth` in the code of `target`.
+    /// Builds a new [`UpgradeNote`] that removes the procedures set with the builder's
+    /// `remove_procedure`, adds the procedures set with `add_procedure` and replaces the
+    /// authentication procedure with the one set with `replace_auth` in the code of `target`, and
+    /// creates the slots set with `create_slot` in its storage.
     ///
     /// # Errors
     ///
     /// Returns an error if:
     /// - the procedures do not form a valid [`AccountCodeUpgrade`] (see
     ///   [`AccountCodeUpgrade::new`]).
-    /// - more than [`Self::MAX_NUM_PROCEDURE_ROOTS`] procedures are removed and added in total.
+    /// - the upgrade does not fit into the note storage (see [`NoteStorage::new`]).
     /// - `target` is not a public account (the note is bound to it via a `NetworkAccountTarget`,
     ///   which requires a public target).
     /// - the attachments carry a `NetworkAccountTarget` for an account other than `target`.
@@ -93,19 +103,11 @@ impl UpgradeNote {
         #[builder(field)] removed_procedures: BTreeSet<AccountProcedureRoot>,
         #[builder(field)] added_procedures: BTreeSet<AccountProcedureRoot>,
         #[builder(field)] new_auth_procedure: Option<AccountProcedureRoot>,
+        #[builder(field)] created_slots: BTreeMap<StorageSlotName, StorageSlotContent>,
         sender: AccountId,
         target: AccountId,
         serial_number: Word,
     ) -> Result<Self, NoteError> {
-        let num_procedure_roots = removed_procedures.len() + added_procedures.len();
-        if num_procedure_roots > Self::MAX_NUM_PROCEDURE_ROOTS {
-            return Err(NoteError::other(format!(
-                "upgrade note can remove and add at most {} procedures, but the upgrade removes \
-                 and adds {num_procedure_roots}",
-                Self::MAX_NUM_PROCEDURE_ROOTS
-            )));
-        }
-
         let code_upgrade =
             AccountCodeUpgrade::new(removed_procedures, added_procedures, new_auth_procedure)
                 .map_err(|err| {
@@ -125,13 +127,18 @@ impl UpgradeNote {
 
         let attachments = NoteAttachments::new(attachments)?;
 
-        Ok(Self {
+        let note = Self {
             sender,
             target,
             code_upgrade,
+            created_slots,
             serial_number,
             attachments,
-        })
+        };
+        // Make sure that the upgrade fits into the note storage.
+        note.to_note_storage()?;
+
+        Ok(note)
     }
 }
 
@@ -139,24 +146,13 @@ impl UpgradeNote {
     // CONSTANTS
     // --------------------------------------------------------------------------------------------
 
-    /// Number of storage items that precede the procedure roots: a header word with the numbers of
-    /// removed and added procedures, and the root of the new authentication procedure.
+    /// Numbers of storage items of an Upgrade note: at least the header and the root of the new
+    /// authentication procedure.
     ///
-    /// Must be kept in sync with `NUM_HEADER_STORAGE_ITEMS` in the note script.
-    const NUM_HEADER_STORAGE_ITEMS: usize = 2 * Word::NUM_ELEMENTS;
-
-    /// The maximum number of procedures an Upgrade note removes and adds in total, which is the
-    /// number of procedure roots that fit into the note storage.
-    pub const MAX_NUM_PROCEDURE_ROOTS: usize =
-        (MAX_NOTE_STORAGE_ITEMS - Self::NUM_HEADER_STORAGE_ITEMS) / Word::NUM_ELEMENTS;
-
-    /// Numbers of storage items of an Upgrade note: the header and four items per procedure root.
-    ///
-    /// The note script rejects storage whose number of items does not match the numbers of
-    /// procedure roots in its header.
+    /// The note script rejects storage whose number of items does not match the counts it contains.
     pub const NUM_STORAGE_ITEMS: NumStorageItems = NumStorageItems::Range {
-        min: Self::NUM_HEADER_STORAGE_ITEMS,
-        max: Self::NUM_HEADER_STORAGE_ITEMS + Self::MAX_NUM_PROCEDURE_ROOTS * Word::NUM_ELEMENTS,
+        min: 2 * Word::NUM_ELEMENTS,
+        max: MAX_NOTE_STORAGE_ITEMS,
     };
 
     // PUBLIC ACCESSORS
@@ -187,6 +183,11 @@ impl UpgradeNote {
         &self.code_upgrade
     }
 
+    /// Returns the storage slots the note creates in the target account, sorted by slot ID.
+    pub fn created_slots(&self) -> &BTreeMap<StorageSlotName, StorageSlotContent> {
+        &self.created_slots
+    }
+
     /// Returns the note's serial number.
     pub fn serial_number(&self) -> Word {
         self.serial_number
@@ -195,6 +196,58 @@ impl UpgradeNote {
     /// Returns the attachments carried by the note.
     pub fn attachments(&self) -> &NoteAttachments {
         &self.attachments
+    }
+
+    // HELPERS
+    // --------------------------------------------------------------------------------------------
+
+    /// Encodes the upgrade in the layout that the note script documents.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the upgrade does not fit into the note storage.
+    fn to_note_storage(&self) -> Result<NoteStorage, NoteError> {
+        let removed_procedures = self.code_upgrade.removed_procedures();
+        let added_procedures = self.code_upgrade.added_procedures();
+        let new_auth_procedure =
+            self.code_upgrade.new_auth_procedure().map_or(Word::empty(), Word::from);
+
+        let mut items = vec![
+            Felt::from(removed_procedures.len() as u32),
+            Felt::from(added_procedures.len() as u32),
+            Felt::from(self.created_slots.len() as u32),
+            Felt::ZERO,
+        ];
+        items.extend(new_auth_procedure);
+        items.extend(
+            removed_procedures.iter().chain(added_procedures).copied().flat_map(Word::from),
+        );
+
+        for (name, content) in &self.created_slots {
+            let header = StorageSlotHeader::new(name.clone(), content.slot_type(), content.value());
+            items.extend(header.to_double_word());
+        }
+
+        for (name, content) in &self.created_slots {
+            let name = name.to_elements();
+            let map_entries: Vec<DoubleWord> = match content {
+                StorageSlotContent::Value(_) => Vec::new(),
+                StorageSlotContent::Map(map) => map
+                    .entries()
+                    .map(|(key, value)| DoubleWord::new(*value, Word::from(*key)))
+                    .collect(),
+            };
+            items.extend([
+                Felt::from((name.len() / Word::NUM_ELEMENTS) as u32),
+                Felt::from(map_entries.len() as u32),
+                Felt::ZERO,
+                Felt::ZERO,
+            ]);
+            items.extend(name);
+            items.extend(map_entries.into_iter().flatten());
+        }
+
+        NoteStorage::new(items)
     }
 }
 
@@ -218,14 +271,14 @@ impl<S: upgrade_note_builder::State> UpgradeNoteBuilder<S> {
     }
 
     /// Adds the procedure with `root` to the procedures that follow the authentication procedure.
-    pub fn add(mut self, root: AccountProcedureRoot) -> Self {
+    pub fn add_procedure(mut self, root: AccountProcedureRoot) -> Self {
         self.added_procedures.insert(root);
         self
     }
 
     /// Removes the procedure with `root` from the procedures that follow the authentication
     /// procedure.
-    pub fn remove(mut self, root: AccountProcedureRoot) -> Self {
+    pub fn remove_procedure(mut self, root: AccountProcedureRoot) -> Self {
         self.removed_procedures.insert(root);
         self
     }
@@ -233,6 +286,15 @@ impl<S: upgrade_note_builder::State> UpgradeNoteBuilder<S> {
     /// Replaces the authentication procedure with the procedure with `root`.
     pub fn replace_auth(mut self, root: AccountProcedureRoot) -> Self {
         self.new_auth_procedure = Some(root);
+        self
+    }
+
+    /// Creates `slot` in the storage of the account.
+    ///
+    /// Replaces a slot with the same name that was set before.
+    pub fn create_slot(mut self, slot: StorageSlot) -> Self {
+        let (name, content) = slot.into_parts();
+        self.created_slots.insert(name, content);
         self
     }
 
@@ -264,12 +326,13 @@ where
 
 impl From<UpgradeNote> for Note {
     fn from(note: UpgradeNote) -> Self {
-        // Upgrade notes carry no assets and are always public for network execution; the code
+        // Upgrade notes carry no assets and are always public for network execution; the
         // upgrade lives in the note storage.
         let metadata = PartialNoteMetadata::new(note.sender, NoteType::Public)
             .with_tag(NoteTag::with_account_target(note.target));
-        let storage = NoteStorage::new(note.code_upgrade.to_elements())
-            .expect("upgrade note constructor should limit the number of procedure roots");
+        let storage = note
+            .to_note_storage()
+            .expect("upgrade note constructor should make sure that the upgrade fits");
         let recipient = NoteRecipient::new(note.serial_number, UpgradeNote::script(), storage);
 
         Note::with_attachments(NoteAssets::default(), metadata, recipient, note.attachments)
@@ -322,9 +385,10 @@ mod tests {
             .sender(account_id(2))
             .target(account_id(1))
             .serial_number(Word::empty());
-        let builder = (0..num_removed).fold(builder, |builder, seed| builder.remove(root(seed)));
+        let builder =
+            (0..num_removed).fold(builder, |builder, seed| builder.remove_procedure(root(seed)));
         (num_removed..num_removed + num_added)
-            .fold(builder, |builder, seed| builder.add(root(seed)))
+            .fold(builder, |builder, seed| builder.add_procedure(root(seed)))
     }
 
     /// The builder produces a public, asset-less note tagged for and bound to the upgraded account,
@@ -338,9 +402,9 @@ mod tests {
         let note = UpgradeNote::builder()
             .sender(sender)
             .target(target)
-            .remove(root(1))
-            .add(root(2))
-            .add(root(3))
+            .remove_procedure(root(1))
+            .add_procedure(root(2))
+            .add_procedure(root(3))
             .replace_auth(root(4))
             .generate_serial_number(&mut rng)
             .build()?;
@@ -364,18 +428,24 @@ mod tests {
         Ok(())
     }
 
-    /// An upgrade with as many procedure roots as fit into the note storage is accepted, and one
-    /// more root is rejected.
+    /// An upgrade that fills the note storage is accepted, and one more procedure root or a created
+    /// slot is rejected.
     #[test]
-    fn upgrade_note_rejects_too_many_procedure_roots() -> anyhow::Result<()> {
-        let max_num_roots = UpgradeNote::MAX_NUM_PROCEDURE_ROOTS as u32;
+    fn upgrade_note_rejects_too_many_storage_items() -> anyhow::Result<()> {
+        const MAX_NUM_ROOTS: u32 = 254;
 
-        let note = Note::from(upgrade_note(max_num_roots / 2, max_num_roots / 2).build()?);
+        let note = Note::from(upgrade_note(MAX_NUM_ROOTS / 2, MAX_NUM_ROOTS / 2).build()?);
         assert_eq!(note.storage().items().len(), MAX_NOTE_STORAGE_ITEMS);
 
         assert_matches!(
-            upgrade_note(max_num_roots / 2, max_num_roots / 2 + 1).build(),
-            Err(NoteError::Other { error_msg, .. }) if error_msg.contains("at most 254 procedures")
+            upgrade_note(MAX_NUM_ROOTS / 2, MAX_NUM_ROOTS / 2 + 1).build(),
+            Err(NoteError::TooManyStorageItems(_))
+        );
+        assert_matches!(
+            upgrade_note(MAX_NUM_ROOTS / 2, MAX_NUM_ROOTS / 2)
+                .create_slot(StorageSlot::with_empty_value(StorageSlotName::new("test::value")?))
+                .build(),
+            Err(NoteError::TooManyStorageItems(_))
         );
 
         Ok(())
@@ -384,7 +454,7 @@ mod tests {
     /// An upgrade that removes and adds the same procedure is rejected.
     #[test]
     fn upgrade_note_rejects_invalid_code_upgrade() {
-        let result = upgrade_note(1, 0).add(root(0)).build();
+        let result = upgrade_note(1, 0).add_procedure(root(0)).build();
 
         assert_matches!(result, Err(NoteError::Other { source: Some(source), .. })
             if matches!(

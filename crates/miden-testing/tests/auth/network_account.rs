@@ -11,6 +11,8 @@ use miden_protocol::account::{
     AccountComponent,
     AccountId,
     AccountType,
+    StorageMap,
+    StorageMapKey,
     StorageSlot,
     StorageSlotName,
 };
@@ -1123,6 +1125,85 @@ async fn test_auth_network_account_upgrades_code_via_authorized_note() -> anyhow
     Ok(())
 }
 
+/// An upgrade note creates value and map slots, with and without a code upgrade.
+///
+/// The transaction does not provide the storage upgrade, so the kernel and the host must take the
+/// slots, their names and the map entries from the note's storage.
+#[rstest]
+#[case::storage_only(false)]
+#[case::code_and_storage(true)]
+#[tokio::test]
+async fn test_auth_network_account_creates_slots_via_note(
+    #[case] upgrades_code: bool,
+) -> anyhow::Result<()> {
+    let owner: AccountId = ACCOUNT_ID_SENDER.try_into()?;
+    let account =
+        build_upgradeable_network_account(owner, vec![UpgradeNote::script_root().into()])?;
+    let new_code = if upgrades_code {
+        upgraded_network_account_code(owner)?
+    } else {
+        account.code().clone()
+    };
+    let map = StorageMap::with_entries([
+        (
+            StorageMapKey::from_raw(Word::from([1, 2, 3, 4u32])),
+            Word::from([5, 6, 7, 8u32]),
+        ),
+        (
+            StorageMapKey::from_raw(Word::from([9, 0, 0, 0u32])),
+            Word::from([10, 0, 0, 0u32]),
+        ),
+    ])?;
+    // the names have different lengths, so that they occupy different numbers of words
+    let created_slots = [
+        StorageSlot::with_value(StorageSlotName::new("test::value")?, Word::from([1, 2, 3, 4u32])),
+        StorageSlot::with_map(
+            StorageSlotName::new("miden::test::upgrade_note::created_map_with_a_long_name")?,
+            map.clone(),
+        ),
+        // the advice map entries of both maps have the same key and value
+        StorageSlot::with_map(StorageSlotName::new("miden::test::created_equal_map")?, map),
+        StorageSlot::with_empty_map(StorageSlotName::new("miden::test::created_empty_map")?),
+    ];
+
+    let mut note_builder = UpgradeNote::builder()
+        .sender(owner)
+        .target(account.id())
+        .code_upgrade(AccountCodeUpgrade::from_code_diff(account.code(), &new_code))
+        .serial_number(Word::from([1u32, 0, 0, 0]));
+    for slot in &created_slots {
+        note_builder = note_builder.create_slot(slot.clone());
+    }
+    let upgrade_note = Note::from(note_builder.build()?);
+
+    let mut builder = MockChain::builder();
+    builder.add_account(account.clone())?;
+    builder.add_output_note(RawOutputNote::Full(upgrade_note.clone()));
+    let mut mock_chain = builder.build()?;
+
+    let executed_tx = mock_chain
+        .build_transaction(account.id())
+        .authenticated_input_note(upgrade_note.id())
+        .build()?
+        .execute()
+        .await?;
+    mock_chain.add_pending_executed_transaction(&executed_tx)?;
+    mock_chain.prove_next_block()?;
+
+    let upgraded_account = mock_chain.committed_account(account.id())?;
+    assert_eq!(upgraded_account.to_commitment(), executed_tx.final_account().to_commitment());
+    assert_eq!(upgraded_account.code().commitment(), new_code.commitment());
+    assert_eq!(
+        upgraded_account.storage().slots().len(),
+        account.storage().slots().len() + created_slots.len()
+    );
+    for slot in &created_slots {
+        assert_eq!(upgraded_account.storage().get(slot.name()), Some(slot));
+    }
+
+    Ok(())
+}
+
 /// An upgrade note that removes a procedure and replaces the authentication procedure applies both
 /// changes.
 ///
@@ -1139,8 +1220,8 @@ async fn test_auth_network_account_replaces_auth_procedure_via_note() -> anyhow:
     let upgrade_note: Note = UpgradeNote::builder()
         .sender(owner)
         .target(account.id())
-        .remove(procedure)
-        .add(auth_procedure)
+        .remove_procedure(procedure)
+        .add_procedure(auth_procedure)
         .replace_auth(procedure)
         .serial_number(Word::from([1u32, 0, 0, 0]))
         .build()?
@@ -1339,6 +1420,29 @@ fn upgrade_note_storage(header: [Felt; 4], root_seeds: &[u32]) -> Vec<Felt> {
         .collect()
 }
 
+/// Returns the storage of an upgrade note that only creates a value slot, after `modify` is applied
+/// to it.
+///
+/// The slot data starts at [`SLOT_DATA_IDX`] and holds a name of one word.
+fn created_slot_note_storage(modify: impl FnOnce(&mut Vec<Felt>)) -> anyhow::Result<Vec<Felt>> {
+    let account_id =
+        AccountId::builder().account_type(AccountType::Public).build_with_seed([5; 32]);
+    let note = UpgradeNote::builder()
+        .sender(account_id)
+        .target(account_id)
+        .create_slot(StorageSlot::with_empty_value(StorageSlotName::new("test::value")?))
+        .serial_number(Word::empty())
+        .build()?;
+    let mut storage = Note::from(note).storage().items().to_vec();
+    modify(&mut storage);
+
+    Ok(storage)
+}
+
+/// The index of the slot data in the storage returned by [`created_slot_note_storage`], which
+/// follows the header, the new auth procedure root and the created slot.
+const SLOT_DATA_IDX: usize = 16;
+
 /// Executes a transaction in which an upgradeable network account consumes a note from its owner
 /// that carries the upgrade note script and `storage`.
 async fn consume_upgrade_note_with_storage(
@@ -1366,7 +1470,7 @@ async fn consume_upgrade_note_with_storage(
 }
 
 /// A note carrying the upgrade note script whose storage header is malformed or whose storage item
-/// count does not match the numbers of procedure roots in its header must be rejected.
+/// count does not match the counts in its headers must be rejected.
 #[rstest]
 #[case::empty(vec![], ERR_UPGRADE_NOTE_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS)]
 #[case::missing_root(
@@ -1377,12 +1481,32 @@ async fn consume_upgrade_note_with_storage(
     upgrade_note_storage([Felt::ZERO, Felt::ONE, Felt::ZERO, Felt::ZERO], &[1, 2]),
     ERR_UPGRADE_NOTE_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS,
 )]
-#[case::non_zero_first_header_padding(
+#[case::missing_created_slot(
     upgrade_note_storage([Felt::ZERO, Felt::ONE, Felt::ONE, Felt::ZERO], &[1]),
+    ERR_UPGRADE_NOTE_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS,
+)]
+#[case::non_zero_header_padding(
+    upgrade_note_storage([Felt::ZERO, Felt::ONE, Felt::ZERO, Felt::ONE], &[1]),
     ERR_UPGRADE_NOTE_HEADER_PADDING_NOT_ZERO,
 )]
-#[case::non_zero_second_header_padding(
-    upgrade_note_storage([Felt::ZERO, Felt::ONE, Felt::ZERO, Felt::ONE], &[1]),
+#[case::missing_slot_data(
+    created_slot_note_storage(|storage| storage.truncate(SLOT_DATA_IDX))?,
+    ERR_UPGRADE_NOTE_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS,
+)]
+#[case::extra_slot_data(
+    created_slot_note_storage(|storage| storage.extend(Word::empty()))?,
+    ERR_UPGRADE_NOTE_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS,
+)]
+#[case::slot_name_exceeds_storage(
+    created_slot_note_storage(|storage| storage[SLOT_DATA_IDX] = Felt::from(2u32))?,
+    ERR_UPGRADE_NOTE_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS,
+)]
+#[case::map_entries_exceed_storage(
+    created_slot_note_storage(|storage| storage[SLOT_DATA_IDX + 1] = Felt::ONE)?,
+    ERR_UPGRADE_NOTE_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS,
+)]
+#[case::non_zero_slot_data_padding(
+    created_slot_note_storage(|storage| storage[SLOT_DATA_IDX + 2] = Felt::ONE)?,
     ERR_UPGRADE_NOTE_HEADER_PADDING_NOT_ZERO,
 )]
 #[tokio::test]
