@@ -1,17 +1,9 @@
 use alloc::collections::BTreeSet;
-use alloc::string::ToString;
 use alloc::vec::Vec;
 
 use super::procedures_as_elements;
 use crate::account::{AccountCode, AccountProcedureRoot};
 use crate::errors::AccountCodeUpgradeError;
-use crate::utils::serde::{
-    ByteReader,
-    ByteWriter,
-    Deserializable,
-    DeserializationError,
-    Serializable,
-};
 use crate::{ACCOUNT_CODE_UPGRADE_COMMITMENT_DOMAIN, Felt, Hasher, Word};
 
 // ACCOUNT CODE UPGRADE
@@ -192,21 +184,19 @@ impl AccountCodeUpgrade {
     /// # Errors
     ///
     /// Returns an error if `elements` do not encode a valid upgrade.
-    pub fn try_from_elements(elements: &[Felt]) -> Result<Self, DeserializationError> {
-        let invalid = |message: &str| DeserializationError::InvalidValue(message.into());
-
+    pub fn try_from_elements(elements: &[Felt]) -> Result<Self, AccountCodeUpgradeError> {
         let ([num_removed, num_added, padding @ ..], rest) = elements
             .split_first_chunk::<{ Word::NUM_ELEMENTS }>()
-            .ok_or(DeserializationError::UnexpectedEOF)?;
+            .ok_or(AccountCodeUpgradeError::EncodedHeaderMissing)?;
         if *padding != [Felt::ZERO; 2] {
-            return Err(invalid("padding of the encoded account code upgrade header must be zero"));
+            return Err(AccountCodeUpgradeError::EncodedHeaderPaddingNotZero);
         }
         let (new_auth_procedure, roots) = rest
             .split_first_chunk::<{ Word::NUM_ELEMENTS }>()
-            .ok_or(DeserializationError::UnexpectedEOF)?;
+            .ok_or(AccountCodeUpgradeError::EncodedHeaderMissing)?;
 
         let (roots, []) = roots.as_chunks::<{ Word::NUM_ELEMENTS }>() else {
-            return Err(invalid("encoded account code upgrade must consist of whole words"));
+            return Err(AccountCodeUpgradeError::EncodingNotWordAligned);
         };
         let roots: Vec<AccountProcedureRoot> = roots
             .iter()
@@ -216,9 +206,7 @@ impl AccountCodeUpgrade {
             |num_roots: &Felt| usize::try_from(num_roots.as_canonical_u64()).unwrap_or(usize::MAX);
         let (num_removed, num_added) = (num_roots(num_removed), num_roots(num_added));
         if num_removed.checked_add(num_added) != Some(roots.len()) {
-            return Err(invalid(
-                "number of roots of the encoded account code upgrade does not match its header",
-            ));
+            return Err(AccountCodeUpgradeError::EncodedRootCountMismatch);
         }
         let (removed_procedures, added_procedures) = roots.split_at(num_removed);
 
@@ -231,31 +219,6 @@ impl AccountCodeUpgrade {
             into_sorted_set(added_procedures.to_vec())?,
             new_auth_procedure,
         )
-        .map_err(|err| DeserializationError::InvalidValue(err.to_string()))
-    }
-}
-
-// SERIALIZATION
-// ================================================================================================
-
-impl Serializable for AccountCodeUpgrade {
-    fn write_into<W: ByteWriter>(&self, target: &mut W) {
-        target.write_usize(self.removed_procedures.len());
-        target.write_many(&self.removed_procedures);
-        target.write_usize(self.added_procedures.len());
-        target.write_many(&self.added_procedures);
-        self.new_auth_procedure.write_into(target);
-    }
-}
-
-impl Deserializable for AccountCodeUpgrade {
-    fn read_from<R: ByteReader>(source: &mut R) -> Result<Self, DeserializationError> {
-        let removed_procedures = read_sorted_procedures(source)?;
-        let added_procedures = read_sorted_procedures(source)?;
-        let new_auth_procedure = Option::<AccountProcedureRoot>::read_from(source)?;
-
-        Self::new(removed_procedures, added_procedures, new_auth_procedure)
-            .map_err(|err| DeserializationError::InvalidValue(err.to_string()))
     }
 }
 
@@ -279,22 +242,12 @@ fn roots_as_elements(procedures: &BTreeSet<AccountProcedureRoot>) -> Vec<Felt> {
     procedures_as_elements(&procedures.iter().copied().collect::<Vec<_>>())
 }
 
-/// Reads a list of procedure roots that is sorted in ascending order and unique.
-fn read_sorted_procedures<R: ByteReader>(
-    source: &mut R,
-) -> Result<BTreeSet<AccountProcedureRoot>, DeserializationError> {
-    let num_procedures = source.read_usize()?;
-    into_sorted_set(source.read_many_iter(num_procedures)?.collect::<Result<_, _>>()?)
-}
-
 /// Returns the set of `procedures`, which must be sorted in ascending order and unique.
 fn into_sorted_set(
     procedures: Vec<AccountProcedureRoot>,
-) -> Result<BTreeSet<AccountProcedureRoot>, DeserializationError> {
+) -> Result<BTreeSet<AccountProcedureRoot>, AccountCodeUpgradeError> {
     if !procedures.is_sorted_by(|previous, next| previous < next) {
-        return Err(DeserializationError::InvalidValue(
-            "procedure roots of an account code upgrade must be sorted and unique".into(),
-        ));
+        return Err(AccountCodeUpgradeError::EncodedRootsNotSorted);
     }
 
     Ok(procedures.into_iter().collect())
@@ -317,7 +270,6 @@ mod tests {
     use crate::testing::add_component::AddComponent;
     use crate::testing::assembler::assemble_test_package;
     use crate::testing::noop_auth_component::NoopAuthComponent;
-    use crate::utils::serde::DeserializationError;
     use crate::{Felt, Word};
 
     /// Returns an auth component whose procedure differs from the one of [`NoopAuthComponent`].
@@ -386,14 +338,25 @@ mod tests {
     /// Elements that do not encode an upgrade in the layout of
     /// [`AccountCodeUpgrade::to_elements`] are rejected.
     #[rstest::rstest]
-    #[case::too_few_roots([2, 1, 0, 0], &[1, 2])]
-    #[case::too_many_roots([1, 0, 0, 0], &[1, 2])]
-    #[case::non_zero_padding([1, 0, 1, 0], &[1])]
-    #[case::unsorted_roots([2, 0, 0, 0], &[2, 1])]
-    #[case::removed_and_added_root([1, 1, 0, 0], &[1, 1])]
+    #[case::too_few_roots([2, 1, 0, 0], &[1, 2], |err: &AccountCodeUpgradeError| {
+        matches!(err, AccountCodeUpgradeError::EncodedRootCountMismatch)
+    })]
+    #[case::too_many_roots([1, 0, 0, 0], &[1, 2], |err: &AccountCodeUpgradeError| {
+        matches!(err, AccountCodeUpgradeError::EncodedRootCountMismatch)
+    })]
+    #[case::non_zero_padding([1, 0, 1, 0], &[1], |err: &AccountCodeUpgradeError| {
+        matches!(err, AccountCodeUpgradeError::EncodedHeaderPaddingNotZero)
+    })]
+    #[case::unsorted_roots([2, 0, 0, 0], &[2, 1], |err: &AccountCodeUpgradeError| {
+        matches!(err, AccountCodeUpgradeError::EncodedRootsNotSorted)
+    })]
+    #[case::removed_and_added_root([1, 1, 0, 0], &[1, 1], |err: &AccountCodeUpgradeError| {
+        matches!(err, AccountCodeUpgradeError::ProcedureRemovedAndAdded(_))
+    })]
     fn try_from_elements_rejects_malformed_elements(
         #[case] header: [u32; 4],
         #[case] roots: &[u32],
+        #[case] is_expected_error: fn(&AccountCodeUpgradeError) -> bool,
     ) {
         let elements: Vec<Felt> = header
             .into_iter()
@@ -402,10 +365,9 @@ mod tests {
             .chain(roots.iter().flat_map(|seed| Word::from([*seed, 0, 0, 0])))
             .collect();
 
-        assert_matches!(
-            AccountCodeUpgrade::try_from_elements(&elements),
-            Err(DeserializationError::InvalidValue(_))
-        );
+        let result = AccountCodeUpgrade::try_from_elements(&elements);
+
+        assert!(result.as_ref().is_err_and(is_expected_error), "unexpected result: {result:?}");
     }
 
     #[test]

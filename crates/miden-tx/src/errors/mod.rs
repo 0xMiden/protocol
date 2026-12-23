@@ -5,7 +5,6 @@ use core::error::Error;
 
 use miden_processor::ExecutionError;
 use miden_processor::mast::MastForestError;
-use miden_processor::serde::DeserializationError;
 use miden_protocol::account::auth::{PublicKeyCommitment, Signature};
 use miden_protocol::account::{AccountId, AccountProcedureRoot, StorageMapKey, StorageSlotName};
 use miden_protocol::assembly::diagnostics::reporting::PrintDiagnostic;
@@ -242,7 +241,7 @@ pub enum TransactionKernelError {
     )]
     AccountCodeUpgradeInvalid {
         code_upgrade_commitment: Word,
-        source: DeserializationError,
+        source: AccountCodeUpgradeError,
     },
     #[error(
         "failed to get the code of procedure {procedure_root} added by the account code upgrade from data store"

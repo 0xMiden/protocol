@@ -1,10 +1,9 @@
 use alloc::vec::Vec;
 
 use miden_protocol::account::AccountCodeUpgrade;
-use miden_protocol::errors::NoteError;
+use miden_protocol::errors::{AccountCodeUpgradeError, NoteError};
 use miden_protocol::note::{NoteAttachment, NoteAttachmentScheme, NoteAttachments};
 use miden_protocol::utils::FeltSliceExt;
-use miden_protocol::utils::serde::DeserializationError;
 use miden_protocol::{Felt, Word};
 
 use crate::note::StandardNoteAttachment;
@@ -182,7 +181,7 @@ pub enum AccountCodeUpgradeAttachmentError {
     )]
     MissingCodeAttachment,
     #[error("failed to decode the account code upgrade of the attachments")]
-    DecodeCodeUpgrade(#[source] DeserializationError),
+    DecodeCodeUpgrade(#[source] AccountCodeUpgradeError),
     #[error("attached account code upgrade {actual} does not match expected upgrade {expected}")]
     CodeUpgradeCommitmentMismatch { expected: Word, actual: Word },
 }
