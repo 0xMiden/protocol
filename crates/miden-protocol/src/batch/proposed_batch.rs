@@ -358,12 +358,14 @@ impl ProposedBatch {
         let code_patch = BatchCodePatch::merge(transactions.iter().map(|tx| tx.code_patch()))
             .map_err(ProposedBatchError::CodePatchMerge)?;
 
-        // Build the batch note tree over the final output notes. They are a subset of the
-        // transactions' output notes, whose number we checked above, so the tree's capacity cannot
-        // be exceeded.
+        // Build the batch note tree over the final output notes.
+        //
+        // SAFETY: The output notes are a subset of the transactions' output notes, whose number we
+        // checked above against `MAX_OUTPUT_NOTES_PER_BATCH`, which equals the tree's capacity.
         let batch_note_tree =
-            BatchNoteTree::with_contiguous_leaves(output_notes.iter().map(Into::into))
-                .map_err(ProposedBatchError::BatchNoteTreeConstructionFailed)?;
+            BatchNoteTree::with_contiguous_leaves(output_notes.iter().map(Into::into)).expect(
+                "output notes should be bounded by MAX_OUTPUT_NOTES_PER_BATCH, the batch note tree capacity",
+            );
 
         // Compute batch ID.
         // --------------------------------------------------------------------------------------------
