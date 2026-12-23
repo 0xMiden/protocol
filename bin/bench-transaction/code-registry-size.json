@@ -1,9 +1,9 @@
 {
   "genesis_registry": {
-    "procedures": 1637,
-    "nodes": 7421,
-    "serialized_bytes": 746108,
-    "hashless_bytes": 508764
+    "procedures": 1636,
+    "nodes": 7409,
+    "serialized_bytes": 745526,
+    "hashless_bytes": 508566
   },
   "groups": [
     {
@@ -29,10 +29,10 @@
     },
     {
       "name": "standards",
-      "procedures": 472,
-      "nodes": 2854,
-      "serialized_bytes": 155719,
-      "hashless_bytes": 68103
+      "procedures": 471,
+      "nodes": 2841,
+      "serialized_bytes": 155086,
+      "hashless_bytes": 67886
     },
     {
       "name": "standard components",
