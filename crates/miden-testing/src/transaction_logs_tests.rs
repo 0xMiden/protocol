@@ -1,5 +1,3 @@
-use alloc::vec::Vec;
-
 use miden_protocol::account::component::AccountComponentMetadata;
 use miden_protocol::account::{AccountBuilder, AccountComponent, AccountType};
 use miden_protocol::{Felt, Hasher};
@@ -14,7 +12,7 @@ use crate::{Auth, MockChain, MockChainBuilder};
 #[case::public_first(AccountType::Public, AccountType::Private)]
 #[case::private_first(AccountType::Private, AccountType::Public)]
 #[tokio::test]
-async fn public_logs_survive_builders_and_snapshot(
+async fn transaction_logs_survive_builders_and_snapshot(
     #[case] first_type: AccountType,
     #[case] second_type: AccountType,
 ) -> anyhow::Result<()> {
@@ -68,17 +66,12 @@ async fn public_logs_survive_builders_and_snapshot(
         .execute()
         .await?;
     assert_eq!(executed.logs().num_logs(), 1);
-    let mut expected = Vec::new();
-    if first_type.is_public() {
-        expected.push((executed.id(), executed.logs().clone()));
-    }
+    let mut expected = vec![executed.logs().clone()];
     let proven = LocalTransactionProver::default().prove_dummy(executed)?;
     let first = chain.prove_transaction_batch(chain.propose_transaction_batch([proven])?)?;
     let empty = chain.build_transaction(second_account).build()?.execute().await?;
     assert!(empty.logs().is_empty());
-    if second_type.is_public() {
-        expected.push((empty.id(), empty.logs().clone()));
-    }
+    expected.push(empty.logs().clone());
     let proven = LocalTransactionProver::default().prove_dummy(empty)?;
     let second = chain.prove_transaction_batch(chain.propose_transaction_batch([proven])?)?;
     let expected_transactions = vec![first.transactions().clone(), second.transactions().clone()];
@@ -86,9 +79,12 @@ async fn public_logs_survive_builders_and_snapshot(
     chain.add_pending_batch(second);
     let block = chain.prove_next_block()?;
     assert_eq!(block.body().transactions(), expected_transactions);
-    assert_eq!(block.body().public_logs().entries(), expected);
+    assert_eq!(block.body().transaction_logs().as_slice(), expected);
     let restored_chain = MockChain::try_from_bytes(&chain.to_bytes())?;
     assert_eq!(restored_chain.latest_block().body().transactions(), expected_transactions);
-    assert_eq!(restored_chain.latest_block().body().public_logs(), block.body().public_logs());
+    assert_eq!(
+        restored_chain.latest_block().body().transaction_logs(),
+        block.body().transaction_logs()
+    );
     Ok(())
 }

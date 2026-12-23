@@ -1,11 +1,9 @@
 use assert_matches::assert_matches;
-use rstest::rstest;
 
 use super::*;
-use crate::testing::account_id::{
-    ACCOUNT_ID_PRIVATE_SENDER,
-    ACCOUNT_ID_REGULAR_PUBLIC_ACCOUNT_IMMUTABLE_CODE,
-};
+use crate::testing::account_id::ACCOUNT_ID_PRIVATE_SENDER;
+
+mod embedded;
 
 #[test]
 fn empty_collection() {
@@ -60,35 +58,5 @@ fn constructors_reject_excessive_sizes() {
     assert_matches!(
         TransactionLogs::new(entries).unwrap_err(),
         TransactionLogError::TooManyTotalContentWords(count) if count == TransactionLogs::MAX_NUM_WORDS + 1
-    );
-}
-
-#[test]
-fn private_log_details_have_no_commitment_preimage() {
-    let logs = TransactionLogs::new(vec![TransactionLog::mock(1)]).unwrap();
-    let public = TransactionLogDetails::Public(logs.clone());
-    let private = TransactionLogDetails::Private(logs.commitment());
-    assert_eq!(public.to_elements(), Some(logs.to_elements()));
-    assert_eq!(private.to_elements(), None);
-    assert_eq!(public.commitment(), private.commitment());
-}
-
-#[rstest]
-#[case::empty(vec![])]
-#[case::with_logs(vec![TransactionLog::mock(1)])]
-fn log_visibility_follows_the_native_account(#[case] entries: Vec<TransactionLog>) {
-    let private_account = ACCOUNT_ID_PRIVATE_SENDER.try_into().unwrap();
-    let public_account = ACCOUNT_ID_REGULAR_PUBLIC_ACCOUNT_IMMUTABLE_CODE.try_into().unwrap();
-    let public = TransactionLogDetails::Public(TransactionLogs::new(entries).unwrap());
-    let private = TransactionLogDetails::Private(Word::empty());
-    assert!(public.validate_visibility(public_account).is_ok());
-    assert!(private.validate_visibility(private_account).is_ok());
-    assert_matches!(
-        public.validate_visibility(private_account),
-        Err(TransactionLogError::VisibilityMismatch)
-    );
-    assert_matches!(
-        private.validate_visibility(public_account),
-        Err(TransactionLogError::VisibilityMismatch)
     );
 }

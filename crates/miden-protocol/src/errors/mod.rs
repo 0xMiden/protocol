@@ -41,7 +41,7 @@ use crate::account::{
 };
 use crate::address::AddressType;
 use crate::asset::AssetClass;
-use crate::batch::BatchId;
+use crate::batch::{BatchId, BatchOutputs, ProposedBatch};
 use crate::block::code_tree::CodeTreeRoot;
 use crate::block::{BlockNumber, ValidatorConfig};
 use crate::code::ProcedureRoot;
@@ -83,6 +83,12 @@ pub mod tx_kernel {
 #[cfg(any(feature = "testing", test))]
 pub mod protocol {
     include!(concat!(env!("OUT_DIR"), "/protocol_errors.rs"));
+}
+
+/// The errors from the MASM code of the batch kernel.
+#[cfg(any(feature = "testing", test))]
+pub mod batch_kernel {
+    include!(concat!(env!("OUT_DIR"), "/batch_kernel_errors.rs"));
 }
 
 // ACCOUNT COMPONENT TEMPLATE ERROR
@@ -694,8 +700,8 @@ pub enum BlockAccountUpdateError {
 
 #[derive(Debug, Error)]
 pub enum BlockBodyError {
-    /// Public log contents or aggregate limits are invalid.
-    #[error("invalid public transaction logs")]
+    /// Transaction logs do not match the block's transaction headers.
+    #[error("invalid transaction logs")]
     TransactionLogs(#[from] TransactionLogError),
     #[error("block has {0} account updates but at most {MAX_ACCOUNTS_PER_BLOCK} are allowed")]
     TooManyAccountUpdates(usize),
@@ -1209,8 +1215,6 @@ pub enum TransactionTraceParsingError {
 
 #[derive(Debug, Error)]
 pub enum ProvenTransactionError {
-    #[error("transaction log visibility does not match the native account")]
-    LogVisibilityMismatch(#[source] TransactionLogError),
     #[error(
         "proven transaction's final account commitment {tx_final_commitment} and account details commitment {details_commitment} must match"
     )]
@@ -1402,8 +1406,8 @@ impl From<NewPublicAccountValidationError> for BlockAccountUpdateError {
 
 #[derive(Debug, Error)]
 pub enum ProposedBatchError {
-    /// Public log contents or aggregate limits are invalid.
-    #[error("invalid public transaction logs")]
+    /// Transaction logs exceed the aggregate content word limit.
+    #[error("invalid transaction logs")]
     TransactionLogs(#[from] TransactionLogError),
     #[error("failed to merge the code patches of the transactions")]
     CodePatchMerge(#[source] CodePatchError),
@@ -1427,6 +1431,12 @@ pub enum ProposedBatchError {
         "transaction batch has {0} account updates but at most {MAX_ACCOUNTS_PER_BATCH} are allowed"
     )]
     TooManyAccountUpdates(usize),
+
+    #[error(
+        "transaction batch has {0} transactions but at most {max} are allowed",
+        max = ProposedBatch::MAX_TRANSACTIONS
+    )]
+    TooManyTransactions(usize),
 
     #[error(
         "transaction {transaction_id} expires at block number {transaction_expiration_num} which is not greater than the number of the batch's reference block {reference_block_num}"
@@ -1528,7 +1538,7 @@ pub enum ProposedBatchError {
 
 #[derive(Debug, Error)]
 pub enum ProvenBatchError {
-    #[error("invalid public transaction logs")]
+    #[error("invalid transaction logs")]
     TransactionLogs(#[from] TransactionLogError),
     #[error("transaction batch must contain at least one transaction")]
     EmptyTransactionBatch,
@@ -1600,6 +1610,13 @@ pub enum ProvenBatchError {
     BatchProofContainsPrecompiles,
     #[error("batch kernel produced an invalid output stack")]
     BatchKernelOutputInvalid(#[source] BatchOutputError),
+    #[error(
+        "batch kernel outputs do not match the outputs expected for the proposed batch (expected {expected:?}, actual {actual:?})"
+    )]
+    BatchKernelOutputMismatch {
+        expected: Box<BatchOutputs>,
+        actual: Box<BatchOutputs>,
+    },
 }
 
 // BATCH OUTPUT ERROR
@@ -1629,7 +1646,7 @@ pub enum BlockOutputError {
 
 #[derive(Debug, Error)]
 pub enum ProposedBlockError {
-    #[error("invalid public transaction logs")]
+    #[error("invalid transaction logs")]
     TransactionLogs(#[from] TransactionLogError),
     #[error("block must contain at least one transaction batch")]
     EmptyBlock,
