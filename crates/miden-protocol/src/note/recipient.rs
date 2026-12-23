@@ -1,18 +1,7 @@
 use alloc::vec::Vec;
 use core::fmt::Debug;
 
-use super::{
-    ByteReader,
-    ByteWriter,
-    Deserializable,
-    DeserializationError,
-    Hasher,
-    NoteScript,
-    NoteScriptRoot,
-    NoteStorage,
-    Serializable,
-    Word,
-};
+use super::{Hasher, NoteScript, NoteScriptRoot, NoteStorage, Word};
 use crate::Felt;
 
 /// Value that describes under which condition a note can be consumed.
@@ -127,39 +116,4 @@ fn concat_words(first: Word, second: Word) -> Vec<Felt> {
     elements.extend(first);
     elements.extend(second);
     elements
-}
-
-// SERIALIZATION
-// ================================================================================================
-
-impl Serializable for NoteRecipient {
-    fn write_into<W: ByteWriter>(&self, target: &mut W) {
-        let Self {
-            script,
-            storage,
-            serial_num,
-
-            // These attributes don't have to be serialized, they can be re-computed from the rest
-            // of the data
-            digest: _,
-        } = self;
-
-        script.write_into(target);
-        storage.write_into(target);
-        serial_num.write_into(target);
-    }
-
-    fn get_size_hint(&self) -> usize {
-        self.script.get_size_hint() + self.storage.get_size_hint() + Word::SERIALIZED_SIZE
-    }
-}
-
-impl Deserializable for NoteRecipient {
-    fn read_from<R: ByteReader>(source: &mut R) -> Result<Self, DeserializationError> {
-        let script = NoteScript::read_from(source)?;
-        let storage = NoteStorage::read_from(source)?;
-        let serial_num = Word::read_from(source)?;
-
-        Ok(Self::new(serial_num, script, storage))
-    }
 }

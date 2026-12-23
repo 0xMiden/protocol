@@ -2,13 +2,6 @@ use miden_crypto::Word;
 
 use crate::account::AccountId;
 use crate::errors::NoteError;
-use crate::utils::serde::{
-    ByteReader,
-    ByteWriter,
-    Deserializable,
-    DeserializationError,
-    Serializable,
-};
 use crate::{Felt, Hasher, ZERO};
 
 mod assets;
@@ -269,61 +262,5 @@ impl From<Note> for PartialNote {
 impl From<&Note> for NoteHeader {
     fn from(note: &Note) -> Self {
         note.header
-    }
-}
-
-// SERIALIZATION
-// ================================================================================================
-
-impl Serializable for Note {
-    fn write_into<W: ByteWriter>(&self, target: &mut W) {
-        let Self {
-            header,
-            details,
-            attachments,
-
-            // nullifier is not serialized as it can be computed from the rest of the data
-            nullifier: _,
-        } = self;
-
-        // Serialize only partial metadata since note ID can be recomputed from the note details and
-        // attachment schemes and commitments can be reconstructed from attachments
-        header.metadata().partial_metadata().write_into(target);
-        details.write_into(target);
-        attachments.write_into(target);
-    }
-
-    fn get_size_hint(&self) -> usize {
-        self.header.metadata().partial_metadata().get_size_hint()
-            + self.details.get_size_hint()
-            + self.attachments.get_size_hint()
-    }
-}
-
-impl Deserializable for Note {
-    fn read_from<R: ByteReader>(source: &mut R) -> Result<Self, DeserializationError> {
-        let partial_metadata = PartialNoteMetadata::read_from(source)?;
-        let details = NoteDetails::read_from(source)?;
-        let attachments = NoteAttachments::read_from(source)?;
-        let (assets, recipient) = details.into_parts();
-
-        Ok(Self::with_attachments(assets, partial_metadata, recipient, attachments))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use assert_matches::assert_matches;
-
-    use super::*;
-    use crate::utils::serde::{Deserializable, DeserializationError};
-
-    #[test]
-    fn note_deserialization_rejects_unsupported_version() {
-        let error = Note::read_from_bytes(&[0]).unwrap_err();
-
-        assert_matches!(error, DeserializationError::InvalidValue(message) => {
-            assert!(message.contains("note version is 0"));
-        });
     }
 }

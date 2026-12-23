@@ -1,4 +1,4 @@
-//! Mint-note byte-identity suite — the HARD GATE for any reshaping of the mint-note types.
+//! Mint-note identity suite — the HARD GATE for any reshaping of the mint-note types.
 //!
 //! The mint note is the only supply-increasing message this crate emits, and every byte of it is
 //! re-derived and assert-matched on-chain by the faucet's attestation mint policy. So a change to
@@ -13,7 +13,6 @@
 //! - the note's nullifier,
 //! - the recipient digest (the P2ID recipe the faucet re-derives),
 //! - the attachments commitment (the hash the policy verifies the transport against),
-//! - the serialized note's length and digest (everything above plus the metadata and the assets),
 //! - the attachment scheme list with per-attachment word counts, in order.
 //!
 //! Every anchor is a string-exact `Debug`/`Display` rendering. A single felt of drift — a reordered
@@ -30,9 +29,7 @@
 //! `att` family; this factory never verifies a signature (the faucet does, on-chain), so what the
 //! attestation must be here is well-formed, not valid.
 
-use miden_protocol::Hasher;
 use miden_protocol::note::Note;
-use miden_protocol::utils::serde::Serializable;
 use miden_standards::interop::eth::EthEmbeddedAccountId;
 use miden_usdcx::note::xreserve_mint::DepositAttestation;
 use miden_usdcx::vectors::{AttVector, MiVector, load};
@@ -42,7 +39,7 @@ use super::support::mint_transport::{REMOTE_TOKEN_BYTE_OFF, note_rng};
 use super::support::{mint_note_from_payload, test_account_id, test_faucet_id};
 
 /// The fixed serial-number seed the anchors were captured at (production draws a random serial; a
-/// fixed one makes the note id, the nullifier and the whole serialization deterministic).
+/// fixed one makes the note id and the nullifier deterministic).
 const RNG_SEED: u64 = 20_260_806;
 
 /// The frozen anchors of one emitted mint note.
@@ -52,7 +49,6 @@ struct Anchors {
     nullifier: &'static str,
     recipient_digest: &'static str,
     attachments_commitment: &'static str,
-    serialized: &'static str,
     attachments: &'static str,
 }
 
@@ -63,7 +59,6 @@ const GOLDEN_EMPTY_HOOKDATA: Anchors = Anchors {
     nullifier: "0xc5e95d2e455822684de744ac80865c13eed288262235ab2d527838afbfec6b04",
     recipient_digest: "Word([3608037263486007042, 445030808725433477, 1720187238879851907, 1544741828489731456])",
     attachments_commitment: "Word([5661111867499177825, 2923926434820544258, 6679953047267677016, 763025464783040115])",
-    serialized: "844 bytes, digest Word([42772411537776322, 9088413446115539648, 8480069675864318749, 58268995150345053])",
     attachments: "[scheme=4 words=16, scheme=2 words=1]",
 };
 
@@ -74,7 +69,6 @@ const GOLDEN_HOOKDATA: Anchors = Anchors {
     nullifier: "0xeb81d42e9aa3027ae4ae482601995678bbb259a3f48def633f98bf1e98a1a805",
     recipient_digest: "Word([9048089649341542692, 5980963474483678635, 7833135247872092521, 2654333885496984052])",
     attachments_commitment: "Word([4978777390342552391, 6821606125771635309, 7722612748984997245, 22007125817184150])",
-    serialized: "876 bytes, digest Word([1391025825707930493, 3855772409695835333, 8455863325276233936, 1195497191189396073])",
     attachments: "[scheme=4 words=17, scheme=2 words=1]",
 };
 
@@ -121,7 +115,6 @@ fn note_for(vector_id: &str, attestation_id: &str) -> Note {
 /// Asserts every anchor at once, reporting all of the ones that moved rather than only the first —
 /// a refactor that moves two of them should say so in one run.
 fn assert_anchors(note: &Note, golden: &Anchors) {
-    let serialized = note.to_bytes();
     let attachments = note
         .attachments()
         .iter()
@@ -129,15 +122,11 @@ fn assert_anchors(note: &Note, golden: &Anchors) {
         .collect::<Vec<_>>()
         .join(", ");
 
-    let actual: [(&str, String); 6] = [
+    let actual: [(&str, String); 5] = [
         ("note id", format!("{}", note.id())),
         ("nullifier", format!("{}", note.nullifier())),
         ("recipient digest", format!("{:?}", note.recipient().digest())),
         ("attachments commitment", format!("{:?}", note.attachments().to_commitment())),
-        (
-            "serialized note",
-            format!("{} bytes, digest {:?}", serialized.len(), Hasher::hash(&serialized)),
-        ),
         ("attachment shape", format!("[{attachments}]")),
     ];
     let expected = [
@@ -145,7 +134,6 @@ fn assert_anchors(note: &Note, golden: &Anchors) {
         golden.nullifier,
         golden.recipient_digest,
         golden.attachments_commitment,
-        golden.serialized,
         golden.attachments,
     ];
 
@@ -164,17 +152,17 @@ fn assert_anchors(note: &Note, golden: &Anchors) {
     );
 }
 
-/// The empty-hookData accept row emits the frozen note, byte for byte.
+/// The empty-hookData accept row emits the frozen note.
 #[test]
-fn mint_note_bytes_are_frozen_for_the_empty_hookdata_vector() {
+fn mint_note_is_frozen_for_the_empty_hookdata_vector() {
     assert_anchors(&note_for("mi-pos-empty-hookdata", "att-1"), &GOLDEN_EMPTY_HOOKDATA);
 }
 
-/// The non-empty-hookData accept row emits the frozen note, byte for byte. The hookData tail is
-/// what makes the transport attachment's word count a function of the payload, so it must be
-/// pinned separately from the fixed-width row.
+/// The non-empty-hookData accept row emits the frozen note. The hookData tail is what makes the
+/// transport attachment's word count a function of the payload, so it must be pinned separately
+/// from the fixed-width row.
 #[test]
-fn mint_note_bytes_are_frozen_for_the_hookdata_vector() {
+fn mint_note_is_frozen_for_the_hookdata_vector() {
     assert_anchors(&note_for("mi-pos-hookdata", "att-2"), &GOLDEN_HOOKDATA);
 }
 

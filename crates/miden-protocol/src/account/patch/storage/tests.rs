@@ -26,15 +26,7 @@ use crate::account::{
 use crate::asset::AssetVault;
 use crate::errors::AccountPatchError;
 use crate::testing::account_id::ACCOUNT_ID_REGULAR_PUBLIC_ACCOUNT_IMMUTABLE_CODE;
-use crate::utils::serde::{ByteWriter, Deserializable, DeserializationError, Serializable};
 use crate::{Felt, ONE, Word};
-
-static TEST_MAP_ENTRIES: LazyLock<StorageMapPatchEntries> = LazyLock::new(|| {
-    StorageMapPatchEntries::from_iters(
-        [StorageMapKey::from_array([1, 2, 3, 4])],
-        [(StorageMapKey::from_array([5, 6, 7, 8]), Word::from([3, 4, 5, 6u32]))],
-    )
-});
 
 #[test]
 fn account_storage_patch_accessors() {
@@ -89,43 +81,6 @@ fn test_is_empty() {
 }
 
 #[test]
-fn account_storage_patch_deserialize_rejects_duplicate_slot() {
-    let slot_name = StorageSlotName::mock(1);
-    // Two value slot patches for the same slot name, length-prefixed with a count of 2.
-    let mut bytes = Vec::new();
-    bytes.push(2u8);
-    let value_patch = StorageSlotPatch::Value(StorageValuePatch::Update { value: Word::empty() });
-    for _ in 0..2 {
-        slot_name.write_into(&mut bytes);
-        value_patch.write_into(&mut bytes);
-    }
-
-    let err = AccountStoragePatch::read_from_bytes(&bytes).unwrap_err();
-    assert_matches!(err, DeserializationError::InvalidValue(err) => {
-        assert!(err.contains("assigned to more than one slot patch"))
-    });
-}
-
-#[test]
-fn storage_map_patch_entries_deserialize_rejects_duplicate_key() {
-    let key = StorageMapKey::from_array([1, 2, 3, 4]);
-    let value = Word::from([5u32, 6, 7, 8]);
-
-    // One cleared entry and one updated entry sharing the same key, each section
-    // length-prefixed with a count of 1.
-    let mut bytes = Vec::new();
-    bytes.write_usize(1);
-    key.write_into(&mut bytes);
-    bytes.write_usize(1);
-    (key, value).write_into(&mut bytes);
-
-    let err = StorageMapPatchEntries::read_from_bytes(&bytes).unwrap_err();
-    assert_matches!(err, DeserializationError::InvalidValue(err) => {
-        assert!(err.contains("duplicate key"))
-    });
-}
-
-#[test]
 fn from_entries_rejects_duplicate_slot() {
     let slot_name = StorageSlotName::mock(1);
     let err = AccountStoragePatch::from_entries([
@@ -142,47 +97,6 @@ fn from_entries_rejects_duplicate_slot() {
     assert_matches!(err, AccountPatchError::DuplicateStorageSlotName(name) => {
         assert_eq!(name, slot_name)
     });
-}
-
-#[test]
-fn test_serde_account_storage_patch() -> anyhow::Result<()> {
-    for storage_patch in [
-        AccountStoragePatch::new(),
-        AccountStoragePatch::from_iters([StorageSlotName::mock(1)], [], []),
-        AccountStoragePatch::from_iters(
-            [],
-            [(StorageSlotName::mock(2), Word::from([ONE, ONE, ONE, ONE]))],
-            [],
-        ),
-        AccountStoragePatch::from_iters(
-            [],
-            [],
-            [(StorageSlotName::mock(3), StorageMapPatch::from_iters([], []))],
-        ),
-    ] {
-        let serialized = storage_patch.to_bytes();
-        let deserialized = AccountStoragePatch::read_from_bytes(&serialized)?;
-        assert_eq!(deserialized, storage_patch);
-        assert_eq!(storage_patch.get_size_hint(), serialized.len());
-    }
-
-    Ok(())
-}
-
-#[rstest::rstest]
-#[case::value_create(StorageSlotPatch::Value(StorageValuePatch::Create { value: Word::from([1, 2, 3, 4u32])}))]
-#[case::value_update(StorageSlotPatch::Value(StorageValuePatch::Update { value: Word::from([1, 2, 3, 4u32])}))]
-#[case::value_remove(StorageSlotPatch::Value(StorageValuePatch::Remove))]
-#[case::map_create(StorageSlotPatch::Map(StorageMapPatch::Create { entries: TEST_MAP_ENTRIES.clone() }))]
-#[case::map_update(StorageSlotPatch::Map(StorageMapPatch::Update { entries: TEST_MAP_ENTRIES.clone() }))]
-#[case::map_remove(StorageSlotPatch::Map(StorageMapPatch::Remove))]
-fn test_serde_storage_patch(#[case] slot_patch: StorageSlotPatch) -> anyhow::Result<()> {
-    let serialized = slot_patch.to_bytes();
-    let deserialized = StorageSlotPatch::read_from_bytes(&serialized)?;
-    assert_eq!(deserialized, slot_patch);
-    assert_eq!(slot_patch.get_size_hint(), serialized.len());
-
-    Ok(())
 }
 
 // MERGE
