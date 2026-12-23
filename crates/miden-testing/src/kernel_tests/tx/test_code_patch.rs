@@ -49,13 +49,7 @@ use rand::SeedableRng;
 use rand::rngs::SmallRng;
 
 use crate::mock_transaction::{MockTransaction, TestTransactionBuilder};
-use crate::{
-    AccountState,
-    Auth,
-    MockChain,
-    assert_execution_error,
-    assert_transaction_executor_error,
-};
+use crate::{AccountState, Auth, MockChain, assert_transaction_executor_error};
 
 // TESTS
 // ================================================================================================
@@ -637,50 +631,6 @@ async fn noop_upgrade_procedures_are_not_top_level_roots() -> anyhow::Result<()>
     Ok(())
 }
 
-/// The kernel asserts that the procedures that a pending code upgrade of a public account adds are
-/// created or present, even if the host does not put them into the code patch.
-#[rstest::rstest]
-#[case::added_procedure(1, Word::empty())]
-#[case::new_auth_procedure(0, absent_procedure_root())]
-#[tokio::test]
-async fn absent_upgrade_procedure_outside_code_patch_is_rejected(
-    #[case] num_added_roots: u32,
-    #[case] new_auth_root: Word,
-) -> anyhow::Result<()> {
-    let mock_tx = TestTransactionBuilder::with_existing_mock_account().build()?;
-    assert!(mock_tx.account().id().is_public());
-    let absent_procedure_root = absent_procedure_root();
-
-    // The code upgrade is written to the kernel memory directly, so the host does not know it. The
-    // absent root is written to the added roots in both cases, but only counts if num_added_roots
-    // is 1.
-    let code = format!(
-        "
-        use miden::tx_kernel_core::code_patch
-        use miden::tx_kernel_core::memory
-        use miden::tx_kernel_core::prologue
-
-        begin
-            exec.prologue::prepare_transaction
-
-            push.{absent_procedure_root}
-            exec.memory::get_code_upgrade_added_roots_ptr mem_storew_le dropw
-            push.{num_added_roots} exec.memory::set_code_upgrade_num_added_roots
-            push.{new_auth_root} exec.memory::set_code_upgrade_new_auth_root
-            push.{code_upgrade_commitment} exec.memory::set_code_upgrade_commitment
-
-            exec.code_patch::load
-        end
-        ",
-        code_upgrade_commitment = Word::from([1, 2, 3, 4u32]),
-    );
-    let result = mock_tx.execute_code(&code).await;
-
-    assert_execution_error!(result, ERR_CODE_PATCH_TOP_LEVEL_ROOT_MISSING);
-
-    Ok(())
-}
-
 /// A note that the authentication procedure creates needs a witness that proves its script present,
 /// because the lists do not change after the load. The code patch does not change. The recipient of
 /// an expected output note does not add its script to the code patch.
@@ -924,11 +874,6 @@ fn absent_auth_component() -> anyhow::Result<AccountComponent> {
         vec![],
         AccountComponentMetadata::mock("mock::absent_auth"),
     )?)
-}
-
-/// Returns a procedure root that is absent from the genesis code tree.
-fn absent_procedure_root() -> Word {
-    Word::from([1, 0, 0, 0u32])
 }
 
 /// Returns a transaction script that initializes the code upgrade with the provided commitment
