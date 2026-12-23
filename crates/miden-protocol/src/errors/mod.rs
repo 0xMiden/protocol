@@ -377,16 +377,16 @@ pub enum AccountCodeUpgradeError {
     MastForest(#[source] MastForestError),
     #[error("account code upgrade results in invalid account code")]
     InvalidUpgradedCode(#[source] AccountError),
-    #[error("encoded account code upgrade is shorter than its header")]
-    EncodedHeaderMissing,
-    #[error("padding of the encoded account code upgrade header must be zero")]
-    EncodedHeaderPaddingNotZero,
-    #[error("encoded account code upgrade must consist of whole words")]
-    EncodingNotWordAligned,
-    #[error("number of roots of the encoded account code upgrade does not match its header")]
-    EncodedRootCountMismatch,
-    #[error("procedure roots of the encoded account code upgrade must be sorted and unique")]
-    EncodedRootsNotSorted,
+    #[error("advice map does not provide the account code upgrade entry under key {0}")]
+    AdviceMapEntryMissing(Word),
+    #[error(
+        "advice map entry under the account code upgrade commitment must consist of three words, but it has {0} elements"
+    )]
+    CommitmentsEntryLength(usize),
+    #[error("procedure roots of the account code upgrade must consist of whole words")]
+    RootsNotWordAligned,
+    #[error("procedure roots of the account code upgrade must be sorted and unique")]
+    RootsNotSorted,
 }
 
 // ACCOUNT COMPONENT NAME ERROR
