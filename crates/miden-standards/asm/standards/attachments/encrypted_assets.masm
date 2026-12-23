@@ -33,7 +33,7 @@ use miden::standards::expiration
 # =================================================================================================
 
 #! The attachment scheme of encrypted asset attachments.
-pub const ENCRYPTED_ASSETS_ATTACHMENT_SCHEME = 8
+pub const ENCRYPTED_ASSETS_ATTACHMENT_SCHEME = 6
 
 # Issuer key
 
