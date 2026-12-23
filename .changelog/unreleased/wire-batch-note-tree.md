@@ -1,1 +1,1 @@
-[BREAKING] Constructed a `BatchNoteTree` over the batch's output notes during batch building: `ProposedBatch` exposes it via `batch_note_tree()` and includes it in `into_parts`, and `ProvenBatch` carries its root via `note_tree_root()` (changes the `ProvenBatch` protobuf format and the `new`/`new_unchecked` signatures).
+[BREAKING] `ProposedBatch` now builds a `BatchNoteTree` over its output notes and `ProvenBatch` carries its root.

@@ -72,6 +72,10 @@ impl ProvenBatch {
     /// batch verifier. For the same reason, it does not verify that the code patch is the merge of
     /// the transaction patches.
     ///
+    /// It also does not verify that `note_tree_root` is the root of the
+    /// [`BatchNoteTree`](crate::batch::BatchNoteTree) built over `output_notes`, and the batch
+    /// proof does not bind it yet.
+    ///
     /// # Errors
     ///
     /// Returns an error if the proof contains precompiles, any local structural limit or invariant
