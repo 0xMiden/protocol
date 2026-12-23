@@ -1050,12 +1050,12 @@
   "consume UPGRADE note (network account)": {
     "provenance": "producer_measured",
     "prologue": 3931,
-    "total_cycles": 26128,
-    "notes_processing": 6290,
+    "total_cycles": 25706,
+    "notes_processing": 5868,
     "note_execution": [
       {
         "note": "UPGRADE",
-        "cycles": 6248
+        "cycles": 5826
       }
     ],
     "tx_script_processing": 41,
@@ -1064,14 +1064,14 @@
       "auth_procedure": 11761
     },
     "trace": {
-      "core_rows": 26174,
-      "chiplets_rows": 5779,
-      "eidos_compression_rows": 60928,
+      "core_rows": 25752,
+      "chiplets_rows": 5673,
+      "eidos_compression_rows": 60384,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 4224,
-        "bitwise_rows": 118,
-        "memory_rows": 1435,
+        "hasher_rows": 4152,
+        "bitwise_rows": 112,
+        "memory_rows": 1407,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
