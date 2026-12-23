@@ -7,6 +7,7 @@ use anyhow::Context;
 use assert_matches::assert_matches;
 use miden_processor::operation::OperationError;
 use miden_processor::{DefaultHost, Processor, ProcessorError};
+use miden_protocol::account::AccountId;
 use miden_protocol::batch::{
     BatchKernel,
     INPUT_NOTE_LIST_KEY,
@@ -195,18 +196,52 @@ fn batch_kernel_emits_input_notes_commitment_and_expiration() -> anyhow::Result<
     let mut setup = setup_chain();
     let batch = two_tx_batch(&mut setup)?;
     let expected_input_notes_commitment = batch.input_notes().commitment();
-    // The expected expiration is the minimum over the batch's transactions, which the proposed
-    // batch derives independently of the kernel.
-    let expected_expiration = batch.batch_expiration_block_num();
 
     let executed = BatchExecutor::new().execute(batch).context("batch execution failed")?;
     let output = executed.batch_outputs();
 
     assert_eq!(output.input_notes_commitment(), expected_input_notes_commitment);
     assert_eq!(output.batch_note_tree_root(), Word::empty());
-    assert_eq!(output.batch_expiration_block_num(), expected_expiration);
-    // Sanity check: the min of the two transactions' expirations (1234 and 800).
+    // The min of the two transactions' expirations (1234 and 800).
     assert_eq!(output.batch_expiration_block_num(), BlockNumber::from(800u32));
+
+    Ok(())
+}
+
+/// The emitted `batch_expiration_block_num` is the minimum over all transactions, rather than the
+/// first or the last expiration the kernel reads: the kernel walks the transactions from last to
+/// first, and the minimum belongs to the middle one.
+#[test]
+fn batch_kernel_emits_minimum_expiration_over_all_transactions() -> anyhow::Result<()> {
+    let mut setup = setup_chain();
+    let block1 = setup.chain.block_header(1);
+    let block2 = setup.chain.prove_next_block()?;
+
+    let transactions = [1234u32, 800, 1000]
+        .into_iter()
+        .zip(90u8..)
+        .map(|(expiration, seed)| {
+            MockProvenTxBuilder::with_account(
+                AccountId::mock_private(seed),
+                Word::empty(),
+                Word::from([u32::from(seed), 0, 0, 0]),
+            )
+            .reference_block(&block1)
+            .output_notes(vec![mock_output_note(seed)])
+            .expiration_block_num(BlockNumber::from(expiration))
+            .build()
+            .map(Arc::new)
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    let batch = ProposedBatch::new_unverified(
+        transactions,
+        block2.header().clone(),
+        setup.chain.latest_partial_blockchain(),
+        BTreeMap::default(),
+    )?;
+
+    let executed = BatchExecutor::new().execute(batch).context("batch execution failed")?;
+    assert_eq!(executed.batch_outputs().batch_expiration_block_num(), BlockNumber::from(800u32));
 
     Ok(())
 }
