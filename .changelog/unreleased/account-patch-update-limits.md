@@ -1,0 +1,1 @@
+[BREAKING] Replaced `ACCOUNT_UPDATE_MAX_SIZE` with limits of 512 updates per `AccountStoragePatch` and per `AccountVaultPatch`, so `AccountVaultPatch::{new, insert_asset, remove_asset, merge}` now return `AccountPatchError`.

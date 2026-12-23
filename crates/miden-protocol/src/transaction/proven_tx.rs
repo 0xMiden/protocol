@@ -309,7 +309,6 @@ impl TxAccountUpdate {
     /// Returns a new [TxAccountUpdate] instantiated from the specified components.
     ///
     /// Returns an error if:
-    /// - The size of the serialized account update exceeds [`crate::ACCOUNT_UPDATE_MAX_SIZE`].
     /// - The transaction was executed against an account with public state and its account ID does
     ///   not match the ID of the patch in the account update.
     /// - The transaction was executed against a _new_ account with public state and its commitment
@@ -334,8 +333,6 @@ impl TxAccountUpdate {
             account_patch_commitment,
             details,
         };
-
-        account_update.details.validate_size(account_id)?;
 
         let Some(patch) = account_update.details.validate_for_account(account_id)? else {
             return Ok(account_update);
@@ -481,27 +478,12 @@ impl ToInputNoteCommitments for InputNoteCommitment {
 
 #[cfg(test)]
 mod tests {
-    use alloc::collections::BTreeMap;
     use alloc::vec::Vec;
 
     use assert_matches::assert_matches;
-    use rand::random;
 
     use super::{InputNoteCommitment, OutputNote, ProvenTransaction, TransactionLogs};
-    use crate::account::{
-        Account,
-        AccountCodePatch,
-        AccountId,
-        AccountPatch,
-        AccountStoragePatch,
-        AccountType,
-        AccountUpdateDetails,
-        AccountVaultPatch,
-        StorageMapKey,
-        StorageMapPatch,
-        StorageMapPatchEntries,
-        StorageSlotName,
-    };
+    use crate::account::{Account, AccountId, AccountPatch, AccountType, AccountUpdateDetails};
     use crate::block::BlockNumber;
     use crate::errors::ProvenTransactionError;
     use crate::testing::account_id::{
@@ -511,8 +493,7 @@ mod tests {
     use crate::testing::add_component::AddComponent;
     use crate::testing::noop_auth_component::NoopAuthComponent;
     use crate::transaction::{TransactionCodePatch, TxAccountUpdate};
-    use crate::utils::serde::Serializable;
-    use crate::{ACCOUNT_UPDATE_MAX_SIZE, EMPTY_WORD, Felt, Word};
+    use crate::{EMPTY_WORD, Word};
 
     fn check_if_sync<T: Sync>() {}
     fn check_if_send<T: Send>() {}
@@ -529,73 +510,6 @@ mod tests {
     #[test]
     fn test_proven_transaction_is_send() {
         check_if_send::<ProvenTransaction>();
-    }
-
-    #[test]
-    fn account_update_size_limit_not_exceeded() -> anyhow::Result<()> {
-        // A small account's delta does not exceed the limit.
-        let account = Account::builder([9; 32])
-            .account_type(AccountType::Public)
-            .with_component(NoopAuthComponent)
-            .with_component(AddComponent)
-            .build_existing()?;
-        let patch = AccountPatch::try_from(account.clone())?;
-        let patch_commitment = patch.to_commitment();
-
-        let details = AccountUpdateDetails::Public(patch);
-
-        TxAccountUpdate::new(
-            account.id(),
-            account.to_commitment(),
-            account.to_commitment(),
-            patch_commitment,
-            details,
-        )?;
-
-        Ok(())
-    }
-
-    #[test]
-    fn account_update_size_limit_exceeded() {
-        let account_id = AccountId::try_from(ACCOUNT_ID_PRIVATE_SENDER).unwrap();
-        let mut map = BTreeMap::new();
-        // The number of entries in the map required to exceed the limit.
-        // We divide by each entry's size which consists of a key (digest) and a value (word), both
-        // 32 bytes in size.
-        let required_entries = ACCOUNT_UPDATE_MAX_SIZE / (2 * 32);
-        for _ in 0..required_entries {
-            map.insert(StorageMapKey::from_raw(random()), random::<Word>());
-        }
-        let storage_patch = StorageMapPatch::Update {
-            entries: StorageMapPatchEntries::from_raw(map),
-        };
-
-        // A patch that exceeds the limit returns an error.
-        let storage_patch =
-            AccountStoragePatch::from_iters([], [], [(StorageSlotName::mock(4), storage_patch)]);
-        let patch = AccountPatch::new(
-            account_id,
-            storage_patch,
-            AccountVaultPatch::default(),
-            AccountCodePatch::default(),
-            Some(Felt::from(2u32)),
-        )
-        .unwrap();
-        let details = AccountUpdateDetails::Public(patch);
-        let details_size = details.get_size_hint();
-
-        let err = TxAccountUpdate::new(
-            AccountId::try_from(ACCOUNT_ID_REGULAR_PUBLIC_ACCOUNT_IMMUTABLE_CODE).unwrap(),
-            EMPTY_WORD,
-            EMPTY_WORD,
-            EMPTY_WORD,
-            details,
-        )
-        .unwrap_err();
-
-        assert!(
-            matches!(err, ProvenTransactionError::AccountUpdateSizeLimitExceeded { update_size, .. } if update_size == details_size)
-        );
     }
 
     /// Building a [`TxAccountUpdate`] for a public account fails if the account ID in the patch

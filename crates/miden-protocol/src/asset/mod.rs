@@ -1,14 +1,6 @@
-use alloc::string::ToString;
 use core::fmt;
 
 use super::errors::{AssetError, TokenSymbolError};
-use super::utils::serde::{
-    ByteReader,
-    ByteWriter,
-    Deserializable,
-    DeserializationError,
-    Serializable,
-};
 use super::{DoubleWord, Felt, Word};
 use crate::account::AccountId;
 
@@ -192,30 +184,6 @@ impl fmt::Display for Asset {
     }
 }
 
-// SERIALIZATION
-// ================================================================================================
-
-impl Serializable for Asset {
-    fn write_into<W: ByteWriter>(&self, target: &mut W) {
-        target.write(self.id);
-        target.write(self.value);
-    }
-
-    fn get_size_hint(&self) -> usize {
-        self.id.get_size_hint() + self.value.get_size_hint()
-    }
-}
-
-impl Deserializable for Asset {
-    fn read_from<R: ByteReader>(source: &mut R) -> Result<Self, DeserializationError> {
-        let id: AssetId = source.read()?;
-        let value: AssetValue = source.read()?;
-
-        Asset::new(id, value.as_word())
-            .map_err(|err| DeserializationError::InvalidValue(err.to_string()))
-    }
-}
-
 // TESTS
 // ================================================================================================
 
@@ -224,7 +192,6 @@ mod tests {
 
     use assert_matches::assert_matches;
     use miden_core::Word;
-    use miden_crypto::utils::{Deserializable, Serializable};
 
     use super::{Asset, FungibleAsset, NonFungibleAsset, NonFungibleAssetDetails};
     use crate::Felt;
@@ -257,9 +224,9 @@ mod tests {
         id_word
     }
 
-    /// Tests the serialization roundtrip for assets for assets <-> bytes and assets <-> words.
+    /// Tests the roundtrip of assets <-> words.
     #[test]
-    fn test_asset_serde() -> anyhow::Result<()> {
+    fn test_asset_word_roundtrip() -> anyhow::Result<()> {
         for fungible_account_id in [
             ACCOUNT_ID_PRIVATE_FUNGIBLE_FAUCET,
             ACCOUNT_ID_PUBLIC_FUNGIBLE_FAUCET,
@@ -269,7 +236,6 @@ mod tests {
         ] {
             let account_id = AccountId::try_from(fungible_account_id).unwrap();
             let fungible_asset: Asset = FungibleAsset::new(account_id, 10).unwrap().into();
-            assert_eq!(fungible_asset, Asset::read_from_bytes(&fungible_asset.to_bytes()).unwrap());
             assert_eq!(
                 fungible_asset,
                 Asset::from_id_and_value_words(
@@ -287,10 +253,6 @@ mod tests {
             let account_id = AccountId::try_from(non_fungible_account_id).unwrap();
             let details = NonFungibleAssetDetails::new(account_id, vec![1, 2, 3]);
             let non_fungible_asset: Asset = NonFungibleAsset::new(&details).into();
-            assert_eq!(
-                non_fungible_asset,
-                Asset::read_from_bytes(&non_fungible_asset.to_bytes()).unwrap()
-            );
             assert_eq!(
                 non_fungible_asset,
                 Asset::from_id_and_value_words(
@@ -332,8 +294,6 @@ mod tests {
 
         assert_eq!(asset.id(), asset_id);
         assert_eq!(asset.to_value_word(), value);
-        assert_eq!(asset, Asset::read_from_bytes(&asset.to_bytes()).unwrap());
-        assert_eq!(asset.to_bytes().len(), asset.get_size_hint());
         assert_eq!(asset, Asset::from_id_and_value_words(asset.to_id_word(), value)?);
 
         Ok(())

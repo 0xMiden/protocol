@@ -2,7 +2,7 @@ use alloc::boxed::Box;
 use alloc::string::ToString;
 use alloc::sync::Arc;
 
-use miden_core::mast::{MastNodeExt, UntrustedMastForest};
+use miden_core::mast::MastNodeExt;
 use miden_mast_package::Package;
 use miden_mast_package::debug_info::PackageDebugInfo;
 use miden_processor::LoadedMastForest;
@@ -11,13 +11,6 @@ use thiserror::Error;
 use crate::assembly::Path;
 use crate::package::{loaded_mast_forest, package_debug_info};
 use crate::utils::create_external_node_forest;
-use crate::utils::serde::{
-    ByteReader,
-    ByteWriter,
-    Deserializable,
-    DeserializationError,
-    Serializable,
-};
 use crate::vm::AdviceMap;
 use crate::{MastForest, MastNodeId, Word};
 
@@ -217,30 +210,3 @@ impl PartialEq for MastForestScript {
 }
 
 impl Eq for MastForestScript {}
-
-// SERIALIZATION
-// ================================================================================================
-
-impl Serializable for MastForestScript {
-    fn write_into<W: ByteWriter>(&self, target: &mut W) {
-        self.mast.write_hashless(target);
-        target.write_u32(u32::from(self.entrypoint));
-    }
-
-    fn get_size_hint(&self) -> usize {
-        self.mast.hashless_size_hint() + 0u32.get_size_hint()
-    }
-}
-
-impl Deserializable for MastForestScript {
-    fn read_from<R: ByteReader>(source: &mut R) -> Result<Self, DeserializationError> {
-        // The bytes may be untrusted, so node hashes are rebuilt from the forest's structure.
-        let mast = UntrustedMastForest::read_from_reader(source)?
-            .validate()
-            .map_err(|err| DeserializationError::InvalidValue(err.to_string()))?;
-        let entrypoint = MastNodeId::from_u32_safe(source.read_u32()?, &mast)?;
-
-        Self::from_parts(Arc::new(mast), entrypoint)
-            .map_err(|e| DeserializationError::InvalidValue(e.to_string()))
-    }
-}

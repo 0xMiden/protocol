@@ -34,7 +34,9 @@ use crate::account::{
     AccountIdPrefix,
     AccountProcedureRoot,
     AccountStorage,
+    AccountStoragePatch,
     AccountVaultDelta,
+    AccountVaultPatch,
     StorageMapKey,
     StorageSlotId,
     StorageSlotName,
@@ -60,14 +62,12 @@ use crate::transaction::{TransactionCodePatchCommitment, TransactionId, Transact
 use crate::utils::serde::DeserializationError;
 use crate::vm::EventId;
 use crate::{
-    ACCOUNT_UPDATE_MAX_SIZE,
     Felt,
     MAX_ACCOUNTS_PER_BATCH,
     MAX_INPUT_NOTES_PER_BATCH,
     MAX_INPUT_NOTES_PER_TX,
     MAX_NOTE_STORAGE_ITEMS,
     MAX_OUTPUT_NOTES_PER_TX,
-    NOTE_MAX_SIZE,
 };
 
 mod masm_error;
@@ -183,10 +183,14 @@ pub enum AccountError {
         "an account with a seed cannot be converted into a delta since it represents an unregistered account"
     )]
     DeltaFromAccountWithSeed,
+    #[error("failed to convert the account into a delta")]
+    DeltaFromAccount(#[source] AccountPatchError),
     #[error(
         "an account with a seed cannot be converted into a patch since it represents an unregistered account"
     )]
     PatchFromAccountWithSeed,
+    #[error("failed to convert the account into a patch")]
+    PatchFromAccount(#[source] AccountPatchError),
     #[error("seed converts to an invalid account ID")]
     SeedConvertsToInvalidAccountId(#[source] AccountIdError),
     #[error("storage map root {0} not found in the account storage")]
@@ -264,13 +268,6 @@ pub(crate) enum AccountUpdateDetailsValidationError {
         account_id: AccountId,
         patch_account_id: AccountId,
     },
-}
-
-/// Error returned when serialized account update details exceed the size limit.
-#[derive(Debug)]
-pub(crate) struct AccountUpdateSizeValidationError {
-    pub(crate) account_id: AccountId,
-    pub(crate) update_size: usize,
 }
 
 /// Error returned when a new public account cannot be reconstructed from its update details.
@@ -570,6 +567,15 @@ pub enum AccountPatchError {
     #[error("number of storage slot patches is {0} but max possible number is {max}", max = AccountStorage::MAX_NUM_STORAGE_SLOTS)]
     TooManyStorageSlotPatches(usize),
 
+    #[error("number of storage updates is {0} but max possible number is {max}", max = AccountStoragePatch::MAX_NUM_UPDATES)]
+    TooManyStorageUpdates(usize),
+
+    #[error("number of vault updates is {0} but max possible number is {max}", max = AccountVaultPatch::MAX_NUM_UPDATES)]
+    TooManyVaultUpdates(usize),
+
+    #[error("vault patch contains an invalid asset")]
+    InvalidVaultAsset(#[source] AssetError),
+
     #[error("failed to merge storage patch for slot {0}: cannot create a slot twice")]
     StoragePatchMergeDoubleCreate(StorageSlotName),
 
@@ -625,13 +631,6 @@ pub enum StorageMapError {
 
 #[derive(Debug, Error)]
 pub enum BatchAccountUpdateError {
-    #[error(
-        "account update of size {update_size} for account {account_id} exceeds maximum update size of {ACCOUNT_UPDATE_MAX_SIZE}"
-    )]
-    AccountUpdateSizeLimitExceeded {
-        account_id: AccountId,
-        update_size: usize,
-    },
     #[error("private account {0} should not have account details")]
     PrivateAccountWithDetails(AccountId),
     #[error("account {0} with public state is missing its account details")]
@@ -947,8 +946,6 @@ pub enum NoteError {
     NetworkExecutionRequiresPublicNote(NoteType),
     #[error("failed to assemble note script:\n{}", PrintDiagnostic::new(.0))]
     NoteScriptAssemblyError(Report),
-    #[error("failed to deserialize note script")]
-    NoteScriptDeserializationError(#[source] DeserializationError),
     #[error("note contains {0} assets which exceeds the maximum of {max}", max = NoteAssets::MAX_NUM_ASSETS)]
     TooManyAssets(usize),
     #[error("note contains {0} storage items which exceeds the maximum of {max}", max = MAX_NOTE_STORAGE_ITEMS)]
@@ -1165,10 +1162,6 @@ pub enum OutputNoteError {
     NoteIsPrivate(NoteId),
     #[error("note with id {0} is public but expected a private note")]
     NoteIsPublic(NoteId),
-    #[error(
-        "public note with id {note_id} has size {note_size} bytes which exceeds maximum note size of {NOTE_MAX_SIZE}"
-    )]
-    NoteSizeLimitExceeded { note_id: NoteId, note_size: usize },
 }
 
 // TRANSACTION SUMMARY ERROR
@@ -1243,13 +1236,6 @@ pub enum ProvenTransactionError {
     ExistingPublicStateAccountRequiresDeltaDetails(AccountId),
     #[error("failed to construct output notes for proven transaction")]
     OutputNotesError(#[source] TransactionOutputError),
-    #[error(
-        "account update of size {update_size} for account {account_id} exceeds maximum update size of {ACCOUNT_UPDATE_MAX_SIZE}"
-    )]
-    AccountUpdateSizeLimitExceeded {
-        account_id: AccountId,
-        update_size: usize,
-    },
     #[error("proven transaction neither changed the account state, nor consumed any notes")]
     EmptyTransaction,
     #[error(
@@ -1294,24 +1280,6 @@ impl From<AccountUpdateDetailsValidationError> for ProvenTransactionError {
                 tx_account_id: account_id,
                 details_account_id: patch_account_id,
             },
-        }
-    }
-}
-
-impl From<AccountUpdateSizeValidationError> for ProvenTransactionError {
-    fn from(error: AccountUpdateSizeValidationError) -> Self {
-        Self::AccountUpdateSizeLimitExceeded {
-            account_id: error.account_id,
-            update_size: error.update_size,
-        }
-    }
-}
-
-impl From<AccountUpdateSizeValidationError> for BatchAccountUpdateError {
-    fn from(error: AccountUpdateSizeValidationError) -> Self {
-        Self::AccountUpdateSizeLimitExceeded {
-            account_id: error.account_id,
-            update_size: error.update_size,
         }
     }
 }

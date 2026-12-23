@@ -1,19 +1,11 @@
 #[cfg(test)]
 mod tests;
 
-use alloc::string::ToString;
 use alloc::vec::Vec;
 use core::fmt::Display;
 
 use crate::crypto::SequentialCommit;
 use crate::errors::NoteError;
-use crate::utils::serde::{
-    ByteReader,
-    ByteWriter,
-    Deserializable,
-    DeserializationError,
-    Serializable,
-};
 use crate::{Felt, Hasher, Word};
 
 // NOTE ATTACHMENT
@@ -118,26 +110,6 @@ impl NoteAttachment {
     }
 }
 
-impl Serializable for NoteAttachment {
-    fn write_into<W: ByteWriter>(&self, target: &mut W) {
-        self.attachment_scheme().write_into(target);
-        self.content().write_into(target);
-    }
-
-    fn get_size_hint(&self) -> usize {
-        self.attachment_scheme().get_size_hint() + self.content().get_size_hint()
-    }
-}
-
-impl Deserializable for NoteAttachment {
-    fn read_from<R: ByteReader>(source: &mut R) -> Result<Self, DeserializationError> {
-        let attachment_scheme = NoteAttachmentScheme::read_from(source)?;
-        let content = NoteAttachmentContent::read_from(source)?;
-
-        Ok(Self::new(attachment_scheme, content))
-    }
-}
-
 // NOTE ATTACHMENT CONTENT
 // ================================================================================================
 
@@ -203,33 +175,6 @@ impl NoteAttachmentContent {
     /// Returns the sequential commitment over the content's elements.
     pub fn to_commitment(&self) -> Word {
         <Self as SequentialCommit>::to_commitment(self)
-    }
-}
-
-impl Serializable for NoteAttachmentContent {
-    fn write_into<W: ByteWriter>(&self, target: &mut W) {
-        // Subtract 1 from num words so we can serialize it as a u8.
-        let num_words_minus_1 =
-            u8::try_from(self.num_words().checked_sub(1).expect("num_words should be at least 1"))
-                .expect("num_words - 1 should fit in u8");
-        num_words_minus_1.write_into(target);
-        target.write_many(self.as_words());
-    }
-
-    fn get_size_hint(&self) -> usize {
-        core::mem::size_of::<u8>() + usize::from(self.num_words()) * Word::empty().get_size_hint()
-    }
-}
-
-impl Deserializable for NoteAttachmentContent {
-    fn read_from<R: ByteReader>(source: &mut R) -> Result<Self, DeserializationError> {
-        // Add one to the serialized num words to get the original.
-        let num_words_minus_1 = u8::read_from(source)?;
-        let num_words = u16::from(num_words_minus_1) + 1;
-
-        let words: Vec<Word> =
-            source.read_many_iter(num_words as usize)?.collect::<Result<_, _>>()?;
-        Self::new(words).map_err(|err| DeserializationError::InvalidValue(err.to_string()))
     }
 }
 
@@ -352,23 +297,6 @@ impl Default for NoteAttachmentScheme {
 impl Display for NoteAttachmentScheme {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "{}", self.0)
-    }
-}
-
-impl Serializable for NoteAttachmentScheme {
-    fn write_into<W: ByteWriter>(&self, target: &mut W) {
-        self.as_u16().write_into(target);
-    }
-
-    fn get_size_hint(&self) -> usize {
-        core::mem::size_of::<u16>()
-    }
-}
-
-impl Deserializable for NoteAttachmentScheme {
-    fn read_from<R: ByteReader>(source: &mut R) -> Result<Self, DeserializationError> {
-        let value = u16::read_from(source)?;
-        Self::try_from(value).map_err(|err| DeserializationError::InvalidValue(err.to_string()))
     }
 }
 
@@ -589,27 +517,5 @@ impl SequentialCommit for NoteAttachments {
 impl From<NoteAttachment> for NoteAttachments {
     fn from(attachment: NoteAttachment) -> Self {
         Self::new(vec![attachment]).expect("one attachment does not exceed the max of four")
-    }
-}
-
-impl Serializable for NoteAttachments {
-    fn write_into<W: ByteWriter>(&self, target: &mut W) {
-        self.num_attachments().write_into(target);
-        target.write_many(&self.attachments);
-    }
-
-    fn get_size_hint(&self) -> usize {
-        self.num_attachments().get_size_hint()
-            + self.iter().map(NoteAttachment::get_size_hint).sum::<usize>()
-    }
-}
-
-impl Deserializable for NoteAttachments {
-    fn read_from<R: ByteReader>(source: &mut R) -> Result<Self, DeserializationError> {
-        let num_attachments = u8::read_from(source)? as usize;
-        let attachments = source
-            .read_many_iter::<NoteAttachment>(num_attachments)?
-            .collect::<Result<Vec<_>, _>>()?;
-        Self::new(attachments).map_err(|err| DeserializationError::InvalidValue(err.to_string()))
     }
 }

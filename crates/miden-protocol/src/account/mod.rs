@@ -398,6 +398,7 @@ impl TryFrom<Account> for AccountDelta {
     /// - the account has a seed. Accounts with seeds have a nonce of 0. Representing such accounts
     ///   as deltas is not possible because deltas with a non-empty state change need a nonce_delta
     ///   greater than 0.
+    /// - the account exceeds [`AccountStoragePatch::MAX_NUM_UPDATES`].
     fn try_from(account: Account) -> Result<Self, Self::Error> {
         let Account { id, vault, storage, code, nonce, seed } = account;
 
@@ -411,10 +412,8 @@ impl TryFrom<Account> for AccountDelta {
             .map(StorageSlot::into_parts)
             .map(|(slot_name, slot_content)| (slot_name, StorageSlotPatch::from(slot_content)))
             .collect();
-        // The account's storage is bounded by `AccountStorage::MAX_NUM_STORAGE_SLOTS`, so the
-        // derived patch cannot exceed the limit.
-        let storage_patch = AccountStoragePatch::from_raw(slot_deltas)
-            .expect("number of slot patches is bounded by the account's storage slots");
+        let storage_patch =
+            AccountStoragePatch::from_raw(slot_deltas).map_err(AccountError::DeltaFromAccount)?;
 
         // SAFETY: The assets in the account vault are unique, so no asset is changed twice.
         let vault_delta = AccountVaultDelta::new(
@@ -452,6 +451,8 @@ impl TryFrom<Account> for AccountPatch {
     /// - the account has a seed. Accounts with seeds have a nonce of 0. Representing such accounts
     ///   as patches is not possible because patches with a non-empty state change need a
     ///   `final_nonce` greater than 0.
+    /// - the account exceeds [`AccountStoragePatch::MAX_NUM_UPDATES`] or
+    ///   [`AccountVaultPatch::MAX_NUM_UPDATES`].
     fn try_from(account: Account) -> Result<Self, Self::Error> {
         let Account { id, vault, storage, code, nonce, seed } = account;
 
@@ -465,14 +466,12 @@ impl TryFrom<Account> for AccountPatch {
             .map(StorageSlot::into_parts)
             .map(|(slot_name, slot_content)| (slot_name, StorageSlotPatch::from(slot_content)))
             .collect();
-        // The account's storage is bounded by `AccountStorage::MAX_NUM_STORAGE_SLOTS`, so the
-        // derived patch cannot exceed the limit.
-        let storage_patch = AccountStoragePatch::from_raw(slot_patches)
-            .expect("number of slot patches is bounded by the account's storage slots");
+        let storage_patch =
+            AccountStoragePatch::from_raw(slot_patches).map_err(AccountError::PatchFromAccount)?;
 
         let mut vault_patch = AccountVaultPatch::default();
         for asset in vault.assets() {
-            vault_patch.insert_asset(asset);
+            vault_patch.insert_asset(asset).map_err(AccountError::PatchFromAccount)?;
         }
 
         // The account's nonce is the final (absolute) nonce of the patch. Since the seed was
@@ -486,7 +485,7 @@ impl TryFrom<Account> for AccountPatch {
             AccountCodePatch::new(Some(code)),
             Some(nonce),
         )
-        .expect("non-seeded account should yield a valid patch");
+        .map_err(AccountError::PatchFromAccount)?;
 
         Ok(patch)
     }
