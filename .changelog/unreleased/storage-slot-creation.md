@@ -1,3 +1,3 @@
 [BREAKING] `native_account::upgrade` can now create storage slots of an existing account, whose names a transaction provides in the advice map, e.g. via the new `TransactionArgs::with_account_storage_upgrade`, and `TransactionArgs::from_parts` now takes an optional `AccountStorageUpgrade`.
 [BREAKING] `native_account::get_code_upgrade_commitment` is replaced by `native_account::get_upgrade_commitments`, which also returns the pending storage upgrade, and `native_account::has_state_changed` now also counts a pending storage upgrade.
-[BREAKING] A call to `native_account::upgrade` that upgrades nothing no longer fails while an upgrade is pending, and `ERR_ACCOUNT_UPGRADE_CODE_ALREADY_SET` is now `ERR_ACCOUNT_UPGRADE_ALREADY_PENDING`.
+[BREAKING] A call to `native_account::upgrade` with two empty commitments no longer fails while an upgrade is pending, and `ERR_ACCOUNT_UPGRADE_CODE_ALREADY_SET` is now `ERR_ACCOUNT_UPGRADE_ALREADY_PENDING`.

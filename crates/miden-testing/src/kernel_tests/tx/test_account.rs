@@ -1,7 +1,7 @@
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::Context;
 use assert_matches::assert_matches;
@@ -37,7 +37,6 @@ use miden_protocol::asset::{Asset, AssetCallbacks, AssetId, FungibleAsset};
 use miden_protocol::errors::MasmError;
 use miden_protocol::errors::tx_kernel::{
     ERR_ACCOUNT_AUTH_PROCEDURE_MUST_NOT_BE_DUPLICATED,
-    ERR_ACCOUNT_CODE_COMMITMENT_MISMATCH,
     ERR_ACCOUNT_ID_SUFFIX_LEAST_SIGNIFICANT_BYTE_MUST_BE_ZERO,
     ERR_ACCOUNT_ID_SUFFIX_MOST_SIGNIFICANT_BIT_MUST_BE_ZERO,
     ERR_ACCOUNT_ID_UNKNOWN_VERSION,
@@ -51,18 +50,24 @@ use miden_protocol::errors::tx_kernel::{
     ERR_ACCOUNT_STORAGE_MAP_ENTRY_VALUE_IS_EMPTY,
     ERR_ACCOUNT_STORAGE_SLOT_RESERVED_ELEMENT_MUST_BE_ZERO,
     ERR_ACCOUNT_STORAGE_SLOT_TYPE_IS_INVALID,
+    ERR_ACCOUNT_TOO_MANY_PROCEDURES,
     ERR_ACCOUNT_TOO_MANY_STORAGE_SLOTS,
     ERR_ACCOUNT_UNKNOWN_STORAGE_SLOT_NAME,
+    ERR_ACCOUNT_UPGRADE_ADDED_PROC_ALREADY_IN_CODE,
     ERR_ACCOUNT_UPGRADE_ALREADY_PENDING,
     ERR_ACCOUNT_UPGRADE_CALLBACK_SLOT_REQUIRES_ENABLED_ASSET_CALLBACK_FLAG,
+    ERR_ACCOUNT_UPGRADE_COMMITMENT_MISMATCH,
     ERR_ACCOUNT_UPGRADE_CREATED_SLOTS_COMMITMENT_MISMATCH,
     ERR_ACCOUNT_UPGRADE_CREATED_SLOTS_LENGTH_NOT_MULTIPLE_OF_SLOT_SIZE,
+    ERR_ACCOUNT_UPGRADE_HEADER_PADDING_NOT_ZERO,
     ERR_ACCOUNT_UPGRADE_NOT_ALLOWED_FOR_NEW_ACCOUNT,
     ERR_ACCOUNT_UPGRADE_NOT_ALLOWED_IN_AUTH_PROCEDURE,
+    ERR_ACCOUNT_UPGRADE_REMOVED_PROC_NOT_IN_CODE,
     ERR_ACCOUNT_UPGRADE_STORAGE_SLOT_ALREADY_EXISTS,
     ERR_ACCOUNT_UPGRADE_STORAGE_SLOT_REMOVAL_UNSUPPORTED,
     ERR_ACCOUNT_UPGRADE_STORAGE_UPGRADE_COMMITMENT_MISMATCH,
     ERR_ACCOUNT_UPGRADE_STORAGE_UPGRADE_IS_EMPTY,
+    ERR_ACCOUNT_UPGRADE_TOO_MANY_PROCEDURE_ROOTS,
     ERR_MEM_WORDS_NOT_STRICTLY_SORTED,
 };
 use miden_protocol::field::PrimeField64;
@@ -78,9 +83,13 @@ use miden_protocol::testing::account_id::{
     ACCOUNT_ID_SENDER,
 };
 use miden_protocol::testing::add_component::AddComponent;
+use miden_protocol::testing::noop_auth_component::NoopAuthComponent;
 use miden_protocol::testing::storage::{MOCK_MAP_SLOT, MOCK_VALUE_SLOT0, MOCK_VALUE_SLOT1};
 use miden_protocol::transaction::memory::{
+    CODE_UPGRADE_ADDED_ROOTS_PTR,
     CODE_UPGRADE_COMMITMENT_PTR,
+    CODE_UPGRADE_NEW_AUTH_ROOT_PTR,
+    CODE_UPGRADE_NUM_ADDED_ROOTS_PTR,
     NATIVE_ACCT_STORAGE_COMMITMENT_DIRTY_FLAG_PTR,
     NATIVE_NUM_ACCT_STORAGE_SLOTS_PTR,
     STORAGE_UPGRADE_COMMITMENT_PTR,
@@ -93,10 +102,18 @@ use miden_protocol::transaction::{
 };
 use miden_protocol::utils::sync::LazyLock;
 use miden_protocol::vm::Package;
-use miden_protocol::{ACCOUNT_STORAGE_UPGRADE_COMMITMENT_DOMAIN, Hasher};
+use miden_protocol::{
+    ACCOUNT_CODE_UPGRADE_COMMITMENT_DOMAIN,
+    ACCOUNT_STORAGE_UPGRADE_COMMITMENT_DOMAIN,
+    Hasher,
+};
 use miden_standards::account::auth::NoAuth;
 use miden_standards::code_builder::CodeBuilder;
-use miden_standards::testing::account_component::{IncrNonceAuthComponent, MockAccountComponent};
+use miden_standards::testing::account_component::{
+    IncrNonceAuthComponent,
+    MockAccountComponent,
+    MockProceduresComponent,
+};
 use miden_standards::testing::mock_account::MockAccountExt;
 use miden_tx::{LocalTransactionProver, TransactionKernelError};
 use rand::{RngExt, random};
@@ -1227,28 +1244,47 @@ fn existing_mock_account() -> Account {
     Account::mock(ACCOUNT_ID_REGULAR_PUBLIC_ACCOUNT_UPDATABLE_CODE, [IncrNonceAuthComponent])
 }
 
+/// Returns the components of a mock account with `auth_component` and the other `components`.
+fn mock_account_components(
+    auth_component: impl Into<AccountComponent>,
+    components: impl IntoIterator<Item = AccountComponent>,
+) -> Vec<AccountComponent> {
+    [auth_component.into(), MockAccountComponent::with_empty_slots().into()]
+        .into_iter()
+        .chain(components)
+        .collect()
+}
+
 /// Returns the code of the mock account extended with the [`AddComponent`], which the upgrade tests
 /// upgrade to.
 fn upgraded_mock_account_code() -> anyhow::Result<AccountCode> {
-    Ok(AccountCode::from_components(&[
-        IncrNonceAuthComponent.into(),
-        MockAccountComponent::with_slots(vec![]).into(),
-        AddComponent.into(),
-    ])?)
+    Ok(AccountCode::from_components(&mock_account_components(
+        IncrNonceAuthComponent,
+        [AddComponent.into()],
+    ))?)
 }
 
-/// Returns a transaction script that initializes one account upgrade per provided pair of new code
-/// and new storage commitments.
+/// Returns the upgrade from the code of the existing mock account to the upgraded mock account
+/// code.
+fn mock_code_upgrade() -> anyhow::Result<AccountCodeUpgrade> {
+    Ok(AccountCodeUpgrade::from_code_diff(
+        existing_mock_account().code(),
+        &upgraded_mock_account_code()?,
+    ))
+}
+
+/// Returns a transaction script that initializes one account upgrade per provided pair of code
+/// upgrades and storage upgrade commitments.
 fn upgrade_tx_script(
     upgrades: impl IntoIterator<Item = (Word, Word)>,
 ) -> anyhow::Result<TransactionScript> {
     let upgrade_calls: String = upgrades
         .into_iter()
-        .map(|(new_code_commitment, storage_upgrade_commitment)| {
+        .map(|(code_upgrade_commitment, storage_upgrade_commitment)| {
             format!(
                 "
                 push.{storage_upgrade_commitment}
-                push.{new_code_commitment}
+                push.{code_upgrade_commitment}
                 call.mock_account::upgrade
                 dropw dropw
                 "
@@ -1270,9 +1306,9 @@ fn upgrade_tx_script(
     Ok(CodeBuilder::with_mock_packages().compile_tx_script(tx_script)?)
 }
 
-/// Returns a program that runs the prologue and then initializes an upgrade of the native account's
-/// code to the code with `new_code_commitment`.
-fn upgrade_program(new_code_commitment: Word) -> String {
+/// Returns a program that runs the prologue and then initializes the upgrade of the native
+/// account's code with `code_upgrade_commitment`.
+fn upgrade_program(code_upgrade_commitment: Word) -> String {
     format!(
         r#"
         use mock::account as mock_account
@@ -1281,8 +1317,8 @@ fn upgrade_program(new_code_commitment: Word) -> String {
         begin
             exec.prologue::prepare_transaction
 
-            padw push.{new_code_commitment}
-            # => [NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8)]
+            padw push.{code_upgrade_commitment}
+            # => [CODE_UPGRADE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8)]
 
             call.mock_account::upgrade
             # => [pad(16)]
@@ -1293,27 +1329,66 @@ fn upgrade_program(new_code_commitment: Word) -> String {
 }
 
 /// Tests that `native_account::upgrade` stores the new code commitment in kernel memory, and the
-/// empty word if the upgrade is a no-op.
+/// empty word if the upgrade is a no-op, as well as the added procedures and the new
+/// authentication procedure.
 #[rstest::rstest]
-#[case::upgraded_code(upgraded_mock_account_code()?.commitment(), upgraded_mock_account_code()?.commitment())]
-#[case::current_code(existing_mock_account().code().commitment(), Word::empty())]
-#[case::empty_word(Word::empty(), Word::empty())]
+#[case::upgraded_code(Some(AccountCode::from_components(&mock_account_components(
+    NoopAuthComponent,
+    [AddComponent.into()],
+))?))]
+#[case::current_code(Some(existing_mock_account().code().clone()))]
+#[case::empty_word(None)]
 #[tokio::test]
-async fn test_account_upgrade_stores_code_commitment(
-    #[case] new_code_commitment: Word,
-    #[case] expected_code_upgrade_commitment: Word,
+async fn test_account_upgrade_stores_code_upgrade(
+    #[case] new_code: Option<AccountCode>,
 ) -> anyhow::Result<()> {
-    let mock_tx = TestTransactionBuilder::new(existing_mock_account())
-        .account_code_upgrade(AccountCodeUpgrade::new(upgraded_mock_account_code()?))
-        .build()?;
+    let account = existing_mock_account();
+    let code_upgrade = new_code
+        .as_ref()
+        .map(|new_code| AccountCodeUpgrade::from_code_diff(account.code(), new_code));
+    let code_upgrade_commitment =
+        code_upgrade.as_ref().map_or(Word::empty(), AccountCodeUpgrade::commitment);
+    let expected_code_commitment = new_code
+        .as_ref()
+        .map(AccountCode::commitment)
+        .filter(|commitment| *commitment != account.code().commitment())
+        .unwrap_or_default();
 
-    let exec_output = &mock_tx.execute_code(&upgrade_program(new_code_commitment)).await?;
+    let mut builder = TestTransactionBuilder::new(account);
+    if let (Some(new_code), Some(code_upgrade)) = (&new_code, &code_upgrade) {
+        builder = builder
+            .account_code_upgrade(code_upgrade.clone())
+            .registered_code(new_code.mast());
+    }
+    let exec_output =
+        &builder.build()?.execute_code(&upgrade_program(code_upgrade_commitment)).await?;
 
     assert_eq!(
         exec_output.get_kernel_mem_word(CODE_UPGRADE_COMMITMENT_PTR),
-        expected_code_upgrade_commitment,
+        expected_code_commitment,
     );
     assert_eq!(exec_output.get_kernel_mem_word(STORAGE_UPGRADE_COMMITMENT_PTR), Word::empty());
+
+    let added_procedures: Vec<AccountProcedureRoot> = code_upgrade
+        .iter()
+        .flat_map(|code_upgrade| code_upgrade.added_procedures().iter().copied())
+        .collect();
+    assert_eq!(
+        exec_output.get_kernel_mem_element(CODE_UPGRADE_NUM_ADDED_ROOTS_PTR),
+        Felt::from(added_procedures.len() as u32),
+    );
+    for (idx, added_procedure) in added_procedures.iter().enumerate() {
+        assert_eq!(
+            exec_output.get_kernel_mem_word(CODE_UPGRADE_ADDED_ROOTS_PTR + 4 * idx as u32),
+            Word::from(*added_procedure),
+        );
+    }
+    assert_eq!(
+        exec_output.get_kernel_mem_word(CODE_UPGRADE_NEW_AUTH_ROOT_PTR),
+        code_upgrade
+            .and_then(|code_upgrade| code_upgrade.new_auth_procedure())
+            .map_or(Word::empty(), Word::from),
+    );
 
     Ok(())
 }
@@ -1321,19 +1396,42 @@ async fn test_account_upgrade_stores_code_commitment(
 /// Tests that a transaction replaces the code of the native account in its final state and patch,
 /// and that an upgrade to the current code leaves the code unchanged.
 ///
+/// The final state takes the code commitment from the kernel and the patch takes the code from the
+/// host, so both must compute the same upgraded code.
+///
 /// A pending upgrade must also count as a state change before the nonce is incremented.
 #[rstest::rstest]
-#[case::upgraded_code(true)]
-#[case::current_code(false)]
+#[case::add_procedures(
+    mock_account_components(IncrNonceAuthComponent, []),
+    mock_account_components(IncrNonceAuthComponent, [AddComponent.into()]),
+)]
+#[case::remove_procedures(
+    mock_account_components(IncrNonceAuthComponent, [AddComponent.into()]),
+    mock_account_components(IncrNonceAuthComponent, []),
+)]
+#[case::replace_auth_procedure(
+    mock_account_components(IncrNonceAuthComponent, []),
+    mock_account_components(NoopAuthComponent, []),
+)]
+#[case::remove_and_add_procedures_and_replace_auth_procedure(
+    mock_account_components(IncrNonceAuthComponent, [AddComponent.into()]),
+    mock_account_components(NoopAuthComponent, [MockProceduresComponent::new(3).into()]),
+)]
+#[case::current_code(
+    mock_account_components(IncrNonceAuthComponent, []),
+    mock_account_components(IncrNonceAuthComponent, []),
+)]
 #[tokio::test]
-async fn test_account_upgrade_replaces_code(#[case] is_upgrade: bool) -> anyhow::Result<()> {
-    let account = existing_mock_account();
-    let upgraded_code = upgraded_mock_account_code()?;
-    let expected_code = if is_upgrade {
-        upgraded_code.clone()
-    } else {
-        account.code().clone()
-    };
+async fn test_account_upgrade_replaces_code(
+    #[case] initial_components: Vec<AccountComponent>,
+    #[case] new_components: Vec<AccountComponent>,
+) -> anyhow::Result<()> {
+    let account = AccountBuilder::new([7; 32])
+        .with_components(initial_components)
+        .build_existing()?;
+    let new_code = AccountCode::from_components(&new_components)?;
+    let is_upgrade = new_code.commitment() != account.code().commitment();
+    let code_upgrade = AccountCodeUpgrade::from_code_diff(account.code(), &new_code);
 
     let tx_script = format!(
         r#"
@@ -1341,8 +1439,8 @@ async fn test_account_upgrade_replaces_code(#[case] is_upgrade: bool) -> anyhow:
 
         @transaction_script
         pub proc main
-            padw push.{new_code_commitment}
-            # => [NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
+            padw push.{code_upgrade_commitment}
+            # => [CODE_UPGRADE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
 
             call.mock_account::upgrade
             dropw dropw
@@ -1356,24 +1454,26 @@ async fn test_account_upgrade_replaces_code(#[case] is_upgrade: bool) -> anyhow:
             # => []
         end
         "#,
-        new_code_commitment = expected_code.commitment(),
+        code_upgrade_commitment = code_upgrade.commitment(),
         is_upgrade = u8::from(is_upgrade),
     );
     let tx_script = CodeBuilder::with_mock_packages().compile_tx_script(tx_script)?;
 
     let provable_tx = TestTransactionBuilder::new(account.clone())
         .tx_script(tx_script)
-        .account_code_upgrade(AccountCodeUpgrade::new(upgraded_code))
+        .account_code_upgrade(code_upgrade)
+        .registered_code(new_code.mast())
         .build()?
         .execute_provable()
         .await?;
     let executed_tx = provable_tx.executed_transaction();
 
-    assert_eq!(executed_tx.final_account().code_commitment(), expected_code.commitment());
-    assert_eq!(
-        executed_tx.account_patch().code().as_code(),
-        is_upgrade.then_some(&expected_code)
-    );
+    assert_eq!(executed_tx.final_account().code_commitment(), new_code.commitment());
+    let patch_code = executed_tx.account_patch().code().as_code();
+    assert_eq!(patch_code.is_some(), is_upgrade);
+    if let Some(patch_code) = patch_code {
+        assert_eq!(patch_code.procedures(), new_code.procedures());
+    }
 
     let mut expected_account = account;
     expected_account.apply_patch(executed_tx.account_patch())?;
@@ -1389,22 +1489,36 @@ async fn test_account_upgrade_replaces_code(#[case] is_upgrade: bool) -> anyhow:
 /// requires the delta commitments of the kernel and the host to agree on the code section.
 #[tokio::test]
 async fn test_account_upgrade_with_signature_auth() -> anyhow::Result<()> {
+    // the upgrade adds the procedures of the add component to the code of the account
+    let code_upgrade = AccountCodeUpgrade::new(
+        BTreeSet::new(),
+        mock_code_upgrade()?.added_procedures().clone(),
+        None,
+    )?;
+
     let mut builder = MockChain::builder();
     let account = builder
         .add_existing_mock_account(Auth::BasicAuth { auth_scheme: AuthScheme::Falcon512Eidos })?;
+    builder.add_registered_code(upgraded_mock_account_code()?.mast());
     let mock_chain = builder.build()?;
 
-    let upgraded_code = upgraded_mock_account_code()?;
     let executed_tx = mock_chain
         .build_transaction(account.id())
-        .tx_script(upgrade_tx_script([(upgraded_code.commitment(), Word::empty())])?)
-        .account_code_upgrade(AccountCodeUpgrade::new(upgraded_code.clone()))
+        .tx_script(upgrade_tx_script([(code_upgrade.commitment(), Word::empty())])?)
+        .account_code_upgrade(code_upgrade.clone())
         .build()?
         .execute()
         .await?;
 
-    assert_eq!(executed_tx.final_account().code_commitment(), upgraded_code.commitment());
-    assert_eq!(executed_tx.account_patch().code().as_code(), Some(&upgraded_code));
+    let patch_code =
+        executed_tx.account_patch().code().as_code().context("code is not upgraded")?;
+    assert_eq!(executed_tx.final_account().code_commitment(), patch_code.commitment());
+    assert!(
+        code_upgrade
+            .added_procedures()
+            .iter()
+            .all(|procedure| patch_code.procedures().contains(procedure))
+    );
 
     Ok(())
 }
@@ -1412,12 +1526,12 @@ async fn test_account_upgrade_with_signature_auth() -> anyhow::Result<()> {
 /// Tests that the kernel rejects upgrades that are invalid on their own.
 #[rstest::rstest]
 #[case::second_code_upgrade(
-    vec![(upgraded_mock_account_code()?.commitment(), Word::empty()); 2],
+    vec![(mock_code_upgrade()?.commitment(), Word::empty()); 2],
     ERR_ACCOUNT_UPGRADE_ALREADY_PENDING,
 )]
 #[case::storage_upgrade_after_code_upgrade(
     vec![
-        (upgraded_mock_account_code()?.commitment(), Word::empty()),
+        (mock_code_upgrade()?.commitment(), Word::empty()),
         (Word::empty(), Word::from([1, 2, 3, 4u32])),
     ],
     ERR_ACCOUNT_UPGRADE_ALREADY_PENDING,
@@ -1429,7 +1543,8 @@ async fn test_account_upgrade_rejects_invalid_initialization(
 ) -> anyhow::Result<()> {
     let result = TestTransactionBuilder::new(existing_mock_account())
         .tx_script(upgrade_tx_script(upgrades)?)
-        .account_code_upgrade(AccountCodeUpgrade::new(upgraded_mock_account_code()?))
+        .account_code_upgrade(mock_code_upgrade()?)
+        .registered_code(upgraded_mock_account_code()?.mast())
         .build()?
         .execute()
         .await;
@@ -1441,7 +1556,7 @@ async fn test_account_upgrade_rejects_invalid_initialization(
 
 /// Tests that the kernel rejects an upgrade while a storage upgrade is pending.
 #[rstest::rstest]
-#[case::code_upgrade_after_storage_upgrade((upgraded_mock_account_code()?.commitment(), Word::empty()))]
+#[case::code_upgrade_after_storage_upgrade((mock_code_upgrade()?.commitment(), Word::empty()))]
 #[case::second_storage_upgrade((Word::empty(), Word::from([1, 2, 3, 4u32])))]
 #[tokio::test]
 async fn test_account_upgrade_rejects_upgrade_after_storage_upgrade(
@@ -1472,13 +1587,15 @@ async fn test_account_upgrade_rejects_upgrade_after_storage_upgrade(
 #[tokio::test]
 async fn test_account_upgrade_noop_keeps_pending_upgrade() -> anyhow::Result<()> {
     let upgraded_code = upgraded_mock_account_code()?;
+    let code_upgrade = mock_code_upgrade()?;
 
     let executed_tx = TestTransactionBuilder::new(existing_mock_account())
         .tx_script(upgrade_tx_script([
-            (upgraded_code.commitment(), Word::empty()),
+            (code_upgrade.commitment(), Word::empty()),
             (Word::empty(), Word::empty()),
         ])?)
-        .account_code_upgrade(AccountCodeUpgrade::new(upgraded_code.clone()))
+        .account_code_upgrade(code_upgrade)
+        .registered_code(upgraded_code.mast())
         .build()?
         .execute()
         .await?;
@@ -1635,7 +1752,7 @@ async fn execute_storage_upgrade_tx(
             dropw dropw dropw dropw
 
             push.{storage_upgrade_commitment} padw
-            # => [NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
+            # => [CODE_UPGRADE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
 
             call.mock_account::upgrade
             dropw dropw
@@ -1842,12 +1959,14 @@ async fn test_account_upgrade_storage_upgrade_changes_state() -> anyhow::Result<
 #[tokio::test]
 async fn test_account_upgrade_replaces_code_and_creates_storage_slots() -> anyhow::Result<()> {
     let upgraded_code = upgraded_mock_account_code()?;
+    let code_upgrade = mock_code_upgrade()?;
     let created_slots = created_storage_slots()?;
     let (storage_upgrade_commitment, advice_entries) = storage_upgrade_advice(&created_slots);
 
     let mut tx_builder = TestTransactionBuilder::new(existing_mock_account())
-        .tx_script(upgrade_tx_script([(upgraded_code.commitment(), storage_upgrade_commitment)])?)
-        .account_code_upgrade(AccountCodeUpgrade::new(upgraded_code.clone()))
+        .tx_script(upgrade_tx_script([(code_upgrade.commitment(), storage_upgrade_commitment)])?)
+        .account_code_upgrade(code_upgrade)
+        .registered_code(upgraded_code.mast())
         .account_storage_upgrade(AccountStorageUpgrade::new(
             created_slots.iter().map(|slot| slot.name().clone()),
         ));
@@ -1876,10 +1995,11 @@ async fn test_account_upgrade_replaces_code_and_creates_storage_slots() -> anyho
 #[tokio::test]
 async fn test_account_get_upgrade_commitments(#[case] upgrades_code: bool) -> anyhow::Result<()> {
     let upgraded_code = upgraded_mock_account_code()?;
-    let new_code_commitment = if upgrades_code {
-        upgraded_code.commitment()
+    let code_upgrade = mock_code_upgrade()?;
+    let (code_upgrade_commitment, new_code_commitment) = if upgrades_code {
+        (code_upgrade.commitment(), upgraded_code.commitment())
     } else {
-        Word::empty()
+        (Word::empty(), Word::empty())
     };
     let created_slots = created_storage_slots()?;
     let (storage_upgrade_commitment, advice_entries) = storage_upgrade_advice(&created_slots);
@@ -1891,7 +2011,7 @@ async fn test_account_get_upgrade_commitments(#[case] upgrades_code: bool) -> an
         @transaction_script
         pub proc main
             push.{storage_upgrade_commitment}
-            push.{new_code_commitment}
+            push.{code_upgrade_commitment}
             call.mock_account::upgrade
             dropw dropw
 
@@ -1908,7 +2028,8 @@ async fn test_account_get_upgrade_commitments(#[case] upgrades_code: bool) -> an
 
     let mut tx_builder = TestTransactionBuilder::new(existing_mock_account())
         .tx_script(CodeBuilder::with_mock_packages().compile_tx_script(tx_script)?)
-        .account_code_upgrade(AccountCodeUpgrade::new(upgraded_code))
+        .account_code_upgrade(code_upgrade)
+        .registered_code(upgraded_code.mast())
         .account_storage_upgrade(AccountStorageUpgrade::new(
             created_slots.iter().map(|slot| slot.name().clone()),
         ));
@@ -2150,10 +2271,7 @@ async fn test_account_upgrade_rejects_new_account() -> anyhow::Result<()> {
 
     let result = mock_chain
         .build_transaction(account)
-        .tx_script(upgrade_tx_script([(
-            upgraded_mock_account_code()?.commitment(),
-            Word::empty(),
-        )])?)
+        .tx_script(upgrade_tx_script([(mock_code_upgrade()?.commitment(), Word::empty())])?)
         .build()?
         .execute()
         .await;
@@ -2167,8 +2285,8 @@ async fn test_account_upgrade_rejects_new_account() -> anyhow::Result<()> {
 /// known before the epilogue for the creation of the code patch.
 #[tokio::test]
 async fn test_account_upgrade_rejects_upgrade_in_auth_procedure() -> anyhow::Result<()> {
-    // The new code commitment is passed as the auth args, since the new code contains this
-    // component and so the component code cannot contain the commitment.
+    // The code upgrade commitment is passed as the auth args, so that the auth component does not
+    // depend on it.
     let auth_source = "
         use miden::protocol::native_account
 
@@ -2191,9 +2309,9 @@ async fn test_account_upgrade_rejects_upgrade_in_auth_procedure() -> anyhow::Res
         .with_component(MockAccountComponent::with_empty_slots())
         .build_existing()?;
 
-    let upgraded_code_commitment = Word::from([1, 2, 3, 4u32]);
+    let code_upgrade_commitment = Word::from([1, 2, 3, 4u32]);
     let result = TestTransactionBuilder::new(account.clone())
-        .auth_args(upgraded_code_commitment)
+        .auth_args(code_upgrade_commitment)
         .build()?
         .execute()
         .await;
@@ -2203,155 +2321,159 @@ async fn test_account_upgrade_rejects_upgrade_in_auth_procedure() -> anyhow::Res
     Ok(())
 }
 
-/// Tests that the host rejects an upgrade to code that the advice map does not provide.
-#[tokio::test]
-async fn test_account_upgrade_rejects_missing_code() -> anyhow::Result<()> {
-    let upgraded_code = upgraded_mock_account_code()?;
-
-    let result = TestTransactionBuilder::new(existing_mock_account())
-        .tx_script(upgrade_tx_script([(upgraded_code.commitment(), Word::empty())])?)
-        .build()?
-        .execute()
-        .await;
-
-    assert_transaction_executor_error!(
-        result,
-        matches ProcessorError::Event { source: ref event_err, .. }
-            if matches!(
-                event_err.downcast_ref::<TransactionKernelError>(),
-                Some(TransactionKernelError::AccountCodeUpgradeMissing(new_code_commitment))
-                    if *new_code_commitment == upgraded_code.commitment()
-            )
-    );
-
-    Ok(())
-}
-
-/// Tests that the host rejects an upgrade whose advice map entry does not encode valid code.
-#[tokio::test]
-async fn test_account_upgrade_rejects_invalid_code() -> anyhow::Result<()> {
-    let upgraded_code = upgraded_mock_account_code()?;
-
-    let result = TestTransactionBuilder::new(existing_mock_account())
-        .tx_script(upgrade_tx_script([(upgraded_code.commitment(), Word::empty())])?)
-        .add_advice_map_entry(
-            AccountCodeUpgrade::advice_map_key(upgraded_code.commitment()),
-            vec![Felt::ONE],
-        )
-        .build()?
-        .execute()
-        .await;
-
-    assert_transaction_executor_error!(
-        result,
-        matches ProcessorError::Event { source: ref event_err, .. }
-            if matches!(
-                event_err.downcast_ref::<TransactionKernelError>(),
-                Some(TransactionKernelError::AccountCodeUpgradeInvalid { new_code_commitment, .. })
-                    if *new_code_commitment == upgraded_code.commitment()
-            )
-    );
-
-    Ok(())
-}
-
-/// Tests that the host rejects an upgrade whose advice map entry provides code with a different
-/// commitment.
-#[tokio::test]
-async fn test_account_upgrade_rejects_code_not_matching_commitment() -> anyhow::Result<()> {
-    let upgraded_code = upgraded_mock_account_code()?;
-    let provided_code = AccountCode::mock();
-    assert_ne!(upgraded_code.commitment(), provided_code.commitment());
-
-    let (_, provided_code_data) =
-        AccountCodeUpgrade::new(provided_code.clone()).to_advice_map_entry();
-    let result = TestTransactionBuilder::new(existing_mock_account())
-        .tx_script(upgrade_tx_script([(upgraded_code.commitment(), Word::empty())])?)
-        .add_advice_map_entry(
-            AccountCodeUpgrade::advice_map_key(upgraded_code.commitment()),
-            provided_code_data,
-        )
-        .build()?
-        .execute()
-        .await;
-
-    assert_transaction_executor_error!(
-        result,
-        matches ProcessorError::Event { source: ref event_err, .. }
-            if matches!(
-                event_err.downcast_ref::<TransactionKernelError>(),
-                Some(TransactionKernelError::AccountCodeUpgradeCommitmentMismatch {
-                    expected,
-                    actual,
-                }) if *expected == upgraded_code.commitment()
-                    && *actual == provided_code.commitment()
-            )
-    );
-
-    Ok(())
-}
-
-/// Tests that the upgrade rejects procedures that do not match the new code commitment, so that a
-/// malicious host cannot swap the code the transaction commits to.
-#[tokio::test]
-async fn test_account_upgrade_rejects_procedures_not_matching_commitment() -> anyhow::Result<()> {
-    let upgraded_code = upgraded_mock_account_code()?;
-
-    // Without lazy loading, the host does not provide the procedures of the new code, so the kernel
-    // loads the mismatching procedures from the advice map.
-    let mock_tx = TestTransactionBuilder::new(existing_mock_account())
-        .add_advice_map_entry(upgraded_code.commitment(), AccountCode::mock().to_elements())
-        .build()?;
-
-    let result = mock_tx
-        .execute_code_without_lazy_loading(&upgrade_program(upgraded_code.commitment()))
-        .await;
-
-    assert_execution_error!(result, ERR_ACCOUNT_CODE_COMMITMENT_MISMATCH);
-
-    Ok(())
-}
-
-/// Tests that the upgrade rejects procedures that match the new code commitment but are not valid
-/// account procedures, which only a malicious host could provide.
+/// Tests that the host rejects an upgrade that the advice map does not provide or that does not
+/// decode.
 #[rstest::rstest]
-#[case::not_enough_procedures(sorted_procedure_roots(1), ERR_ACCOUNT_NOT_ENOUGH_PROCEDURES)]
+#[case::missing_upgrade(None, |err: &TransactionKernelError| {
+    matches!(err, TransactionKernelError::AccountCodeUpgradeMissing(_))
+})]
+#[case::invalid_upgrade(Some(vec![Felt::ONE]), |err: &TransactionKernelError| {
+    matches!(err, TransactionKernelError::AccountCodeUpgradeInvalid { .. })
+})]
+#[tokio::test]
+async fn test_account_upgrade_host_rejects_invalid_upgrade(
+    #[case] upgrade_data: Option<Vec<Felt>>,
+    #[case] is_expected_error: fn(&TransactionKernelError) -> bool,
+) -> anyhow::Result<()> {
+    let code_upgrade_commitment = mock_code_upgrade()?.commitment();
+
+    let mut builder = TestTransactionBuilder::new(existing_mock_account())
+        .tx_script(upgrade_tx_script([(code_upgrade_commitment, Word::empty())])?);
+    if let Some(upgrade_data) = upgrade_data {
+        builder = builder.add_advice_map_entry(code_upgrade_commitment, upgrade_data);
+    }
+    let result = builder.build()?.execute().await;
+
+    assert_transaction_executor_error!(
+        result,
+        matches ProcessorError::Event { source: ref event_err, .. }
+            if event_err.downcast_ref::<TransactionKernelError>().is_some_and(is_expected_error)
+    );
+
+    Ok(())
+}
+
+/// Returns the procedures of the existing mock account that follow its authentication procedure.
+fn mock_account_procedures() -> Vec<AccountProcedureRoot> {
+    existing_mock_account().code().procedures()[1..].to_vec()
+}
+
+/// Returns the code upgrade commitment and the advice map value from which the kernel loads the
+/// procedure roots of an upgrade.
+///
+/// Unlike [`AccountCodeUpgrade`], this does not validate the procedure roots, so that the kernel
+/// validates them.
+fn upgrade_procedure_roots(
+    removed_procedures: &[AccountProcedureRoot],
+    added_procedures: &[AccountProcedureRoot],
+    new_auth_procedure: Option<AccountProcedureRoot>,
+) -> (Word, Vec<Felt>) {
+    let new_auth_procedure = new_auth_procedure.map_or(Word::empty(), Word::from);
+
+    let mut commitment_elements: Vec<Felt> = Vec::new();
+    let mut data = vec![
+        Felt::from(removed_procedures.len() as u32),
+        Felt::from(added_procedures.len() as u32),
+        Felt::ZERO,
+        Felt::ZERO,
+    ];
+    data.extend(new_auth_procedure.as_elements());
+    for procedures in [removed_procedures, added_procedures] {
+        let elements: Vec<Felt> =
+            procedures.iter().flat_map(AccountProcedureRoot::as_elements).copied().collect();
+        commitment_elements.extend(Hasher::hash_elements(&elements).as_elements());
+        data.extend(elements);
+    }
+    commitment_elements.extend(new_auth_procedure.as_elements());
+
+    let commitment = Hasher::hash_elements_in_domain(
+        &commitment_elements,
+        ACCOUNT_CODE_UPGRADE_COMMITMENT_DOMAIN,
+    );
+
+    (commitment, data)
+}
+
+/// Tests that the upgrade rejects procedure roots that do not match the code upgrade commitment,
+/// so that a malicious host cannot swap the upgrade the transaction commits to, and procedure roots
+/// that match it but are invalid or cannot be applied to the code of the account, which only a
+/// malicious host could provide.
+#[rstest::rstest]
+#[case::procedures_not_matching_commitment(
+    (
+        mock_code_upgrade()?.commitment(),
+        upgrade_procedure_roots(&[], &sorted_procedure_roots(1), None).1,
+    ),
+    ERR_ACCOUNT_UPGRADE_COMMITMENT_MISMATCH,
+)]
+#[case::non_zero_header_padding(
+    {
+        let (code_upgrade_commitment, mut procedure_roots_data) =
+            upgrade_procedure_roots(&[], &[], None);
+        procedure_roots_data[2] = Felt::ONE;
+        (code_upgrade_commitment, procedure_roots_data)
+    },
+    ERR_ACCOUNT_UPGRADE_HEADER_PADDING_NOT_ZERO,
+)]
+#[case::too_many_removed_procedures(
+    upgrade_procedure_roots(&sorted_procedure_roots(256), &[], None),
+    ERR_ACCOUNT_UPGRADE_TOO_MANY_PROCEDURE_ROOTS,
+)]
+#[case::too_many_added_procedures(
+    upgrade_procedure_roots(&[], &sorted_procedure_roots(256), None),
+    ERR_ACCOUNT_UPGRADE_TOO_MANY_PROCEDURE_ROOTS,
+)]
 #[case::unsorted_procedures(
     {
-        let mut procedure_roots = sorted_procedure_roots(4);
-        procedure_roots.swap(1, 2);
-        procedure_roots
+        let mut procedures = sorted_procedure_roots(3);
+        procedures.swap(1, 2);
+        upgrade_procedure_roots(&[], &procedures, None)
     },
-    ERR_ACCOUNT_PROCEDURES_MUST_BE_SORTED_AND_UNIQUE,
+    ERR_MEM_WORDS_NOT_STRICTLY_SORTED,
 )]
-#[case::duplicated_auth_procedure(
-    {
-        let mut procedure_roots = sorted_procedure_roots(4);
-        procedure_roots[3] = procedure_roots[0];
-        procedure_roots
-    },
+#[case::removed_procedure_not_in_code(
+    upgrade_procedure_roots(&sorted_procedure_roots(1), &[], None),
+    ERR_ACCOUNT_UPGRADE_REMOVED_PROC_NOT_IN_CODE,
+)]
+#[case::added_procedure_already_in_code(
+    upgrade_procedure_roots(&[], &mock_account_procedures()[..1], None),
+    ERR_ACCOUNT_UPGRADE_ADDED_PROC_ALREADY_IN_CODE,
+)]
+#[case::procedure_removed_and_added(
+    upgrade_procedure_roots(&mock_account_procedures()[..1], &mock_account_procedures()[..1], None),
+    ERR_ACCOUNT_UPGRADE_ADDED_PROC_ALREADY_IN_CODE,
+)]
+#[case::not_enough_procedures(
+    upgrade_procedure_roots(&mock_account_procedures(), &[], None),
+    ERR_ACCOUNT_NOT_ENOUGH_PROCEDURES,
+)]
+#[case::too_many_procedures(
+    upgrade_procedure_roots(
+        &[],
+        &sorted_procedure_roots(AccountCode::MAX_NUM_PROCEDURES - mock_account_procedures().len()),
+        None,
+    ),
+    ERR_ACCOUNT_TOO_MANY_PROCEDURES,
+)]
+#[case::new_auth_procedure_in_code(
+    upgrade_procedure_roots(&[], &[], Some(mock_account_procedures()[0])),
     ERR_ACCOUNT_AUTH_PROCEDURE_MUST_NOT_BE_DUPLICATED,
 )]
 #[tokio::test]
 async fn test_account_upgrade_rejects_invalid_procedures(
-    #[case] procedure_roots: Vec<AccountProcedureRoot>,
+    #[case] procedure_roots: (Word, Vec<Felt>),
     #[case] expected_error: MasmError,
 ) -> anyhow::Result<()> {
-    let procedure_elements: Vec<Felt> = procedure_roots
-        .iter()
-        .flat_map(AccountProcedureRoot::as_elements)
-        .copied()
-        .collect();
-    let new_code_commitment = Hasher::hash_elements(&procedure_elements);
+    let (code_upgrade_commitment, procedure_roots_data) = procedure_roots;
 
-    // Without lazy loading, the host does not provide the procedures of the new code, so the kernel
-    // loads the invalid procedures from the advice map.
+    // Without lazy loading, the host does not handle the upgrade event, so it cannot reject the
+    // procedure roots, and the kernel loads the invalid procedure roots from the advice map.
     let mock_tx = TestTransactionBuilder::new(existing_mock_account())
-        .add_advice_map_entry(new_code_commitment, procedure_elements)
+        .add_advice_map_entry(code_upgrade_commitment, procedure_roots_data)
         .build()?;
 
     let result = mock_tx
-        .execute_code_without_lazy_loading(&upgrade_program(new_code_commitment))
+        .execute_code_without_lazy_loading(&upgrade_program(code_upgrade_commitment))
         .await;
 
     assert_execution_error!(result, expected_error);
@@ -2359,14 +2481,68 @@ async fn test_account_upgrade_rejects_invalid_procedures(
     Ok(())
 }
 
+/// Tests the upgrade at the worst-case merge size: an account with the maximum number of procedures
+/// adds the maximum number of procedure roots. If it removes all procedures that follow the
+/// authentication procedure, the upgrade is valid. Otherwise, the merge writes the maximum number
+/// of procedures before the upgrade is rejected.
+#[rstest::rstest]
+#[case::remove_all(true, None)]
+#[case::remove_none(false, Some(ERR_ACCOUNT_TOO_MANY_PROCEDURES))]
+#[tokio::test]
+async fn test_account_upgrade_at_max_merge_size(
+    #[case] removes_all: bool,
+    #[case] expected_error: Option<MasmError>,
+) -> anyhow::Result<()> {
+    let num_mock_procedures =
+        AccountCodeUpgrade::MAX_NUM_PROCEDURE_ROOTS - mock_account_procedures().len();
+    let account = AccountBuilder::new([7; 32])
+        .with_components(mock_account_components(
+            IncrNonceAuthComponent,
+            [MockProceduresComponent::new(num_mock_procedures).into()],
+        ))
+        .build_existing()?;
+    assert_eq!(account.code().num_procedures(), AccountCode::MAX_NUM_PROCEDURES);
+
+    let procedures = account.code().procedures();
+    let removed_procedures = if removes_all { &procedures[1..] } else { &[] };
+    let added_procedures = sorted_procedure_roots(AccountCodeUpgrade::MAX_NUM_PROCEDURE_ROOTS);
+    let (code_upgrade_commitment, procedure_roots_data) =
+        upgrade_procedure_roots(removed_procedures, &added_procedures, None);
+
+    let result = TestTransactionBuilder::new(account.clone())
+        .add_advice_map_entry(code_upgrade_commitment, procedure_roots_data)
+        .build()?
+        .execute_code_without_lazy_loading(&upgrade_program(code_upgrade_commitment))
+        .await;
+
+    match expected_error {
+        Some(expected_error) => assert_execution_error!(result, expected_error),
+        None => {
+            let upgraded_procedures: Vec<Felt> = procedures[..1]
+                .iter()
+                .chain(&added_procedures)
+                .flat_map(AccountProcedureRoot::as_elements)
+                .copied()
+                .collect();
+            assert_eq!(
+                result?.get_kernel_mem_word(CODE_UPGRADE_COMMITMENT_PTR),
+                Hasher::hash_elements(&upgraded_procedures),
+            );
+        },
+    }
+
+    Ok(())
+}
+
 /// Tests that a code upgrade without a nonce increment is rejected.
 #[tokio::test]
 async fn test_account_upgrade_requires_nonce_increment() -> anyhow::Result<()> {
-    let upgraded_code = upgraded_mock_account_code()?;
+    let code_upgrade = mock_code_upgrade()?;
 
     let result = TestTransactionBuilder::with_noop_auth_account()
-        .tx_script(upgrade_tx_script([(upgraded_code.commitment(), Word::empty())])?)
-        .account_code_upgrade(AccountCodeUpgrade::new(upgraded_code))
+        .tx_script(upgrade_tx_script([(code_upgrade.commitment(), Word::empty())])?)
+        .account_code_upgrade(code_upgrade)
+        .registered_code(upgraded_mock_account_code()?.mast())
         .build()?
         .execute()
         .await;
@@ -2397,7 +2573,7 @@ async fn test_native_account_upgrade_from_tx_script_is_rejected() -> anyhow::Res
         pub proc main
             push.{storage_upgrade_commitment}
             push.{code_upgrade_commitment}
-            # => [NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
+            # => [CODE_UPGRADE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT]
 
             exec.native_account::upgrade
         end

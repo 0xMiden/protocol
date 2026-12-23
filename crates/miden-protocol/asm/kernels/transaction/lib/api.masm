@@ -263,13 +263,20 @@ end
 #! Initializes an upgrade of the native account's code and storage, which the epilogue applies
 #! after the authentication procedure.
 #!
-#! A NEW_CODE_COMMITMENT that is empty or equal to the current code commitment upgrades no code, and
-#! an empty STORAGE_UPGRADE_COMMITMENT upgrades no storage. A call that upgrades neither is a no-op.
+#! The upgrade removes procedures from and adds procedures to the procedures following the
+#! authentication procedure, and optionally replaces the authentication procedure. See
+#! `account::upgrade` for details.
+#!
+#! An empty CODE_UPGRADE_COMMITMENT upgrades no code, and neither does an upgrade that results in
+#! the current code. An empty STORAGE_UPGRADE_COMMITMENT upgrades no storage. A call with two empty
+#! commitments is a no-op.
 #!
 #! Inputs:
-#!   Operand stack: [NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8)]
+#!   Operand stack: [CODE_UPGRADE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8)]
 #!   Advice map: {
-#!     NEW_CODE_COMMITMENT: [[ACCOUNT_PROCEDURE_DATA]],
+#!     CODE_UPGRADE_COMMITMENT: [
+#!       num_removed_roots, num_added_roots, 0, 0, NEW_AUTH_ROOT, [REMOVED_ROOT*], [ADDED_ROOT*]
+#!     ],
 #!     STORAGE_UPGRADE_COMMITMENT: [CREATED_SLOTS_COMMITMENT, REMOVED_SLOTS_COMMITMENT],
 #!     CREATED_SLOTS_COMMITMENT: [[CREATED_SLOT*]],
 #!     CREATED_MAP_ROOT_0: [MAP_ENTRIES_0],
@@ -280,9 +287,14 @@ end
 #!   Operand stack: [pad(16)]
 #!
 #! Where:
-#! - NEW_CODE_COMMITMENT is the commitment to the new account code.
+#! - CODE_UPGRADE_COMMITMENT is the commitment to the code upgrade.
 #! - STORAGE_UPGRADE_COMMITMENT is the commitment to the storage upgrade.
-#! - ACCOUNT_PROCEDURE_DATA are the roots of the procedures of the new account code.
+#! - num_removed_roots and num_added_roots are the number of roots in the respective list, and the
+#!   two zeros pad them to a word.
+#! - REMOVED_ROOT are the roots of the procedures the upgrade removes, sorted in ascending order.
+#! - ADDED_ROOT are the roots of the procedures the upgrade adds, sorted in ascending order.
+#! - NEW_AUTH_ROOT is the root of the new authentication procedure, or the empty word if the
+#!   upgrade keeps the current one.
 #! - CREATED_SLOTS_COMMITMENT, REMOVED_SLOTS_COMMITMENT and CREATED_SLOT are described in
 #!   account::upgrade_storage.
 #! - CREATED_MAP_ROOT_i and MAP_ENTRIES_i are the root and entries of the i-th created map slot.
@@ -293,23 +305,24 @@ end
 #! - the current active account is not the native account of the transaction.
 #! - the native account is new.
 #! - the epilogue executes the authentication procedure.
-#! - the call is not a no-op and an upgrade is already pending.
-#! - the new code is not valid account code.
+#! - either commitment is not empty and a code or storage upgrade is already pending.
+#! - the procedure roots do not match CODE_UPGRADE_COMMITMENT.
+#! - the upgrade cannot be applied to the current code or results in invalid account code.
 #! - the storage upgrade is not valid.
 #!
 #! Invocation: dynexec
-pub proc account_upgrade(new_code_commitment: Commitment, storage_upgrade_commitment: Commitment, padding: [felt; 8]) -> [felt; 16]
+pub proc account_upgrade(code_upgrade_commitment: Commitment, storage_upgrade_commitment: Commitment, padding: [felt; 8]) -> [felt; 16]
     # check that this procedure was executed against the native account
     exec.memory::assert_native_account
-    # => [NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8)]
+    # => [CODE_UPGRADE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8)]
 
     # check that this procedure was not invoked by an asset callback
     exec.memory::assert_not_in_asset_callback
-    # => [NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8)]
+    # => [CODE_UPGRADE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8)]
 
     # authenticate that the procedure invocation originates from the account context
     exec.authenticate_account_origin
-    # => [NEW_CODE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8)]
+    # => [CODE_UPGRADE_COMMITMENT, STORAGE_UPGRADE_COMMITMENT, pad(8)]
 
     exec.account::upgrade
     # => [pad(16)]

@@ -328,7 +328,8 @@ impl<'chain> MockTransactionBuilder<'chain> {
     }
 
     /// Adds code that the data store of the mock transaction provides as code to register (see
-    /// [`DataStore::get_code_to_register`](miden_tx::DataStore::get_code_to_register)).
+    /// [`DataStore::get_code_to_register`](miden_tx::DataStore::get_code_to_register)) and for
+    /// execution (see [`DataStore::get_mast_forest`](miden_tx::DataStore::get_mast_forest)).
     pub fn register_code(mut self, mast_forest: Arc<MastForest>) -> Self {
         self.code_to_register.push(mast_forest);
         self
@@ -402,6 +403,9 @@ impl<'chain> MockTransactionBuilder<'chain> {
         mast_store.load_account_code(tx_inputs.account().code());
         for (account, _) in self.foreign_account_inputs.values() {
             mast_store.load_account_code(account.code());
+        }
+        for mast_forest in &self.code_to_register {
+            mast_store.insert(Arc::clone(mast_forest));
         }
 
         let source_manager =

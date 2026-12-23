@@ -228,21 +228,21 @@ proc execute_auth_procedure()
     exec.memory::get_auth_args
     # => [AUTH_ARGS, pad(12)]
 
-    # auth procedure is at index 0 within the account procedures section.
-    push.0 exec.memory::get_account_procedure_ptr
-    # => [auth_procedure_ptr, AUTH_ARGS, pad(12)]
-
-    padw dup.4 mem_loadw_le
-    # => [AUTH_PROC_ROOT, auth_procedure_ptr, AUTH_ARGS, pad(12)]
+    exec.memory::get_account_auth_proc_root
+    # => [AUTH_PROC_ROOT, AUTH_ARGS, pad(12)]
 
     # if auth procedure was called already, it must have been called by a user, which is disallowed
     exec.account::was_procedure_called
     assertz.err=ERR_EPILOGUE_AUTH_PROCEDURE_CALLED_FROM_WRONG_CONTEXT
-    # => [auth_procedure_ptr, AUTH_ARGS, pad(12)]
+    # => [AUTH_ARGS, pad(12)]
 
     # mark that the epilogue is now executing the auth procedure, so the call authenticator skips
     # tracking the procedure calls it makes (which would otherwise pollute the `was_called` flags)
     push.1 exec.memory::set_epilogue_auth_in_progress_flag
+    # => [AUTH_ARGS, pad(12)]
+
+    # auth procedure is at index 0 within the account procedures section.
+    push.0 exec.memory::get_account_procedure_ptr
     # => [auth_procedure_ptr, AUTH_ARGS, pad(12)]
 
     # execute the auth procedure

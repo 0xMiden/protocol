@@ -17,6 +17,7 @@ use miden_processor::{
 use miden_protocol::Word;
 use miden_protocol::account::auth::{BoundSignature, PublicKeyCommitment, SignatureKey};
 use miden_protocol::account::{
+    AccountCodeUpgrade,
     AccountId,
     AccountPatch,
     PartialAccount,
@@ -236,6 +237,42 @@ where
         self.lazy_loaded_data.signatures.push(signature);
 
         Ok(vec![AdviceMutation::extend_advice_stack_with(encoded_signature)])
+    }
+
+    /// Handles the initialization of a code upgrade by the kernel.
+    ///
+    /// The kernel asserts that the code patch creates or the code tree contains the procedures
+    /// that an upgrade of a public account adds. For a private account, the host instead rejects
+    /// an upgrade if the data store cannot resolve the code of an added procedure or of the new
+    /// authentication procedure that the current code does not contain, since the account could
+    /// not execute it.
+    async fn on_account_before_code_upgrade(
+        &mut self,
+        code_upgrade: AccountCodeUpgrade,
+    ) -> Result<Vec<AdviceMutation>, TransactionKernelError> {
+        if !self.base_host.native_account_id().is_public() {
+            // the upgraded code takes the code of these procedures from the current code if it
+            // contains it, see `AccountCode::apply_upgrade`
+            let mast = self.base_host.account_update_tracker().code().mast();
+            let procedures_without_code = code_upgrade.new_procedures().filter(|procedure_root| {
+                mast.find_procedure_root(procedure_root.as_word())
+                    .is_none_or(|node_id| mast[node_id].is_external())
+            });
+
+            for procedure_root in procedures_without_code {
+                self.base_host
+                    .store()
+                    .get_mast_forest(ProcedureRoot::from_raw(procedure_root.into()))
+                    .await
+                    .map_err(|source| TransactionKernelError::GetUpgradeProcedureCode {
+                        procedure_root,
+                        source,
+                    })?
+                    .ok_or(TransactionKernelError::UpgradeProcedureCodeMissing(procedure_root))?;
+            }
+        }
+
+        self.base_host.on_account_before_code_upgrade(code_upgrade)
     }
 
     /// Handles the load of the code patch by the kernel.
@@ -680,11 +717,8 @@ where
                     self.base_host.on_account_push_procedure_index(code_commitment, procedure_root)
                 },
 
-                TransactionEvent::AccountBeforeCodeUpgrade {
-                    new_code_commitment,
-                    code_upgrade,
-                } => {
-                    self.base_host.on_account_before_code_upgrade(new_code_commitment, code_upgrade)
+                TransactionEvent::AccountBeforeCodeUpgrade { code_upgrade } => {
+                    self.on_account_before_code_upgrade(code_upgrade).await
                 },
 
                 TransactionEvent::AccountAfterStorageUpgrade { created_slots } => {

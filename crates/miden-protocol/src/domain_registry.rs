@@ -27,7 +27,7 @@ miden_crypto::eidos_domain_registry! {
     ///
     /// Patch and delta commitments delegate versioning to their payload schemas. Non-empty
     /// payloads start with the layout version as one Felt; empty objects use an empty payload.
-    /// The upgrade advice keys use numbered hash constructions over a code commitment or a slot ID.
+    /// The slot name advice key uses a numbered hash construction over a slot ID.
     ///
     /// The domain tags used in MASM must match these assignments.
     pub registry ProtocolDomainRegistry {
@@ -50,13 +50,6 @@ miden_crypto::eidos_domain_registry! {
                 schema: "param0 = Felt count; param1 = param2 = 0; \
                     first Felt = layout version for non-empty deltas; \
                     empty deltas = empty sequence; zero-pad partial or empty block",
-            }
-            pub ACCOUNT_CODE_UPGRADE_ADVICE_DOMAIN: AccountCodeUpgradeAdviceDomain {
-                local_id: 2,
-                version: DomainVersion::numbered(1),
-                encoding: FeltSequence,
-                description: "Account code upgrade advice-map keys.",
-                schema: "param0 = 4 Felts; param1 = 0; param2 = 0; zero-pad the final block",
             }
             pub TRANSACTION_LOGS_COMMITMENT_DOMAIN: TransactionLogsCommitmentDomain {
                 local_id: 3,
@@ -108,13 +101,14 @@ miden_crypto::eidos_domain_registry! {
                 schema: "param0 = 8 Felts; param1 = param2 = 0; \
                     created procedures commitment, dependencies commitment",
             }
-            pub ACCOUNT_STORAGE_SLOT_NAME_ADVICE_DOMAIN: AccountStorageSlotNameAdviceDomain {
+            pub ACCOUNT_CODE_UPGRADE_COMMITMENT_DOMAIN: AccountCodeUpgradeCommitmentDomain {
                 local_id: 9,
                 version: DomainVersion::numbered(1),
                 encoding: FeltSequence,
-                description: "Advice-map keys of the slot names of an account storage upgrade.",
-                schema: "param0 = 2 Felts; param1 = 0; param2 = 0; \
-                    slot ID suffix, slot ID prefix; zero-pad the final block",
+                description: "Account code upgrade commitments.",
+                schema: "param0 = 12 Felts; param1 = param2 = 0; \
+                    removed procedures commitment, added procedures commitment, \
+                    new auth procedure root or empty word; zero-pad the final block",
             }
             pub ACCOUNT_STORAGE_UPGRADE_COMMITMENT_DOMAIN: AccountStorageUpgradeCommitmentDomain {
                 local_id: 10,
@@ -123,6 +117,14 @@ miden_crypto::eidos_domain_registry! {
                 description: "Account storage upgrade commitments.",
                 schema: "param0 = 8 Felts; param1 = param2 = 0; \
                     created slots commitment, removed slots commitment",
+            }
+            pub ACCOUNT_STORAGE_SLOT_NAME_ADVICE_DOMAIN: AccountStorageSlotNameAdviceDomain {
+                local_id: 11,
+                version: DomainVersion::numbered(1),
+                encoding: FeltSequence,
+                description: "Advice-map keys of the slot names of an account storage upgrade.",
+                schema: "param0 = 2 Felts; param1 = 0; param2 = 0; \
+                    slot ID suffix, slot ID prefix; zero-pad the final block",
             }
         }
     }
