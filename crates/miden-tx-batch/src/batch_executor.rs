@@ -66,6 +66,9 @@ impl BatchExecutor {
     /// Production callers must use [`BatchExecutor::execute`], which derives every advice input
     /// from the proposed batch itself.
     ///
+    /// Advice-stack values in `advice_inputs` are appended below the derived ones and are never
+    /// read by the kernel, so only advice-map overrides take effect.
+    ///
     /// # Errors
     ///
     /// Same as [`BatchExecutor::execute`].
