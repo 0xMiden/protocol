@@ -1,6 +1,7 @@
 //! Domain construction for decoded blockchain messages.
 use miden_protobuf::unwrap_infallible;
 use miden_protocol::block::code_tree::CodeTreeRoot;
+use miden_protocol::transaction::TransactionLogsCollection;
 
 use crate::decoded::VerificationError;
 use crate::{Verify, VerifyWith, proto};
@@ -183,13 +184,13 @@ impl crate::BuildUnchecked for BlockBody {
         let notes = self.output_note_batches.verify()?;
         let nullifiers = self.created_nullifiers.map(miden_protocol::note::Nullifier::from_raw);
         let transactions = self.transactions.build_unchecked()?;
-        let public_logs = VerifyWith::verify_with(self.public_logs, transactions.as_slice())?;
+        let transaction_logs = TransactionLogsCollection::new(self.transaction_logs.verify()?)?;
         Ok(Self::Output::new(
             updates,
             notes,
             nullifiers,
             transactions,
-            public_logs,
+            transaction_logs,
             self.code_patch.verify()?,
         )?)
     }

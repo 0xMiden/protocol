@@ -2,7 +2,7 @@
   "consume single P2ID note with Falcon signing": {
     "provenance": "producer_measured",
     "prologue": 5829,
-    "total_cycles": 49228,
+    "total_cycles": 49226,
     "notes_processing": 2422,
     "note_execution": [
       {
@@ -12,18 +12,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 40936,
-      "auth_procedure": 34651
+      "total": 40934,
+      "auth_procedure": 34650
     },
     "trace": {
-      "core_rows": 49274,
-      "chiplets_rows": 7025,
-      "eidos_compression_rows": 110528,
+      "core_rows": 49272,
+      "chiplets_rows": 7019,
+      "eidos_compression_rows": 110560,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 4864,
         "bitwise_rows": 87,
-        "memory_rows": 2072,
+        "memory_rows": 2066,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -32,7 +32,7 @@
   "consume single P2ID note with ECDSA signing": {
     "provenance": "producer_measured",
     "prologue": 5829,
-    "total_cycles": 19982,
+    "total_cycles": 19980,
     "notes_processing": 2422,
     "note_execution": [
       {
@@ -42,18 +42,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 11690,
-      "auth_procedure": 5405
+      "total": 11688,
+      "auth_procedure": 5404
     },
     "trace": {
-      "core_rows": 20028,
-      "chiplets_rows": 4552,
-      "eidos_compression_rows": 66688,
+      "core_rows": 20026,
+      "chiplets_rows": 4546,
+      "eidos_compression_rows": 66720,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 3496,
         "bitwise_rows": 111,
-        "memory_rows": 943,
+        "memory_rows": 937,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -62,7 +62,7 @@
   "consume two P2ID notes with Falcon signing": {
     "provenance": "producer_measured",
     "prologue": 6041,
-    "total_cycles": 47402,
+    "total_cycles": 47416,
     "notes_processing": 5022,
     "note_execution": [
       {
@@ -76,18 +76,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 36298,
-      "auth_procedure": 34551
+      "total": 36312,
+      "auth_procedure": 34558
     },
     "trace": {
-      "core_rows": 47448,
-      "chiplets_rows": 6765,
-      "eidos_compression_rows": 88608,
+      "core_rows": 47462,
+      "chiplets_rows": 6763,
+      "eidos_compression_rows": 88640,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 4504,
         "bitwise_rows": 132,
-        "memory_rows": 2127,
+        "memory_rows": 2125,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -96,7 +96,7 @@
   "consume two P2ID notes with ECDSA signing": {
     "provenance": "producer_measured",
     "prologue": 6041,
-    "total_cycles": 18156,
+    "total_cycles": 18170,
     "notes_processing": 5022,
     "note_execution": [
       {
@@ -110,18 +110,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 7052,
-      "auth_procedure": 5305
+      "total": 7066,
+      "auth_procedure": 5312
     },
     "trace": {
-      "core_rows": 18202,
-      "chiplets_rows": 4292,
-      "eidos_compression_rows": 44768,
+      "core_rows": 18216,
+      "chiplets_rows": 4290,
+      "eidos_compression_rows": 44800,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 3136,
         "bitwise_rows": 156,
-        "memory_rows": 998,
+        "memory_rows": 996,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -130,23 +130,23 @@
   "create single P2ID note with Falcon signing": {
     "provenance": "producer_measured",
     "prologue": 2381,
-    "total_cycles": 42901,
+    "total_cycles": 42915,
     "notes_processing": 35,
     "note_execution": [],
     "tx_script_processing": 2050,
     "epilogue": {
-      "total": 38435,
-      "auth_procedure": 35223
+      "total": 38449,
+      "auth_procedure": 35230
     },
     "trace": {
-      "core_rows": 42947,
-      "chiplets_rows": 5612,
-      "eidos_compression_rows": 87616,
+      "core_rows": 42961,
+      "chiplets_rows": 5610,
+      "eidos_compression_rows": 87648,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 3632,
         "bitwise_rows": 81,
-        "memory_rows": 1897,
+        "memory_rows": 1895,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -155,23 +155,23 @@
   "create single P2ID note with ECDSA signing": {
     "provenance": "producer_measured",
     "prologue": 2381,
-    "total_cycles": 13655,
+    "total_cycles": 13669,
     "notes_processing": 35,
     "note_execution": [],
     "tx_script_processing": 2050,
     "epilogue": {
-      "total": 9189,
-      "auth_procedure": 5977
+      "total": 9203,
+      "auth_procedure": 5984
     },
     "trace": {
-      "core_rows": 13701,
-      "chiplets_rows": 3139,
-      "eidos_compression_rows": 43776,
+      "core_rows": 13715,
+      "chiplets_rows": 3137,
+      "eidos_compression_rows": 43808,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 2264,
         "bitwise_rows": 105,
-        "memory_rows": 768,
+        "memory_rows": 766,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -180,7 +180,7 @@
   "consume CLAIM note (L1 to Miden)": {
     "provenance": "producer_measured",
     "prologue": 5440,
-    "total_cycles": 54629,
+    "total_cycles": 54669,
     "notes_processing": 28339,
     "note_execution": [
       {
@@ -190,18 +190,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 20809,
+      "total": 20849,
       "auth_procedure": 14304
     },
     "trace": {
-      "core_rows": 54675,
-      "chiplets_rows": 12381,
-      "eidos_compression_rows": 94272,
+      "core_rows": 54715,
+      "chiplets_rows": 12406,
+      "eidos_compression_rows": 94336,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 7608,
         "bitwise_rows": 355,
-        "memory_rows": 4416,
+        "memory_rows": 4441,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -210,7 +210,7 @@
   "consume CLAIM note (L2 to Miden)": {
     "provenance": "producer_measured",
     "prologue": 5440,
-    "total_cycles": 64183,
+    "total_cycles": 64223,
     "notes_processing": 37893,
     "note_execution": [
       {
@@ -220,18 +220,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 20809,
+      "total": 20849,
       "auth_procedure": 14304
     },
     "trace": {
-      "core_rows": 64229,
-      "chiplets_rows": 14067,
-      "eidos_compression_rows": 99424,
+      "core_rows": 64269,
+      "chiplets_rows": 14092,
+      "eidos_compression_rows": 99488,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 8320,
         "bitwise_rows": 387,
-        "memory_rows": 5358,
+        "memory_rows": 5383,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -240,7 +240,7 @@
   "consume B2AGG note (bridge-out)": {
     "provenance": "producer_measured",
     "prologue": 5751,
-    "total_cycles": 153713,
+    "total_cycles": 153749,
     "notes_processing": 117121,
     "note_execution": [
       {
@@ -250,18 +250,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 30800,
+      "total": 30836,
       "auth_procedure": 14333
     },
     "trace": {
-      "core_rows": 153759,
-      "chiplets_rows": 40317,
-      "eidos_compression_rows": 236480,
+      "core_rows": 153795,
+      "chiplets_rows": 40341,
+      "eidos_compression_rows": 236544,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 29296,
         "bitwise_rows": 455,
-        "memory_rows": 10564,
+        "memory_rows": 10588,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -270,7 +270,7 @@
   "consume B2AGG note (bridge-out, 2^31 leaves)": {
     "provenance": "producer_measured",
     "prologue": 5751,
-    "total_cycles": 151714,
+    "total_cycles": 151750,
     "notes_processing": 115418,
     "note_execution": [
       {
@@ -280,18 +280,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 30504,
+      "total": 30540,
       "auth_procedure": 14333
     },
     "trace": {
-      "core_rows": 151760,
-      "chiplets_rows": 39768,
-      "eidos_compression_rows": 239232,
+      "core_rows": 151796,
+      "chiplets_rows": 39792,
+      "eidos_compression_rows": 239296,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 28872,
         "bitwise_rows": 455,
-        "memory_rows": 10439,
+        "memory_rows": 10463,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -300,7 +300,7 @@
   "consume B2AGG note (bridge-out, 2^31-1 leaves)": {
     "provenance": "producer_measured",
     "prologue": 5751,
-    "total_cycles": 88448,
+    "total_cycles": 88484,
     "notes_processing": 61032,
     "note_execution": [
       {
@@ -310,18 +310,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 21624,
+      "total": 21660,
       "auth_procedure": 14333
     },
     "trace": {
-      "core_rows": 88494,
-      "chiplets_rows": 22810,
-      "eidos_compression_rows": 111072,
+      "core_rows": 88530,
+      "chiplets_rows": 22834,
+      "eidos_compression_rows": 111136,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 15664,
         "bitwise_rows": 455,
-        "memory_rows": 6689,
+        "memory_rows": 6713,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -330,7 +330,7 @@
   "consume P2ID note (network account)": {
     "provenance": "producer_measured",
     "prologue": 4495,
-    "total_cycles": 23036,
+    "total_cycles": 23061,
     "notes_processing": 2422,
     "note_execution": [
       {
@@ -340,18 +340,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 16078,
+      "total": 16103,
       "auth_procedure": 12174
     },
     "trace": {
-      "core_rows": 23082,
-      "chiplets_rows": 5418,
+      "core_rows": 23107,
+      "chiplets_rows": 5428,
       "eidos_compression_rows": 62560,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 3984,
         "bitwise_rows": 143,
-        "memory_rows": 1289,
+        "memory_rows": 1299,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -360,7 +360,7 @@
   "consume P2ID note (16 assets, network account)": {
     "provenance": "producer_measured",
     "prologue": 12925,
-    "total_cycles": 62407,
+    "total_cycles": 62432,
     "notes_processing": 30824,
     "note_execution": [
       {
@@ -370,18 +370,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 18617,
+      "total": 18642,
       "auth_procedure": 12493
     },
     "trace": {
-      "core_rows": 62453,
-      "chiplets_rows": 17070,
+      "core_rows": 62478,
+      "chiplets_rows": 17080,
       "eidos_compression_rows": 95584,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 13256,
         "bitwise_rows": 668,
-        "memory_rows": 3144,
+        "memory_rows": 3154,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -390,7 +390,7 @@
   "consume P2IDE note (claim, network account)": {
     "provenance": "producer_measured",
     "prologue": 4495,
-    "total_cycles": 23130,
+    "total_cycles": 23155,
     "notes_processing": 2516,
     "note_execution": [
       {
@@ -400,18 +400,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 16078,
+      "total": 16103,
       "auth_procedure": 12174
     },
     "trace": {
-      "core_rows": 23176,
-      "chiplets_rows": 5430,
+      "core_rows": 23201,
+      "chiplets_rows": 5440,
       "eidos_compression_rows": 62656,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 3992,
         "bitwise_rows": 143,
-        "memory_rows": 1293,
+        "memory_rows": 1303,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -420,7 +420,7 @@
   "consume P2IDE note (claim, 16 assets, network account)": {
     "provenance": "producer_measured",
     "prologue": 12925,
-    "total_cycles": 62501,
+    "total_cycles": 62526,
     "notes_processing": 30918,
     "note_execution": [
       {
@@ -430,18 +430,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 18617,
+      "total": 18642,
       "auth_procedure": 12493
     },
     "trace": {
-      "core_rows": 62547,
-      "chiplets_rows": 17082,
+      "core_rows": 62572,
+      "chiplets_rows": 17092,
       "eidos_compression_rows": 95680,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 13264,
         "bitwise_rows": 668,
-        "memory_rows": 3148,
+        "memory_rows": 3158,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -450,7 +450,7 @@
   "consume P2IDE note (reclaim, network account)": {
     "provenance": "producer_measured",
     "prologue": 4600,
-    "total_cycles": 23454,
+    "total_cycles": 23479,
     "notes_processing": 2735,
     "note_execution": [
       {
@@ -460,18 +460,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 16078,
+      "total": 16103,
       "auth_procedure": 12174
     },
     "trace": {
-      "core_rows": 23500,
-      "chiplets_rows": 5488,
+      "core_rows": 23525,
+      "chiplets_rows": 5498,
       "eidos_compression_rows": 63232,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 4032,
         "bitwise_rows": 143,
-        "memory_rows": 1311,
+        "memory_rows": 1321,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -480,7 +480,7 @@
   "consume SWAP note (public payback, network account)": {
     "provenance": "producer_measured",
     "prologue": 4601,
-    "total_cycles": 28029,
+    "total_cycles": 28054,
     "notes_processing": 5037,
     "note_execution": [
       {
@@ -490,18 +490,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 18350,
+      "total": 18375,
       "auth_procedure": 12695
     },
     "trace": {
-      "core_rows": 28075,
-      "chiplets_rows": 6622,
+      "core_rows": 28100,
+      "chiplets_rows": 6632,
       "eidos_compression_rows": 69088,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 4976,
         "bitwise_rows": 187,
-        "memory_rows": 1457,
+        "memory_rows": 1467,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -510,7 +510,7 @@
   "consume SWAP note (private payback, network account)": {
     "provenance": "producer_measured",
     "prologue": 4601,
-    "total_cycles": 27047,
+    "total_cycles": 27072,
     "notes_processing": 4586,
     "note_execution": [
       {
@@ -520,18 +520,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 17819,
+      "total": 17844,
       "auth_procedure": 12695
     },
     "trace": {
-      "core_rows": 27093,
-      "chiplets_rows": 6439,
+      "core_rows": 27118,
+      "chiplets_rows": 6449,
       "eidos_compression_rows": 66752,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 4800,
         "bitwise_rows": 187,
-        "memory_rows": 1450,
+        "memory_rows": 1460,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -540,7 +540,7 @@
   "consume PSWAP note (full fill, network account)": {
     "provenance": "producer_measured",
     "prologue": 4495,
-    "total_cycles": 30764,
+    "total_cycles": 30789,
     "notes_processing": 8023,
     "note_execution": [
       {
@@ -550,18 +550,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 18205,
+      "total": 18230,
       "auth_procedure": 12695
     },
     "trace": {
-      "core_rows": 30810,
-      "chiplets_rows": 7018,
+      "core_rows": 30835,
+      "chiplets_rows": 7028,
       "eidos_compression_rows": 71936,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 5160,
         "bitwise_rows": 201,
-        "memory_rows": 1655,
+        "memory_rows": 1665,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -570,7 +570,7 @@
   "consume PSWAP note (partial fill, network account)": {
     "provenance": "producer_measured",
     "prologue": 4495,
-    "total_cycles": 36000,
+    "total_cycles": 36025,
     "notes_processing": 10892,
     "note_execution": [
       {
@@ -580,18 +580,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 20572,
+      "total": 20597,
       "auth_procedure": 12899
     },
     "trace": {
-      "core_rows": 36046,
-      "chiplets_rows": 8096,
+      "core_rows": 36071,
+      "chiplets_rows": 8106,
       "eidos_compression_rows": 77568,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 6000,
         "bitwise_rows": 250,
-        "memory_rows": 1844,
+        "memory_rows": 1854,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -600,7 +600,7 @@
   "consume MINT note (fungible faucet, network account)": {
     "provenance": "producer_measured",
     "prologue": 6219,
-    "total_cycles": 36931,
+    "total_cycles": 36904,
     "notes_processing": 7555,
     "note_execution": [
       {
@@ -610,18 +610,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 23116,
+      "total": 23089,
       "auth_procedure": 12526
     },
     "trace": {
-      "core_rows": 36977,
-      "chiplets_rows": 8258,
+      "core_rows": 36950,
+      "chiplets_rows": 8245,
       "eidos_compression_rows": 70848,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 5768,
         "bitwise_rows": 186,
-        "memory_rows": 2302,
+        "memory_rows": 2289,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -630,7 +630,7 @@
   "consume MINT note (non-fungible faucet, network account)": {
     "provenance": "producer_measured",
     "prologue": 6737,
-    "total_cycles": 39432,
+    "total_cycles": 39398,
     "notes_processing": 8123,
     "note_execution": [
       {
@@ -640,18 +640,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 24531,
+      "total": 24497,
       "auth_procedure": 12607
     },
     "trace": {
-      "core_rows": 39478,
-      "chiplets_rows": 8925,
+      "core_rows": 39444,
+      "chiplets_rows": 8909,
       "eidos_compression_rows": 75296,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 6248,
         "bitwise_rows": 174,
-        "memory_rows": 2501,
+        "memory_rows": 2485,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -660,7 +660,7 @@
   "consume BURN note (network account)": {
     "provenance": "producer_measured",
     "prologue": 6836,
-    "total_cycles": 32513,
+    "total_cycles": 32486,
     "notes_processing": 4387,
     "note_execution": [
       {
@@ -670,18 +670,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 21249,
+      "total": 21222,
       "auth_procedure": 12324
     },
     "trace": {
-      "core_rows": 32559,
-      "chiplets_rows": 7395,
+      "core_rows": 32532,
+      "chiplets_rows": 7382,
       "eidos_compression_rows": 66080,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 5168,
         "bitwise_rows": 150,
-        "memory_rows": 2075,
+        "memory_rows": 2062,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -690,7 +690,7 @@
   "consume FAUCET_POLICY_CONFIG note (network account)": {
     "provenance": "producer_measured",
     "prologue": 6070,
-    "total_cycles": 30801,
+    "total_cycles": 30776,
     "notes_processing": 3584,
     "note_execution": [
       {
@@ -700,18 +700,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 21106,
+      "total": 21081,
       "auth_procedure": 12315
     },
     "trace": {
-      "core_rows": 30847,
-      "chiplets_rows": 6767,
+      "core_rows": 30822,
+      "chiplets_rows": 6755,
       "eidos_compression_rows": 63296,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 4704,
         "bitwise_rows": 109,
-        "memory_rows": 1952,
+        "memory_rows": 1940,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -720,7 +720,7 @@
   "consume FAUCET_METADATA_CONFIG note (network account)": {
     "provenance": "producer_measured",
     "prologue": 5609,
-    "total_cycles": 32130,
+    "total_cycles": 32091,
     "notes_processing": 6688,
     "note_execution": [
       {
@@ -730,18 +730,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 19792,
+      "total": 19753,
       "auth_procedure": 12234
     },
     "trace": {
-      "core_rows": 32176,
-      "chiplets_rows": 6945,
+      "core_rows": 32137,
+      "chiplets_rows": 6925,
       "eidos_compression_rows": 62048,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 4800,
         "bitwise_rows": 110,
-        "memory_rows": 2033,
+        "memory_rows": 2013,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -750,7 +750,7 @@
   "consume MIN_BURN_AMOUNT_CONFIG note (network account)": {
     "provenance": "producer_measured",
     "prologue": 6113,
-    "total_cycles": 30099,
+    "total_cycles": 30072,
     "notes_processing": 2696,
     "note_execution": [
       {
@@ -760,18 +760,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 21249,
+      "total": 21222,
       "auth_procedure": 12324
     },
     "trace": {
-      "core_rows": 30145,
-      "chiplets_rows": 6590,
+      "core_rows": 30118,
+      "chiplets_rows": 6577,
       "eidos_compression_rows": 60576,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 4568,
         "bitwise_rows": 109,
-        "memory_rows": 1911,
+        "memory_rows": 1898,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -780,7 +780,7 @@
   "consume ENCRYPTED_ASSETS_ISSUER_KEY_CONFIG note (network account)": {
     "provenance": "producer_measured",
     "prologue": 6184,
-    "total_cycles": 30726,
+    "total_cycles": 30693,
     "notes_processing": 3084,
     "note_execution": [
       {
@@ -790,18 +790,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 21417,
+      "total": 21384,
       "auth_procedure": 12333
     },
     "trace": {
-      "core_rows": 30772,
-      "chiplets_rows": 6710,
+      "core_rows": 30739,
+      "chiplets_rows": 6695,
       "eidos_compression_rows": 59968,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 4640,
         "bitwise_rows": 109,
-        "memory_rows": 1959,
+        "memory_rows": 1944,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -810,7 +810,7 @@
   "consume ALLOWLIST_CONFIG note (network account)": {
     "provenance": "producer_measured",
     "prologue": 6113,
-    "total_cycles": 30855,
+    "total_cycles": 30839,
     "notes_processing": 3262,
     "note_execution": [
       {
@@ -820,18 +820,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 21439,
+      "total": 21423,
       "auth_procedure": 12324
     },
     "trace": {
-      "core_rows": 30901,
-      "chiplets_rows": 6946,
+      "core_rows": 30885,
+      "chiplets_rows": 6939,
       "eidos_compression_rows": 65760,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 4848,
         "bitwise_rows": 109,
-        "memory_rows": 1987,
+        "memory_rows": 1980,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -840,7 +840,7 @@
   "consume BLOCKLIST_CONFIG note (network account)": {
     "provenance": "producer_measured",
     "prologue": 6113,
-    "total_cycles": 30855,
+    "total_cycles": 30839,
     "notes_processing": 3262,
     "note_execution": [
       {
@@ -850,18 +850,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 21439,
+      "total": 21423,
       "auth_procedure": 12324
     },
     "trace": {
-      "core_rows": 30901,
-      "chiplets_rows": 6946,
+      "core_rows": 30885,
+      "chiplets_rows": 6939,
       "eidos_compression_rows": 65344,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 4848,
         "bitwise_rows": 109,
-        "memory_rows": 1987,
+        "memory_rows": 1980,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -870,7 +870,7 @@
   "consume PAUSE_CONFIG note (network account)": {
     "provenance": "producer_measured",
     "prologue": 3997,
-    "total_cycles": 22941,
+    "total_cycles": 22956,
     "notes_processing": 2711,
     "note_execution": [
       {
@@ -880,18 +880,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 16192,
+      "total": 16207,
       "auth_procedure": 12009
     },
     "trace": {
-      "core_rows": 22987,
-      "chiplets_rows": 5145,
+      "core_rows": 23002,
+      "chiplets_rows": 5151,
       "eidos_compression_rows": 58176,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 3688,
         "bitwise_rows": 109,
-        "memory_rows": 1346,
+        "memory_rows": 1352,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -900,7 +900,7 @@
   "consume OWNER_CONFIG note (network account)": {
     "provenance": "producer_measured",
     "prologue": 3833,
-    "total_cycles": 22519,
+    "total_cycles": 22538,
     "notes_processing": 2739,
     "note_execution": [
       {
@@ -910,18 +910,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 15906,
+      "total": 15925,
       "auth_procedure": 11991
     },
     "trace": {
-      "core_rows": 22565,
-      "chiplets_rows": 5058,
+      "core_rows": 22584,
+      "chiplets_rows": 5066,
       "eidos_compression_rows": 57888,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 3632,
         "bitwise_rows": 111,
-        "memory_rows": 1313,
+        "memory_rows": 1321,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -930,7 +930,7 @@
   "consume RBAC_CONFIG note (network account)": {
     "provenance": "producer_measured",
     "prologue": 4031,
-    "total_cycles": 26578,
+    "total_cycles": 26616,
     "notes_processing": 5753,
     "note_execution": [
       {
@@ -940,18 +940,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 16753,
+      "total": 16791,
       "auth_procedure": 12018
     },
     "trace": {
-      "core_rows": 26624,
-      "chiplets_rows": 6476,
+      "core_rows": 26662,
+      "chiplets_rows": 6496,
       "eidos_compression_rows": 71072,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 4728,
         "bitwise_rows": 111,
-        "memory_rows": 1635,
+        "memory_rows": 1655,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -960,7 +960,7 @@
   "consume SUPPLY_RESTRICTION_CONFIG note (network account)": {
     "provenance": "producer_measured",
     "prologue": 5489,
-    "total_cycles": 30033,
+    "total_cycles": 30005,
     "notes_processing": 4521,
     "note_execution": [
       {
@@ -970,18 +970,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 19982,
+      "total": 19954,
       "auth_procedure": 12234
     },
     "trace": {
-      "core_rows": 30079,
-      "chiplets_rows": 6790,
+      "core_rows": 30051,
+      "chiplets_rows": 6776,
       "eidos_compression_rows": 65984,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 4792,
         "bitwise_rows": 111,
-        "memory_rows": 1885,
+        "memory_rows": 1871,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -990,7 +990,7 @@
   "consume AUTHORITY_CONFIG note (network account)": {
     "provenance": "producer_measured",
     "prologue": 3908,
-    "total_cycles": 23034,
+    "total_cycles": 23051,
     "notes_processing": 3036,
     "note_execution": [
       {
@@ -1000,18 +1000,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 16049,
+      "total": 16066,
       "auth_procedure": 12000
     },
     "trace": {
-      "core_rows": 23080,
-      "chiplets_rows": 5165,
+      "core_rows": 23097,
+      "chiplets_rows": 5172,
       "eidos_compression_rows": 57920,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 3696,
         "bitwise_rows": 109,
-        "memory_rows": 1358,
+        "memory_rows": 1365,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -1020,7 +1020,7 @@
   "consume NETWORK_ACCOUNT_CONFIG note (network account)": {
     "provenance": "producer_measured",
     "prologue": 3908,
-    "total_cycles": 23410,
+    "total_cycles": 23431,
     "notes_processing": 3235,
     "note_execution": [
       {
@@ -1030,18 +1030,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 16226,
+      "total": 16247,
       "auth_procedure": 12000
     },
     "trace": {
-      "core_rows": 23456,
-      "chiplets_rows": 5432,
+      "core_rows": 23477,
+      "chiplets_rows": 5441,
       "eidos_compression_rows": 63264,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 3928,
         "bitwise_rows": 109,
-        "memory_rows": 1393,
+        "memory_rows": 1402,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -1050,28 +1050,28 @@
   "consume UPGRADE note (network account)": {
     "provenance": "producer_measured",
     "prologue": 3931,
-    "total_cycles": 26074,
-    "notes_processing": 6319,
+    "total_cycles": 23911,
+    "notes_processing": 4135,
     "note_execution": [
       {
         "note": "UPGRADE",
-        "cycles": 6277
+        "cycles": 4093
       }
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 15783,
+      "total": 15804,
       "auth_procedure": 11759
     },
     "trace": {
-      "core_rows": 26120,
-      "chiplets_rows": 5756,
-      "eidos_compression_rows": 60896,
+      "core_rows": 23957,
+      "chiplets_rows": 5455,
+      "eidos_compression_rows": 60480,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 4216,
-        "bitwise_rows": 117,
-        "memory_rows": 1421,
+        "hasher_rows": 3888,
+        "bitwise_rows": 115,
+        "memory_rows": 1450,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -1080,7 +1080,7 @@
   "consume CONSTANT_FEE_POLICY_CONFIG note (network account)": {
     "provenance": "producer_measured",
     "prologue": 4085,
-    "total_cycles": 24517,
+    "total_cycles": 24536,
     "notes_processing": 4022,
     "note_execution": [
       {
@@ -1090,18 +1090,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 16369,
+      "total": 16388,
       "auth_procedure": 12009
     },
     "trace": {
-      "core_rows": 24563,
-      "chiplets_rows": 5638,
+      "core_rows": 24582,
+      "chiplets_rows": 5646,
       "eidos_compression_rows": 63552,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 4056,
         "bitwise_rows": 109,
-        "memory_rows": 1471,
+        "memory_rows": 1479,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -1110,7 +1110,7 @@
   "consume FEE_SPONSORSHIP note with feature note (network account)": {
     "provenance": "producer_measured",
     "prologue": 5627,
-    "total_cycles": 26093,
+    "total_cycles": 26118,
     "notes_processing": 1412,
     "note_execution": [
       {
@@ -1124,18 +1124,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 19013,
+      "total": 19038,
       "auth_procedure": 15257
     },
     "trace": {
-      "core_rows": 26139,
-      "chiplets_rows": 6046,
+      "core_rows": 26164,
+      "chiplets_rows": 6056,
       "eidos_compression_rows": 63104,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 4480,
         "bitwise_rows": 151,
-        "memory_rows": 1413,
+        "memory_rows": 1423,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -1144,7 +1144,7 @@
   "consume FEE_SPONSORSHIP note (reclaim)": {
     "provenance": "producer_measured",
     "prologue": 4374,
-    "total_cycles": 20353,
+    "total_cycles": 20367,
     "notes_processing": 3110,
     "note_execution": [
       {
@@ -1154,18 +1154,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 12828,
-      "auth_procedure": 10027
+      "total": 12842,
+      "auth_procedure": 10034
     },
     "trace": {
-      "core_rows": 20399,
-      "chiplets_rows": 4660,
-      "eidos_compression_rows": 57472,
+      "core_rows": 20413,
+      "chiplets_rows": 4658,
+      "eidos_compression_rows": 57504,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 3488,
         "bitwise_rows": 173,
-        "memory_rows": 997,
+        "memory_rows": 995,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -1174,7 +1174,7 @@
   "consume CLAIM note (L1 to Miden, with fee payment)": {
     "provenance": "producer_measured",
     "prologue": 5440,
-    "total_cycles": 60220,
+    "total_cycles": 60260,
     "notes_processing": 28339,
     "note_execution": [
       {
@@ -1184,18 +1184,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 26400,
+      "total": 26440,
       "auth_procedure": 18452
     },
     "trace": {
-      "core_rows": 60266,
-      "chiplets_rows": 13756,
-      "eidos_compression_rows": 107904,
+      "core_rows": 60306,
+      "chiplets_rows": 13781,
+      "eidos_compression_rows": 107936,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 8736,
         "bitwise_rows": 422,
-        "memory_rows": 4596,
+        "memory_rows": 4621,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -1204,7 +1204,7 @@
   "consume CLAIM note (L2 to Miden, with fee payment)": {
     "provenance": "producer_measured",
     "prologue": 5440,
-    "total_cycles": 69774,
+    "total_cycles": 69814,
     "notes_processing": 37893,
     "note_execution": [
       {
@@ -1214,18 +1214,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 26400,
+      "total": 26440,
       "auth_procedure": 18452
     },
     "trace": {
-      "core_rows": 69820,
-      "chiplets_rows": 15442,
-      "eidos_compression_rows": 113056,
+      "core_rows": 69860,
+      "chiplets_rows": 15467,
+      "eidos_compression_rows": 113088,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 9448,
         "bitwise_rows": 454,
-        "memory_rows": 5538,
+        "memory_rows": 5563,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -1234,7 +1234,7 @@
   "consume B2AGG note (bridge-out, with fee payment)": {
     "provenance": "producer_measured",
     "prologue": 5751,
-    "total_cycles": 159304,
+    "total_cycles": 159340,
     "notes_processing": 117121,
     "note_execution": [
       {
@@ -1244,18 +1244,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 36391,
+      "total": 36427,
       "auth_procedure": 18481
     },
     "trace": {
-      "core_rows": 159350,
-      "chiplets_rows": 41700,
-      "eidos_compression_rows": 248064,
+      "core_rows": 159386,
+      "chiplets_rows": 41724,
+      "eidos_compression_rows": 248096,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 30432,
         "bitwise_rows": 522,
-        "memory_rows": 10744,
+        "memory_rows": 10768,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -1264,7 +1264,7 @@
   "consume B2AGG note (bridge-out, 2^31-1 leaves, with fee payment)": {
     "provenance": "producer_measured",
     "prologue": 5751,
-    "total_cycles": 94039,
+    "total_cycles": 94075,
     "notes_processing": 61032,
     "note_execution": [
       {
@@ -1274,18 +1274,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 27215,
+      "total": 27251,
       "auth_procedure": 18481
     },
     "trace": {
-      "core_rows": 94085,
-      "chiplets_rows": 24193,
-      "eidos_compression_rows": 122592,
+      "core_rows": 94121,
+      "chiplets_rows": 24217,
+      "eidos_compression_rows": 122624,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 16800,
         "bitwise_rows": 522,
-        "memory_rows": 6869,
+        "memory_rows": 6893,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -1294,7 +1294,7 @@
   "consume CONFIG_AGG_BRIDGE note (with fee payment)": {
     "provenance": "producer_measured",
     "prologue": 5117,
-    "total_cycles": 38765,
+    "total_cycles": 38813,
     "notes_processing": 13842,
     "note_execution": [
       {
@@ -1304,18 +1304,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 19765,
+      "total": 19813,
       "auth_procedure": 12162
     },
     "trace": {
-      "core_rows": 38811,
-      "chiplets_rows": 9590,
+      "core_rows": 38859,
+      "chiplets_rows": 9619,
       "eidos_compression_rows": 85696,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 6912,
         "bitwise_rows": 115,
-        "memory_rows": 2561,
+        "memory_rows": 2590,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -1324,7 +1324,7 @@
   "consume DEREGISTER_AGG_FAUCET note (with fee payment)": {
     "provenance": "producer_measured",
     "prologue": 5071,
-    "total_cycles": 37592,
+    "total_cycles": 37640,
     "notes_processing": 12715,
     "note_execution": [
       {
@@ -1334,18 +1334,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 19765,
+      "total": 19813,
       "auth_procedure": 12162
     },
     "trace": {
-      "core_rows": 37638,
-      "chiplets_rows": 9324,
+      "core_rows": 37686,
+      "chiplets_rows": 9353,
       "eidos_compression_rows": 82912,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 6800,
         "bitwise_rows": 114,
-        "memory_rows": 2408,
+        "memory_rows": 2437,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -1354,7 +1354,7 @@
   "consume UPDATE_GER note (with fee payment)": {
     "provenance": "producer_measured",
     "prologue": 5011,
-    "total_cycles": 28670,
+    "total_cycles": 28718,
     "notes_processing": 4701,
     "note_execution": [
       {
@@ -1364,18 +1364,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 18917,
+      "total": 18965,
       "auth_procedure": 12162
     },
     "trace": {
-      "core_rows": 28716,
-      "chiplets_rows": 6638,
+      "core_rows": 28764,
+      "chiplets_rows": 6665,
       "eidos_compression_rows": 70176,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 4688,
         "bitwise_rows": 108,
-        "memory_rows": 1840,
+        "memory_rows": 1867,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -1384,7 +1384,7 @@
   "consume REMOVE_GER note (with fee payment)": {
     "provenance": "producer_measured",
     "prologue": 5071,
-    "total_cycles": 29796,
+    "total_cycles": 29836,
     "notes_processing": 5717,
     "note_execution": [
       {
@@ -1394,18 +1394,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 18967,
+      "total": 19007,
       "auth_procedure": 12162
     },
     "trace": {
-      "core_rows": 29842,
-      "chiplets_rows": 6848,
+      "core_rows": 29882,
+      "chiplets_rows": 6873,
       "eidos_compression_rows": 71200,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 4808,
         "bitwise_rows": 108,
-        "memory_rows": 1930,
+        "memory_rows": 1955,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -1414,7 +1414,7 @@
   "consume xUSDC MINT note (empty hook data, network account)": {
     "provenance": "producer_measured",
     "prologue": 6711,
-    "total_cycles": 48199,
+    "total_cycles": 48198,
     "notes_processing": 16907,
     "note_execution": [
       {
@@ -1424,18 +1424,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 24540,
+      "total": 24539,
       "auth_procedure": 12598
     },
     "trace": {
-      "core_rows": 48245,
-      "chiplets_rows": 10766,
+      "core_rows": 48244,
+      "chiplets_rows": 10770,
       "eidos_compression_rows": 86976,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 7352,
         "bitwise_rows": 403,
-        "memory_rows": 3009,
+        "memory_rows": 3013,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -1444,7 +1444,7 @@
   "consume xUSDC MINT note (max hook data, network account)": {
     "provenance": "producer_measured",
     "prologue": 6711,
-    "total_cycles": 66677,
+    "total_cycles": 66676,
     "notes_processing": 35385,
     "note_execution": [
       {
@@ -1454,18 +1454,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 24540,
+      "total": 24539,
       "auth_procedure": 12598
     },
     "trace": {
-      "core_rows": 66723,
-      "chiplets_rows": 14606,
+      "core_rows": 66722,
+      "chiplets_rows": 14610,
       "eidos_compression_rows": 94720,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 8792,
         "bitwise_rows": 403,
-        "memory_rows": 5409,
+        "memory_rows": 5413,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -1474,7 +1474,7 @@
   "consume xUSDC BURN note (network account)": {
     "provenance": "producer_measured",
     "prologue": 7328,
-    "total_cycles": 37174,
+    "total_cycles": 37173,
     "notes_processing": 7334,
     "note_execution": [
       {
@@ -1484,18 +1484,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 22471,
+      "total": 22470,
       "auth_procedure": 12396
     },
     "trace": {
-      "core_rows": 37220,
-      "chiplets_rows": 8352,
+      "core_rows": 37219,
+      "chiplets_rows": 8355,
       "eidos_compression_rows": 68832,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 5792,
         "bitwise_rows": 163,
-        "memory_rows": 2395,
+        "memory_rows": 2398,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -1504,7 +1504,7 @@
   "consume XRESERVE_SET_ATTESTER note (network account)": {
     "provenance": "producer_measured",
     "prologue": 6605,
-    "total_cycles": 33375,
+    "total_cycles": 33378,
     "notes_processing": 4081,
     "note_execution": [
       {
@@ -1514,18 +1514,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 22648,
+      "total": 22651,
       "auth_procedure": 12396
     },
     "trace": {
-      "core_rows": 33421,
-      "chiplets_rows": 7564,
+      "core_rows": 33424,
+      "chiplets_rows": 7569,
       "eidos_compression_rows": 71168,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 5264,
         "bitwise_rows": 108,
-        "memory_rows": 2190,
+        "memory_rows": 2195,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }

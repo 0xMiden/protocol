@@ -3,6 +3,7 @@ use alloc::vec::Vec;
 use core::fmt::Debug;
 
 use crate::constants::NOTE_MAX_SIZE;
+use crate::crypto::SequentialCommit;
 use crate::errors::{OutputNoteError, TransactionOutputError};
 use crate::note::{
     Note,
@@ -16,7 +17,7 @@ use crate::note::{
     PartialNote,
 };
 use crate::utils::serde::Serializable;
-use crate::{Felt, Hasher, MAX_OUTPUT_NOTES_PER_TX, Word};
+use crate::{Felt, Hasher, MAX_OUTPUT_NOTES_PER_TX, WORD_SIZE, Word};
 
 // OUTPUT NOTE COLLECTION
 // ================================================================================================
@@ -110,14 +111,35 @@ where
     pub(crate) fn compute_commitment<'header>(
         notes: impl ExactSizeIterator<Item = &'header NoteHeader>,
     ) -> Word {
-        let mut elements: Vec<Felt> = Vec::with_capacity(notes.len() * 8);
-        for note_header in notes {
-            elements.extend_from_slice(note_header.details_commitment().as_elements());
-            elements.extend_from_slice(note_header.metadata().to_commitment().as_elements());
-        }
-
-        Hasher::hash_elements(&elements)
+        Hasher::hash_elements(&to_elements(notes))
     }
+}
+
+impl<N> SequentialCommit for OutputNoteCollection<N>
+where
+    for<'a> &'a NoteHeader: From<&'a N>,
+{
+    type Commitment = Word;
+
+    /// Returns the `(DETAILS_COMMITMENT, METADATA_COMMITMENT)` tuple of each note as field
+    /// elements.
+    fn to_elements(&self) -> Vec<Felt> {
+        to_elements(self.notes.iter().map(<&NoteHeader>::from))
+    }
+
+    /// Returns the commitment to the notes (see [`OutputNoteCollection::commitment`]).
+    fn to_commitment(&self) -> Self::Commitment {
+        self.commitment
+    }
+}
+
+fn to_elements<'header>(notes: impl ExactSizeIterator<Item = &'header NoteHeader>) -> Vec<Felt> {
+    let mut elements: Vec<Felt> = Vec::with_capacity(notes.len() * 2 * WORD_SIZE);
+    for note_header in notes {
+        elements.extend_from_slice(note_header.details_commitment().as_elements());
+        elements.extend_from_slice(note_header.metadata().to_commitment().as_elements());
+    }
+    elements
 }
 
 impl<N> IntoIterator for OutputNoteCollection<N> {

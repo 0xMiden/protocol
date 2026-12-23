@@ -2,65 +2,65 @@
 // Values are maxima across the benchmarked paths; see `miden_standards::note::costs` for the
 // caveats on what they do and do not cover.
 
-/// Cycles of consuming a P2ID note: 1 asset 23036, 16 assets 62407 (maximum).
-pub const P2ID_CONSUMPTION_CYCLES: u32 = 62407;
+/// Cycles of consuming a P2ID note: 1 asset 23061, 16 assets 62432 (maximum).
+pub const P2ID_CONSUMPTION_CYCLES: u32 = 62432;
 
-/// Cycles of consuming a P2IDE note: claim 23130, 16-asset claim 62501 (maximum), reclaim 23454.
-pub const P2IDE_CONSUMPTION_CYCLES: u32 = 62501;
+/// Cycles of consuming a P2IDE note: claim 23155, 16-asset claim 62526 (maximum), reclaim 23479.
+pub const P2IDE_CONSUMPTION_CYCLES: u32 = 62526;
 
-/// Cycles of consuming a SWAP note: public payback 28029 (maximum), private payback 27047.
-pub const SWAP_CONSUMPTION_CYCLES: u32 = 28029;
+/// Cycles of consuming a SWAP note: public payback 28054 (maximum), private payback 27072.
+pub const SWAP_CONSUMPTION_CYCLES: u32 = 28054;
 
-/// Cycles of consuming a PSWAP note: full fill 30764, partial fill 36000 (maximum).
-pub const PSWAP_CONSUMPTION_CYCLES: u32 = 36000;
+/// Cycles of consuming a PSWAP note: full fill 30789, partial fill 36025 (maximum).
+pub const PSWAP_CONSUMPTION_CYCLES: u32 = 36025;
 
-/// Cycles of consuming a MINT note: fungible faucet 36931, non-fungible faucet 39432 (maximum).
-pub const MINT_CONSUMPTION_CYCLES: u32 = 39432;
+/// Cycles of consuming a MINT note: fungible faucet 36904, non-fungible faucet 39398 (maximum).
+pub const MINT_CONSUMPTION_CYCLES: u32 = 39398;
 
 /// Cycles of consuming a BURN note (single benchmarked path).
-pub const BURN_CONSUMPTION_CYCLES: u32 = 32513;
+pub const BURN_CONSUMPTION_CYCLES: u32 = 32486;
 
 /// Cycles of consuming a CONSTANT_FEE_POLICY_CONFIG note (single benchmarked path).
-pub const CONSTANT_FEE_POLICY_CONFIG_CONSUMPTION_CYCLES: u32 = 24517;
+pub const CONSTANT_FEE_POLICY_CONFIG_CONSUMPTION_CYCLES: u32 = 24536;
 
 /// Cycles of consuming a FAUCET_POLICY_CONFIG note (single benchmarked path).
-pub const FAUCET_POLICY_CONFIG_CONSUMPTION_CYCLES: u32 = 30801;
+pub const FAUCET_POLICY_CONFIG_CONSUMPTION_CYCLES: u32 = 30776;
 
 /// Cycles of consuming a FAUCET_METADATA_CONFIG note (single benchmarked path).
-pub const FAUCET_METADATA_CONFIG_CONSUMPTION_CYCLES: u32 = 32130;
+pub const FAUCET_METADATA_CONFIG_CONSUMPTION_CYCLES: u32 = 32091;
 
 /// Cycles of consuming a MIN_BURN_AMOUNT_CONFIG note (single benchmarked path).
-pub const MIN_BURN_AMOUNT_CONFIG_CONSUMPTION_CYCLES: u32 = 30099;
+pub const MIN_BURN_AMOUNT_CONFIG_CONSUMPTION_CYCLES: u32 = 30072;
 
 /// Cycles of consuming an ENCRYPTED_ASSETS_ISSUER_KEY_CONFIG note (single benchmarked path).
-pub const ENCRYPTED_ASSETS_ISSUER_KEY_CONFIG_CONSUMPTION_CYCLES: u32 = 30726;
+pub const ENCRYPTED_ASSETS_ISSUER_KEY_CONFIG_CONSUMPTION_CYCLES: u32 = 30693;
 
 /// Cycles of consuming an ALLOWLIST_CONFIG note (single benchmarked path).
-pub const ALLOWLIST_CONFIG_CONSUMPTION_CYCLES: u32 = 30855;
+pub const ALLOWLIST_CONFIG_CONSUMPTION_CYCLES: u32 = 30839;
 
 /// Cycles of consuming a BLOCKLIST_CONFIG note (single benchmarked path).
-pub const BLOCKLIST_CONFIG_CONSUMPTION_CYCLES: u32 = 30855;
+pub const BLOCKLIST_CONFIG_CONSUMPTION_CYCLES: u32 = 30839;
 
 /// Cycles of consuming a PAUSE_CONFIG note (single benchmarked path).
-pub const PAUSE_CONFIG_CONSUMPTION_CYCLES: u32 = 22941;
+pub const PAUSE_CONFIG_CONSUMPTION_CYCLES: u32 = 22956;
 
 /// Cycles of consuming an OWNER_CONFIG note (single benchmarked path).
-pub const OWNER_CONFIG_CONSUMPTION_CYCLES: u32 = 22519;
+pub const OWNER_CONFIG_CONSUMPTION_CYCLES: u32 = 22538;
 
 /// Cycles of consuming an RBAC_CONFIG note (single benchmarked path).
-pub const RBAC_CONFIG_CONSUMPTION_CYCLES: u32 = 26578;
+pub const RBAC_CONFIG_CONSUMPTION_CYCLES: u32 = 26616;
 
 /// Cycles of consuming a SUPPLY_RESTRICTION_CONFIG note (single benchmarked path).
-pub const SUPPLY_RESTRICTION_CONFIG_CONSUMPTION_CYCLES: u32 = 30033;
+pub const SUPPLY_RESTRICTION_CONFIG_CONSUMPTION_CYCLES: u32 = 30005;
 
 /// Cycles of consuming an AUTHORITY_CONFIG note (single benchmarked path).
-pub const AUTHORITY_CONFIG_CONSUMPTION_CYCLES: u32 = 23034;
+pub const AUTHORITY_CONFIG_CONSUMPTION_CYCLES: u32 = 23051;
 
 /// Cycles of consuming a NETWORK_ACCOUNT_CONFIG note (single benchmarked path).
-pub const NETWORK_ACCOUNT_CONFIG_CONSUMPTION_CYCLES: u32 = 23410;
+pub const NETWORK_ACCOUNT_CONFIG_CONSUMPTION_CYCLES: u32 = 23431;
 
 /// Cycles of consuming an UPGRADE note (single benchmarked path).
-pub const UPGRADE_CONSUMPTION_CYCLES: u32 = 26074;
+pub const UPGRADE_CONSUMPTION_CYCLES: u32 = 23911;
 
 /// Cycles of consuming a FEE_SPONSORSHIP note (single benchmarked path).
-pub const FEE_SPONSORSHIP_CONSUMPTION_CYCLES: u32 = 26093;
+pub const FEE_SPONSORSHIP_CONSUMPTION_CYCLES: u32 = 26118;

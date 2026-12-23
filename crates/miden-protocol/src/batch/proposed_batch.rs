@@ -16,9 +16,8 @@ use crate::transaction::{
     OutputNote,
     PartialBlockchain,
     ProvenTransaction,
-    PublicTransactionLogs,
     TransactionHeader,
-    TransactionLogDetails,
+    TransactionLogsCollection,
     TransactionVerifier,
 };
 use crate::{MAX_ACCOUNTS_PER_BATCH, MAX_INPUT_NOTES_PER_BATCH, MAX_OUTPUT_NOTES_PER_BATCH};
@@ -58,11 +57,19 @@ pub struct ProposedBatch {
     /// batch that are not consumed within the same batch. These are sorted by
     /// [`OutputNote::id`].
     output_notes: Vec<OutputNote>,
+    /// The logs of each transaction, in the order of `transactions`.
+    transaction_logs: TransactionLogsCollection,
     /// The merged code patch of the transactions in the batch.
     code_patch: BatchCodePatch,
 }
 
 impl ProposedBatch {
+    // CONSTANTS
+    // --------------------------------------------------------------------------------------------
+
+    /// The maximum number of transactions that can be included in a single batch.
+    pub const MAX_TRANSACTIONS: usize = 1024;
+
     // CONSTRUCTORS
     // --------------------------------------------------------------------------------------------
 
@@ -95,12 +102,13 @@ impl ProposedBatch {
     ///
     /// Returns an error if:
     ///
+    /// - The number of transactions exceeds [`ProposedBatch::MAX_TRANSACTIONS`].
     /// - The number of input notes exceeds [`MAX_INPUT_NOTES_PER_BATCH`].
-    ///   - Note that unauthenticated notes that are created in the same batch do not count. Any
-    ///     other input notes, unauthenticated or not, do count.
+    ///   - Note that this counts the input notes of all transactions, including unauthenticated
+    ///     notes that are created in the same batch.
     /// - The number of output notes exceeds [`MAX_OUTPUT_NOTES_PER_BATCH`].
-    ///   - Note that output notes that are consumed in the same batch as unauthenticated input
-    ///     notes do not count.
+    ///   - Note that this counts the output notes of all transactions, including notes that are
+    ///     consumed in the same batch.
     /// - Any note is consumed more than once.
     /// - Any note is created more than once.
     /// - An unauthenticated note is consumed before it is created (as determined by the order in
@@ -137,12 +145,9 @@ impl ProposedBatch {
             return Err(ProposedBatchError::EmptyTransactionBatch);
         }
 
-        PublicTransactionLogs::check_num_content_words(transactions.iter().filter_map(|tx| {
-            match tx.log_details() {
-                TransactionLogDetails::Public(logs) => Some(logs),
-                TransactionLogDetails::Private(_) => None,
-            }
-        }))?;
+        if transactions.len() > Self::MAX_TRANSACTIONS {
+            return Err(ProposedBatchError::TooManyTransactions(transactions.len()));
+        }
 
         let mut transaction_set = BTreeSet::new();
         for tx in transactions.iter() {
@@ -273,6 +278,23 @@ impl ProposedBatch {
             batch_expiration_block_num = batch_expiration_block_num.min(tx.expiration_block_num());
         }
 
+        // Check the number of input and output notes.
+        // --------------------------------------------------------------------------------------------
+
+        // Notes created and consumed within the batch count towards both limits, because the batch
+        // kernel holds the notes before erasure (see https://github.com/0xMiden/protocol/issues/3184).
+        let num_input_notes: usize =
+            transactions.iter().map(|tx| usize::from(tx.input_notes().num_notes())).sum();
+        if num_input_notes > MAX_INPUT_NOTES_PER_BATCH {
+            return Err(ProposedBatchError::TooManyInputNotes(num_input_notes));
+        }
+
+        let num_output_notes: usize =
+            transactions.iter().map(|tx| tx.output_notes().num_notes()).sum();
+        if num_output_notes > MAX_OUTPUT_NOTES_PER_BATCH {
+            return Err(ProposedBatchError::TooManyOutputNotes(num_output_notes));
+        }
+
         // Check for duplicates in input notes.
         // --------------------------------------------------------------------------------------------
 
@@ -314,18 +336,18 @@ impl ProposedBatch {
         let output_notes: Vec<OutputNote> =
             output_notes.into_values().map(|(_, output_note)| output_note).collect();
 
-        if input_notes.len() > MAX_INPUT_NOTES_PER_BATCH {
-            return Err(ProposedBatchError::TooManyInputNotes(input_notes.len()));
-        }
-        // SAFETY: This is safe as we have checked for duplicates and the max number of input notes
-        // in a batch.
+        // SAFETY: This is safe as we have checked for duplicates, and the remaining input notes are
+        // a subset of the transactions' input notes, whose number we checked above.
         let input_notes = InputNotes::new_unchecked(
             input_notes.into_values().map(|(_, input_note)| input_note).collect(),
         );
 
-        if output_notes.len() > MAX_OUTPUT_NOTES_PER_BATCH {
-            return Err(ProposedBatchError::TooManyOutputNotes(output_notes.len()));
-        }
+        // Collect the transaction logs.
+        // --------------------------------------------------------------------------------------------
+
+        let transaction_logs = TransactionLogsCollection::new(
+            transactions.iter().map(|tx| tx.logs().clone()).collect(),
+        )?;
 
         // Merge the code patches.
         // --------------------------------------------------------------------------------------------
@@ -348,6 +370,7 @@ impl ProposedBatch {
             batch_expiration_block_num,
             input_notes,
             output_notes,
+            transaction_logs,
             code_patch,
         })
     }
@@ -472,6 +495,12 @@ impl ProposedBatch {
         &self.output_notes
     }
 
+    /// Returns the logs of each transaction, including empty ones, in the order of
+    /// [`Self::transactions`].
+    pub fn transaction_logs(&self) -> &TransactionLogsCollection {
+        &self.transaction_logs
+    }
+
     /// Returns the merged code patch of the transactions in the batch.
     pub fn code_patch(&self) -> &BatchCodePatch {
         &self.code_patch
@@ -491,6 +520,7 @@ impl ProposedBatch {
         InputNotes<InputNoteCommitment>,
         Vec<OutputNote>,
         BlockNumber,
+        TransactionLogsCollection,
         BatchCodePatch,
     ) {
         (
@@ -503,6 +533,7 @@ impl ProposedBatch {
             self.input_notes,
             self.output_notes,
             self.batch_expiration_block_num,
+            self.transaction_logs,
             self.code_patch,
         )
     }

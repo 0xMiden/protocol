@@ -44,6 +44,9 @@ use miden_protocol::errors::tx_kernel::{
     ERR_ACCOUNT_NOT_ENOUGH_PROCEDURES,
     ERR_ACCOUNT_PATCH_NONCE_MUST_BE_INCREMENTED_IF_STATE_CHANGED,
     ERR_ACCOUNT_PROCEDURES_MUST_BE_SORTED_AND_UNIQUE,
+    ERR_ACCOUNT_STORAGE_MAP_ENTRIES_DO_NOT_MATCH_MAP_ROOT,
+    ERR_ACCOUNT_STORAGE_MAP_ENTRY_KEY_IS_DUPLICATE,
+    ERR_ACCOUNT_STORAGE_MAP_ENTRY_VALUE_IS_EMPTY,
     ERR_ACCOUNT_STORAGE_SLOT_TYPE_IS_INVALID,
     ERR_ACCOUNT_TOO_MANY_PROCEDURES,
     ERR_ACCOUNT_UNKNOWN_STORAGE_SLOT_NAME,
@@ -1118,6 +1121,69 @@ async fn create_account_with_empty_storage_slots() -> anyhow::Result<()> {
         .context("failed to build account")?;
 
     TestTransactionBuilder::new(account).build()?.execute().await?;
+
+    Ok(())
+}
+
+const STORAGE_MAP_KEY: [u32; 4] = [1, 2, 3, 4];
+const STORAGE_MAP_VALUE: [u32; 4] = [5, 6, 7, 8];
+
+/// Tests that creating an account fails if the advised entries of a storage map are not exactly the
+/// entries of the map the account commits to. Duplicate entries and entries with an empty value do
+/// not change the map root, but must be rejected so the executor cannot increase the fee with them.
+#[rstest::rstest]
+#[case::tampered_value(
+    vec![(STORAGE_MAP_KEY, [9, 10, 11, 12])],
+    ERR_ACCOUNT_STORAGE_MAP_ENTRIES_DO_NOT_MATCH_MAP_ROOT,
+)]
+#[case::duplicate_entry(
+    vec![(STORAGE_MAP_KEY, STORAGE_MAP_VALUE); 2],
+    ERR_ACCOUNT_STORAGE_MAP_ENTRY_KEY_IS_DUPLICATE,
+)]
+#[case::empty_value(
+    vec![(STORAGE_MAP_KEY, STORAGE_MAP_VALUE), ([13, 14, 15, 16], [0; 4])],
+    ERR_ACCOUNT_STORAGE_MAP_ENTRY_VALUE_IS_EMPTY,
+)]
+#[tokio::test]
+async fn create_account_fails_if_storage_map_entries_are_invalid(
+    #[case] advised_entries: Vec<([u32; 4], [u32; 4])>,
+    #[case] expected_error: MasmError,
+) -> anyhow::Result<()> {
+    let storage_map = StorageMap::with_entries([(
+        StorageMapKey::from_array(STORAGE_MAP_KEY),
+        Word::from(STORAGE_MAP_VALUE),
+    )])?;
+    let map_root = storage_map.root();
+
+    let account = AccountBuilder::new([6; 32])
+        .with_components(Auth::IncrNonce)
+        .with_component(MockAccountComponent::with_slots(vec![StorageSlot::with_map(
+            StorageSlotName::mock(0),
+            storage_map,
+        )]))
+        .build()
+        .context("failed to build account")?;
+
+    // Overwrite the advised entries of the map. An entry is advised as [VALUE, KEY].
+    let advised_elements = advised_entries
+        .into_iter()
+        .flat_map(|(key, value)| {
+            Word::from(value)
+                .as_elements()
+                .iter()
+                .chain(Word::from(key).as_elements())
+                .copied()
+                .collect::<Vec<_>>()
+        })
+        .collect();
+
+    let result = TestTransactionBuilder::new(account)
+        .add_advice_map_entry(map_root, advised_elements)
+        .build()?
+        .execute()
+        .await;
+
+    assert_transaction_executor_error!(result, expected_error);
 
     Ok(())
 }

@@ -20,10 +20,11 @@ fn batch_verifier_accepts_freshly_proven_batch() -> anyhow::Result<()> {
 
     let security_level = proven.proof_security_level();
 
-    // Requiring exactly the security level the proof provides must succeed.
-    BatchVerifier::new(security_level)
+    // The minimum check is inclusive.
+    let verified_security_level = BatchVerifier::new(security_level)
         .verify(&proven)
-        .context("verifying the proven batch should succeed")?;
+        .context("requiring exactly the provided security level should succeed")?;
+    assert_eq!(verified_security_level, security_level);
 
     // Requiring even one more bit than the proof provides must fail.
     let err = BatchVerifier::new(security_level + 1).verify(&proven).unwrap_err();

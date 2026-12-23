@@ -45,15 +45,8 @@ highlight = "all"
 multiple-versions = "deny"
 skip = [
   #{ name = "ansi_term", version = "=0.11.0" },
-  { name = "cpufeatures" },
-  { name = "itertools" },
   { name = "num-bigint" },
   { name = "sha3" },
-  # Allow duplicate rand versions - miden-field uses 0.10, proptest uses 0.9.
-  { name = "getrandom" },
-  { name = "rand" },
-  { name = "rand_chacha" },
-  { name = "rand_core" },
   # prost-build's petgraph dependency uses the older hashbrown/foldhash stack.
   { name = "foldhash", version = "=0.1.5" },
   { name = "hashbrown", version = "=0.15.5" },
@@ -63,8 +56,6 @@ skip = [
   { name = "logos-derive", version = "=0.15.1" },
 ]
 skip-tree = [
-  # Allow rustc_version v0.2.x - build dependency version
-  { name = "rustc_version", version = "=0.2.*" },
   # Allow unicode-width v0.1.x - used by miden-formatting vs textwrap conflict
   { name = "unicode-width", version = "=0.1.*" },
   # Allow syn v1.x and v2.x - our derive macros need v1.x while ecosystem uses v2.x
@@ -72,6 +63,9 @@ skip-tree = [
   { name = "syn", version = "=2.0.119" },
   # Allow spin v0.9.x - legacy version used by some dependencies
   { name = "spin", version = "=0.9.*" },
+  # Allow duplicate windows-sys - legacy version used by some dependencies
+  { name = "windows-sys", version = "=0.101.0" },
+  { name = "windows-sys", version = "=0.61.2" },
 ]
 wildcards = "allow"
 
