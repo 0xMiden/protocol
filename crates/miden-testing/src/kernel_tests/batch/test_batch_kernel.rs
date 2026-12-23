@@ -5,6 +5,8 @@ use std::iter;
 
 use anyhow::Context;
 use assert_matches::assert_matches;
+use miden_processor::operation::OperationError;
+use miden_processor::{DefaultHost, Processor, ProcessorError};
 use miden_protocol::batch::{
     BatchKernel,
     INPUT_NOTE_LIST_KEY,
@@ -15,8 +17,9 @@ use miden_protocol::block::BlockNumber;
 use miden_protocol::errors::{MasmError, ProposedBatchError, ProvenBatchError, batch_kernel};
 use miden_protocol::note::NoteType;
 use miden_protocol::transaction::{ProvenTransaction, RawOutputNote, TransactionCommitments};
-use miden_protocol::vm::{AdviceInputs, ExecutionProof, PrecompileStatus};
+use miden_protocol::vm::{AdviceInputs, AdviceStack, ExecutionProof, PrecompileStatus};
 use miden_protocol::{
+    CoreLibrary,
     Felt,
     MAX_INPUT_NOTES_PER_BATCH,
     MAX_OUTPUT_NOTES_PER_BATCH,
@@ -402,6 +405,44 @@ fn batch_kernel_rejects_invalid_tx_header_length() -> anyhow::Result<()> {
 
     let result = BatchExecutor::new().execute_with_advice(batch, override_advice);
     assert_kernel_error(result, batch_kernel::ERR_BATCH_TX_HEADER_INVALID_LENGTH);
+
+    Ok(())
+}
+
+/// A transaction expiration on the advice stack that is not a u32 value is rejected before it is
+/// compared against the running minimum.
+#[test]
+fn batch_kernel_rejects_non_u32_expiration() -> anyhow::Result<()> {
+    let mut setup = setup_chain();
+    let batch = two_tx_batch(&mut setup)?;
+
+    // The kernel pops one expiration per transaction from the top of the advice stack, so replace
+    // the first one with a value just above u32::MAX. `execute_with_advice` can only append to the
+    // advice stack, so run the kernel directly.
+    let (stack_inputs, advice_inputs) = BatchKernel::prepare_inputs(&batch);
+    let (advice_stack, advice_map, merkle_store) = advice_inputs.into_parts();
+    let mut expirations = advice_stack.into_elements();
+    expirations[0] = Felt::new(u64::from(u32::MAX) + 1)?;
+    let advice_inputs = AdviceInputs::from(advice_map)
+        .with_stack(AdviceStack::from(expirations))
+        .with_merkle_store(merkle_store);
+
+    let program = BatchKernel::main();
+    let mut host = DefaultHost::default();
+    host.load_library(&CoreLibrary::default())?;
+    let error = Processor::new(&program)
+        .with_stack_inputs(stack_inputs)
+        .with_advice(advice_inputs)
+        .execute()
+        .run_sync(&mut host)
+        .expect_err("the kernel must reject a non-u32 expiration");
+    // `u32assert` raises a `U32AssertionFailed` (not a plain `FailedAssertion`), so match the
+    // variant explicitly and assert on its error code.
+    assert_matches!(
+        error.kind(),
+        ProcessorError::Operation(OperationError::U32AssertionFailed { err_code, .. })
+            if *err_code == batch_kernel::ERR_BATCH_TX_EXPIRATION_NOT_U32.code()
+    );
 
     Ok(())
 }

@@ -64,6 +64,9 @@ const ERR_BATCH_NOTE_LIST_TOO_LONG =
 const ERR_BATCH_NOTE_LIST_INVALID_LENGTH =
     "a batch note list length is not a multiple of the note entry length"
 
+const ERR_BATCH_TX_EXPIRATION_NOT_U32 =
+    "a transaction expiration block number is not a u32 value"
+
 # SORTED NOTE LIST LOADING
 # =================================================================================================
 
@@ -273,6 +276,7 @@ end
 #! - a transaction's `(INIT, FINAL, INPUT_NOTES_COMMITMENT, OUTPUT_NOTES_COMMITMENT,
 #!   LOGS_COMMITMENT, CODE_PATCH_COMMITMENT)` data piped from the advice map does not hash to its
 #!   `tx_id`.
+#! - a transaction's `expiration_block_num` is not a u32 value.
 #! - [`prepare_input_note_list`] or [`prepare_output_note_list`] fails to verify.
 #!
 #! TODO: verify that each transaction's reference block is contained in the chain MMR rooted at
@@ -366,6 +370,9 @@ pub proc prepare_batch(batch_id: BatchId)
         adv_push
         # OS => [expiration, tx_index]
         # AS => [...]
+
+        u32assert.err=ERR_BATCH_TX_EXPIRATION_NOT_U32
+        # => [expiration, tx_index]
 
         dup exec.memory::get_batch_expiration_block_num
         # => [current_min, expiration, expiration, tx_index]
