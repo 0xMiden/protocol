@@ -7,13 +7,6 @@ use miden_crypto_derive::WordWrapper;
 use miden_processor::mast::{MastNode, MastNodeExt, MastNodeId};
 
 use crate::Word;
-use crate::utils::serde::{
-    ByteReader,
-    ByteWriter,
-    Deserializable,
-    DeserializationError,
-    Serializable,
-};
 
 // ACCOUNT PROCEDURE ROOT
 // ================================================================================================
@@ -44,23 +37,6 @@ impl Display for AccountProcedureRoot {
 impl From<AccountProcedureRoot> for Word {
     fn from(root: AccountProcedureRoot) -> Self {
         *root.mast_root()
-    }
-}
-
-impl Serializable for AccountProcedureRoot {
-    fn write_into<W: ByteWriter>(&self, target: &mut W) {
-        target.write(self.0);
-    }
-
-    fn get_size_hint(&self) -> usize {
-        self.0.get_size_hint()
-    }
-}
-
-impl Deserializable for AccountProcedureRoot {
-    fn read_from<R: ByteReader>(source: &mut R) -> Result<Self, DeserializationError> {
-        let mast_root: Word = source.read()?;
-        Ok(Self::from_raw(mast_root))
     }
 }
 
@@ -103,26 +79,5 @@ impl PrettyPrint for PrintableProcedure {
             const_text("begin") + nl() + self.entrypoint().to_pretty_print(&self.mast).render(),
         ) + nl()
             + const_text("end")
-    }
-}
-
-// TESTS
-// ================================================================================================
-
-#[cfg(test)]
-mod tests {
-
-    use miden_crypto::utils::{Deserializable, Serializable};
-
-    use crate::account::{AccountCode, AccountProcedureRoot};
-
-    #[test]
-    fn test_serde_account_procedure() {
-        let account_code = AccountCode::mock();
-
-        let serialized = account_code.procedures()[0].to_bytes();
-        let deserialized = AccountProcedureRoot::read_from_bytes(&serialized).unwrap();
-
-        assert_eq!(account_code.procedures()[0], deserialized);
     }
 }
