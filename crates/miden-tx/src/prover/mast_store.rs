@@ -1,17 +1,13 @@
 use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 
-use miden_agglayer::agglayer_package;
 use miden_processor::{LoadedMastForest, MastForestStore};
+use miden_protocol::Word;
 use miden_protocol::account::AccountCode;
 use miden_protocol::assembly::mast::MastForest;
 use miden_protocol::package::loaded_mast_forest_from_package;
-use miden_protocol::transaction::TransactionKernel;
 use miden_protocol::utils::sync::RwLock;
 use miden_protocol::vm::Package;
-use miden_protocol::{CoreLibrary, ProtocolLib, Word};
-use miden_standards::StandardsLib;
-use miden_usdcx::UsdcxLibrary;
 
 // TRANSACTION MAST STORE
 // ================================================================================================
@@ -26,50 +22,19 @@ use miden_usdcx::UsdcxLibrary;
 ///
 /// The store keeps the debug info of its packages, so a data store should resolve code from it
 /// before the code registry (see
-/// [`DataStore::get_mast_forest`](crate::DataStore::get_mast_forest)). Users can load their own
-/// packages with [`Self::insert_package`], including packages that are already registered, so that
-/// their code also executes with debug info.
+/// [`DataStore::get_mast_forest`](crate::DataStore::get_mast_forest)). A new store is empty,
+/// because loading debug info is expensive and only the user knows which packages need it. Users
+/// load these packages with [`Self::insert_package`], including packages that are already
+/// registered, e.g. the protocol or standards library.
+#[derive(Default)]
 pub struct TransactionMastStore {
     mast_forests: RwLock<BTreeMap<Word, LoadedMastForest>>,
 }
 
-#[allow(clippy::new_without_default)]
 impl TransactionMastStore {
-    /// Returns a new [TransactionMastStore] instantiated with the default libraries.
-    ///
-    /// The default libraries include:
-    /// - Miden core library [`CoreLibrary`].
-    /// - Miden protocol library [`ProtocolLib`].
-    /// - Miden standards library [`StandardsLib`].
-    /// - AggLayer package [`agglayer_package`].
-    /// - USDCx library [`UsdcxLibrary`].
-    /// - Transaction kernel [`TransactionKernel::package`].
+    /// Returns a new, empty [`TransactionMastStore`].
     pub fn new() -> Self {
-        let mast_forests = RwLock::new(BTreeMap::new());
-        let store = Self { mast_forests };
-
-        // load transaction kernel MAST forest
-        let kernel = TransactionKernel::package();
-        store.insert_package(kernel.as_ref());
-
-        // load the miden-core-lib MAST forest
-        store.insert_package(CoreLibrary::default().package().as_ref());
-
-        // load protocol lib MAST forest
-        let protocol_lib = ProtocolLib::default();
-        store.insert_package(protocol_lib.as_ref());
-
-        // load standards lib MAST forest
-        let standards_lib = StandardsLib::default();
-        store.insert_package(standards_lib.as_ref());
-
-        // load agglayer lib MAST forest
-        store.insert_package(&agglayer_package());
-
-        // load usdcx lib MAST forest
-        store.insert_package(UsdcxLibrary::default().as_ref());
-
-        store
+        Self::default()
     }
 
     /// Registers all procedures of the provided [MastForest] with this store.
@@ -127,35 +92,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fresh_stores_have_same_baseline_size() {
-        // Two independently created stores should have the same number of entries
-        // (only the default libraries). This verifies that creating per-call stores
-        // in LocalTransactionProver::prove() doesn't accumulate state — each fresh
-        // store starts from the same baseline.
-        let store1 = TransactionMastStore::new();
-        let store2 = TransactionMastStore::new();
-        assert_eq!(store1.len(), store2.len());
-        assert!(store1.len() > 0, "default libraries should populate the store");
-    }
-
-    #[test]
-    fn insert_does_not_affect_other_stores() {
-        // Inserting into one store must not affect another. This models the
-        // per-call store approach in LocalTransactionProver::prove() — each call
-        // creates a fresh store and loads only the current transaction's code.
-        // A second prove() call should start from the same baseline, not carry
-        // over entries from the first.
-        let store1 = TransactionMastStore::new();
-        let baseline = store1.len();
-
-        // Simulate loading account code by inserting the kernel forest again
-        // (it adds no new entries since they already exist, but this exercises
-        // the insert path without needing to construct a custom MastForest)
-        let kernel_forest = TransactionKernel::package().mast_forest().clone();
-        store1.insert(kernel_forest);
-
-        // A fresh store should be at exactly the same baseline
-        let store2 = TransactionMastStore::new();
-        assert_eq!(store2.len(), baseline, "new store must not inherit entries from others");
+    fn new_store_is_empty() {
+        assert_eq!(TransactionMastStore::new().len(), 0);
     }
 }
