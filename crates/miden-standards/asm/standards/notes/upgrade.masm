@@ -426,19 +426,19 @@ proc insert_slot_data(
     # => [is_map_slot, slot_data_end_ptr, name_end_ptr, slot_ptr]
 
     if.true
-        padw dup.6 add.CREATED_SLOT_VALUE_OFFSET mem_loadw_le
-        # => [MAP_ROOT, slot_data_end_ptr, name_end_ptr, slot_ptr]
+        padw movup.6 add.CREATED_SLOT_VALUE_OFFSET mem_loadw_le
+        # => [MAP_ROOT, slot_data_end_ptr, name_end_ptr]
 
         # the map entries start where the name ends
-        dup.5 movdn.4
-        # => [MAP_ROOT, map_entries_ptr, slot_data_end_ptr, name_end_ptr, slot_ptr]
+        movup.5 movdn.4
+        # => [MAP_ROOT, map_entries_ptr, slot_data_end_ptr]
 
         adv.insert_mem dropw drop
-        # => [slot_data_end_ptr, name_end_ptr, slot_ptr]
+        # => [slot_data_end_ptr]
+    else
+        movdn.2 drop drop
+        # => [slot_data_end_ptr]
     end
-    # => [slot_data_end_ptr, name_end_ptr, slot_ptr]
-
-    movdn.2 drop drop
     # => [slot_data_end_ptr]
 end
 
