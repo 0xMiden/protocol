@@ -81,6 +81,9 @@ const ERR_ACCOUNT_STORAGE_SLOT_TYPE_IS_INVALID =
 const ERR_ACCOUNT_STORAGE_SLOT_RESERVED_ELEMENT_MUST_BE_ZERO =
     "reserved element of an account storage slot must be zero"
 
+const ERR_ACCOUNT_CALLBACK_SLOT_REQUIRES_ENABLED_ASSET_CALLBACK_FLAG =
+    "an account whose storage contains an asset callback slot must have the asset callback flag enabled"
+
 const ERR_ACCOUNT_PROCEDURES_MUST_BE_SORTED_AND_UNIQUE =
     "account procedures following the authentication procedure must be unique and sorted in ascending order"
 
@@ -142,9 +145,6 @@ const ERR_ACCOUNT_UPGRADE_STORAGE_SLOT_REMOVAL_UNSUPPORTED =
 
 const ERR_ACCOUNT_UPGRADE_STORAGE_SLOT_ALREADY_EXISTS =
     "storage slot created by an account upgrade already exists"
-
-const ERR_ACCOUNT_UPGRADE_CALLBACK_SLOT_REQUIRES_ENABLED_ASSET_CALLBACK_FLAG =
-    "account upgrade cannot create an asset callback slot if the account ID does not enable asset callbacks"
 
 const ERR_ACCOUNT_UPGRADE_NOT_ALLOWED_IN_AUTH_PROCEDURE =
     "an account cannot be upgraded in the authentication procedure"
@@ -1154,7 +1154,8 @@ end
 #! - the created slots are not strictly sorted by slot ID.
 #! - the created slots do not match CREATED_SLOTS_COMMITMENT.
 #! - a created slot already exists.
-#! - a created slot is invalid (see validate_created_storage_slot).
+#! - a created slot is invalid (see validate_storage_slot).
+#! - the entries of a created map slot do not match its root.
 proc upgrade_storage(storage_upgrade_commitment: Commitment)
     # verify the commitments to the created and the removed slots
     # ---------------------------------------------------------------------------------------------
@@ -1255,7 +1256,8 @@ proc upgrade_storage(storage_upgrade_commitment: Commitment)
             # => [patch_op, initial_slot_idx, initial_slot_idx', created_slot_idx,
             #     num_initial_slots, created_slots_end_idx, STORAGE_UPGRADE_COMMITMENT]
         else
-            dup.1 exec.validate_created_storage_slot
+            dup.1 exec.validate_storage_slot
+            dup.1 exec.insert_new_storage_slot
             # => [initial_slot_idx, created_slot_idx, num_initial_slots, created_slots_end_idx,
             #     STORAGE_UPGRADE_COMMITMENT]
 
@@ -1352,86 +1354,6 @@ proc is_initial_slot_next(
         movdn.2 drop drop
         # => [is_initial_slot_next]
     end
-end
-
-#! Validates the created storage slot at the provided index.
-#!
-#! The created map slot's entries are inserted into its link map, so that the account patch commits
-#! to them.
-#!
-#! Inputs:
-#!   Operand stack: [slot_idx]
-#!   Advice map: { MAP_ROOT: [MAP_ENTRIES] }
-#! Outputs:
-#!   Operand stack: []
-#!
-#! Where:
-#! - slot_idx is the index of the created slot.
-#! - MAP_ROOT and MAP_ENTRIES are the root and entries of the slot, if it is a map slot.
-#!
-#! Panics if:
-#! - the reserved element of the slot record is not zero.
-#! - the slot type is not a supported storage slot type.
-#! - the slot is an asset callback slot and the account ID does not enable asset callbacks.
-#! - the entries of a map slot do not match its root.
-proc validate_created_storage_slot(slot_idx: u8)
-    padw dup.4 exec.slot_idx_to_ptr mem_loadw_le
-    # => [reserved, slot_type, slot_id_suffix, slot_id_prefix, slot_idx]
-
-    assertz.err=ERR_ACCOUNT_STORAGE_SLOT_RESERVED_ELEMENT_MUST_BE_ZERO
-    # => [slot_type, slot_id_suffix, slot_id_prefix, slot_idx]
-
-    dup eq.STORAGE_SLOT_TYPE_VALUE dup.1 eq.STORAGE_SLOT_TYPE_MAP or
-    assert.err=ERR_ACCOUNT_STORAGE_SLOT_TYPE_IS_INVALID
-    # => [slot_type, slot_id_suffix, slot_id_prefix, slot_idx]
-
-    movdn.2 exec.assert_asset_callback_slot_allowed
-    # => [slot_type, slot_idx]
-
-    eq.STORAGE_SLOT_TYPE_MAP
-    # => [is_map_slot_type, slot_idx]
-
-    if.true
-        dup exec.slot_idx_to_ptr exec.get_item_raw
-        # => [MAP_ROOT, slot_idx]
-
-        movup.4 exec.memory::get_account_patch_storage_map_ptr
-        # => [link_map_ptr, MAP_ROOT]
-
-        exec.insert_and_validate_storage_map
-        # => []
-    else
-        drop
-        # => []
-    end
-end
-
-#! Asserts that the account ID enables asset callbacks if the provided slot is an asset callback
-#! slot.
-#!
-#! This is the same check that the prologue performs for the storage of a new account.
-#!
-#! Inputs:  [slot_id_suffix, slot_id_prefix]
-#! Outputs: []
-#!
-#! Panics if:
-#! - the slot is an asset callback slot and the account ID does not enable asset callbacks.
-proc assert_asset_callback_slot_allowed(slot_id: StorageSlotId)
-    dup.1 dup.1 push.ON_BEFORE_ASSET_ADDED_TO_ACCOUNT_PROC_ROOT_SLOT[0..2] exec.is_slot_id_eq
-    # => [is_account_callback_slot, slot_id_suffix, slot_id_prefix]
-
-    movdn.2 push.ON_BEFORE_NOTE_SEALED_PROC_ROOT_SLOT[0..2] exec.is_slot_id_eq
-    # => [is_note_callback_slot, is_account_callback_slot]
-
-    or
-    # => [is_callback_slot]
-
-    exec.memory::get_native_account_id drop exec.account_id::asset_callback_flag
-    # => [has_callbacks, is_callback_slot]
-
-    not and
-    assertz.err=ERR_ACCOUNT_UPGRADE_CALLBACK_SLOT_REQUIRES_ENABLED_ASSET_CALLBACK_FLAG
-    # => []
 end
 
 #! Activates the pending storage upgrade of the native account, if any.
@@ -1583,9 +1505,8 @@ pub proc validate_seed()
     # => []
 end
 
-#! Validates that slot IDs are sorted in ascending order, that slot IDs are unique, that every
-#! slot's type belongs to the set of supported types (value or map), and that the reserved element
-#! of every slot record is zero.
+#! Validates that slot IDs are sorted in ascending order, that slot IDs are unique, and that every
+#! slot is valid.
 #!
 #! Validation should only ever happen on the storage of the native account.
 #!
@@ -1595,14 +1516,13 @@ end
 #! Panics if:
 #! - each slot's ID is not strictly less than the next slot's ID.
 #!    - this ensures sorting and uniqueness among slot IDs.
-#! - any slot has a type that is not a supported storage slot type.
-#! - any slot's reserved element is not zero.
+#! - any slot is invalid (see validate_storage_slot).
 pub proc validate_storage()
     exec.memory::get_native_num_storage_slots
     # => [num_slots]
 
-    # iterate over all slots from the last one down to slot 0, validating each slot's type and
-    # reserved element and comparing each slot's ID against the previous slot's ID
+    # iterate over all slots from the last one down to slot 0, validating each slot and comparing
+    # its ID against the previous slot's ID
     dup neq.0
     # => [should_loop, num_slots]
 
@@ -1613,17 +1533,7 @@ pub proc validate_storage()
         sub.1
         # => [curr_slot_idx]
 
-        dup exec.get_native_storage_slot_type
-        # => [slot_type, curr_slot_idx]
-
-        # assert the slot type is value or map
-        dup eq.STORAGE_SLOT_TYPE_VALUE swap eq.STORAGE_SLOT_TYPE_MAP or
-        assert.err=ERR_ACCOUNT_STORAGE_SLOT_TYPE_IS_INVALID
-        # => [curr_slot_idx]
-
-        # assert the reserved element of the slot record is zero
-        dup exec.get_native_slot_reserved eq.0
-        assert.err=ERR_ACCOUNT_STORAGE_SLOT_RESERVED_ELEMENT_MUST_BE_ZERO
+        dup exec.validate_storage_slot
         # => [curr_slot_idx]
 
         # compare the slot's ID against the previous slot's ID, unless this is slot 0
@@ -1656,6 +1566,69 @@ pub proc validate_storage()
     # => [curr_slot_idx]
 
     drop
+    # => []
+end
+
+#! Validates the storage slot of the native account at the provided index.
+#!
+#! WARNING: The index must be in bounds.
+#!
+#! Inputs:  [slot_idx]
+#! Outputs: []
+#!
+#! Panics if:
+#! - the reserved element of the slot record is not zero.
+#! - the slot type is not a supported storage slot type.
+#! - the slot is an asset callback slot and the account ID does not enable asset callbacks.
+proc validate_storage_slot(slot_idx: u8)
+    padw movup.4 exec.slot_idx_to_ptr mem_loadw_le
+    # => [reserved, slot_type, slot_id_suffix, slot_id_prefix]
+
+    assertz.err=ERR_ACCOUNT_STORAGE_SLOT_RESERVED_ELEMENT_MUST_BE_ZERO
+    # => [slot_type, slot_id_suffix, slot_id_prefix]
+
+    # assert the slot type is value or map
+    dup eq.STORAGE_SLOT_TYPE_VALUE swap eq.STORAGE_SLOT_TYPE_MAP or
+    assert.err=ERR_ACCOUNT_STORAGE_SLOT_TYPE_IS_INVALID
+    # => [slot_id_suffix, slot_id_prefix]
+
+    exec.assert_asset_callback_slot_allowed
+    # => []
+end
+
+#! Asserts that the account ID of the native account enables asset callbacks if the provided slot is
+#! an asset callback slot.
+#!
+#! The kernel decides whether to invoke an account's asset callbacks solely from the asset callback
+#! flag encoded in its account ID, and that flag is immutable once the ID is ground. A callback slot
+#! installed on an account whose flag is disabled would therefore look correctly configured while
+#! never being invoked, silently and permanently disabling whatever the callback enforces.
+#!
+#! The reverse is allowed: the flag can be enabled without callback slots present, so that an
+#! account retains the ability to add a callback slot via an account upgrade later, which is
+#! particularly useful if new types of callbacks are introduced.
+#!
+#! Inputs:  [slot_id_suffix, slot_id_prefix]
+#! Outputs: []
+#!
+#! Panics if:
+#! - the slot is an asset callback slot and the account ID does not enable asset callbacks.
+proc assert_asset_callback_slot_allowed(slot_id: StorageSlotId)
+    dup.1 dup.1 push.ON_BEFORE_ASSET_ADDED_TO_ACCOUNT_PROC_ROOT_SLOT[0..2] exec.is_slot_id_eq
+    # => [is_account_callback_slot, slot_id_suffix, slot_id_prefix]
+
+    movdn.2 push.ON_BEFORE_NOTE_SEALED_PROC_ROOT_SLOT[0..2] exec.is_slot_id_eq
+    # => [is_note_callback_slot, is_account_callback_slot]
+
+    or
+    # => [is_callback_slot]
+
+    exec.memory::get_native_account_id drop exec.account_id::asset_callback_flag
+    # => [has_callbacks, is_callback_slot]
+
+    # reject the case where the slot is a callback slot but the flag is disabled
+    not and
+    assertz.err=ERR_ACCOUNT_CALLBACK_SLOT_REQUIRES_ENABLED_ASSET_CALLBACK_FLAG
     # => []
 end
 
@@ -2073,25 +2046,7 @@ pub proc insert_new_storage()
         sub.1
         # => [slot_idx]
 
-        dup exec.get_native_storage_slot_type
-        # => [slot_type, slot_idx]
-
-        push.STORAGE_SLOT_TYPE_MAP eq
-        # => [is_map_slot_type, slot_idx]
-
-        if.true
-            dup exec.slot_idx_to_ptr
-            # => [slot_ptr, slot_idx]
-
-            exec.get_item_raw
-            # => [MAP_ROOT, slot_idx]
-
-            dup.4 exec.memory::get_account_patch_storage_map_ptr
-            # => [link_map_ptr, MAP_ROOT, slot_idx]
-
-            exec.insert_and_validate_storage_map
-            # => [slot_idx]
-        end
+        dup exec.insert_new_storage_slot
         # => [slot_idx]
 
         dup neq.0
@@ -2101,6 +2056,42 @@ pub proc insert_new_storage()
 
     drop
     # => []
+end
+
+#! Inserts the entries of the new storage slot at the provided index into its link map if it is a map
+#! slot, so that the account patch commits to them.
+#!
+#! This is a no-op for value slots.
+#!
+#! Inputs:
+#!   Operand stack: [slot_idx]
+#!   Advice map: { MAP_ROOT: [MAP_ENTRIES] }
+#! Outputs:
+#!   Operand stack: []
+#!
+#! Where:
+#! - slot_idx is the index of the new slot.
+#! - MAP_ROOT and MAP_ENTRIES are the root and entries of the slot, if it is a map slot.
+#!
+#! Panics if:
+#! - the entries of a map slot do not match its root.
+proc insert_new_storage_slot(slot_idx: u8)
+    dup exec.get_native_storage_slot_type eq.STORAGE_SLOT_TYPE_MAP
+    # => [is_map_slot_type, slot_idx]
+
+    if.true
+        dup exec.slot_idx_to_ptr exec.get_item_raw
+        # => [MAP_ROOT, slot_idx]
+
+        movup.4 exec.memory::get_account_patch_storage_map_ptr
+        # => [link_map_ptr, MAP_ROOT]
+
+        exec.insert_and_validate_storage_map
+        # => []
+    else
+        drop
+        # => []
+    end
 end
 
 #! Inserts the entries of the storage map with the provided root into the provided link map and
@@ -2277,26 +2268,6 @@ pub proc get_native_slot_id(index: u8) -> StorageSlotId
 
     exec.get_slot_id_inner
     # => [slot_id_suffix, slot_id_prefix]
-end
-
-#! Gets the reserved element of the storage slot at the provided index for the native account.
-#!
-#! WARNING: The index must be in bounds.
-#!
-#! Inputs:  [index]
-#! Outputs: [reserved]
-#!
-#! Where:
-#! - index is the index of the slot.
-#! - reserved is the reserved element of the slot record, which must be zero per the canonical
-#!   encoding.
-proc get_native_slot_reserved(index: u8) -> felt
-    exec.slot_idx_to_ptr
-    # => [slot_ptr]
-
-    # the reserved element is the first element of the slot record
-    mem_load
-    # => [reserved]
 end
 
 #! Gets the slot ID of the storage slot pointed at by slot_ptr.
