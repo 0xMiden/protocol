@@ -146,12 +146,12 @@ impl UpgradeNote {
     // CONSTANTS
     // --------------------------------------------------------------------------------------------
 
-    /// Numbers of storage items of an Upgrade note: at least the header and the root of the new
-    /// authentication procedure.
+    /// Numbers of storage items of an Upgrade note: at least the headers of the code and storage
+    /// upgrade and the root of the new authentication procedure.
     ///
     /// The note script rejects storage whose number of items does not match the counts it contains.
     pub const NUM_STORAGE_ITEMS: NumStorageItems = NumStorageItems::Range {
-        min: 2 * Word::NUM_ELEMENTS,
+        min: 3 * Word::NUM_ELEMENTS,
         max: MAX_NOTE_STORAGE_ITEMS,
     };
 
@@ -207,25 +207,17 @@ impl UpgradeNote {
     ///
     /// Returns an error if the upgrade does not fit into the note storage.
     fn to_note_storage(&self) -> Result<NoteStorage, NoteError> {
-        let removed_procedures = self.code_upgrade.removed_procedures();
-        let added_procedures = self.code_upgrade.added_procedures();
-        let new_auth_procedure =
-            self.code_upgrade.new_auth_procedure().map_or(Word::empty(), Word::from);
-
-        let mut items = vec![
-            Felt::from(removed_procedures.len() as u32),
-            Felt::from(added_procedures.len() as u32),
+        let mut storage_items = self.code_upgrade.to_elements();
+        storage_items.extend([
             Felt::from(self.created_slots.len() as u32),
             Felt::ZERO,
-        ];
-        items.extend(new_auth_procedure);
-        items.extend(
-            removed_procedures.iter().chain(added_procedures).copied().flat_map(Word::from),
-        );
+            Felt::ZERO,
+            Felt::ZERO,
+        ]);
 
         for (name, content) in &self.created_slots {
             let header = StorageSlotHeader::new(name.clone(), content.slot_type(), content.value());
-            items.extend(header.to_double_word());
+            storage_items.extend(header.to_double_word());
         }
 
         for (name, content) in &self.created_slots {
@@ -237,17 +229,17 @@ impl UpgradeNote {
                     .map(|(key, value)| DoubleWord::new(*value, Word::from(*key)))
                     .collect(),
             };
-            items.extend([
+            storage_items.extend([
                 Felt::from((name.len() / Word::NUM_ELEMENTS) as u32),
                 Felt::from(map_entries.len() as u32),
                 Felt::ZERO,
                 Felt::ZERO,
             ]);
-            items.extend(name);
-            items.extend(map_entries.into_iter().flatten());
+            storage_items.extend(name);
+            storage_items.extend(map_entries.into_iter().flatten());
         }
 
-        NoteStorage::new(items)
+        NoteStorage::new(storage_items)
     }
 }
 
@@ -422,7 +414,9 @@ mod tests {
         assert_eq!(note.metadata().note_type(), NoteType::Public);
         assert_eq!(note.metadata().tag(), NoteTag::with_account_target(target));
         assert_eq!(note.assets().num_assets(), 0);
-        assert_eq!(note.storage().items(), expected_upgrade.to_elements());
+        // the header of the storage upgrade is empty because the note creates no slots
+        let expected_storage = [expected_upgrade.to_elements(), Word::empty().to_vec()].concat();
+        assert_eq!(note.storage().items(), expected_storage);
         assert_eq!(NetworkAccountTarget::try_from(note.attachments())?.target_id(), target);
 
         Ok(())
@@ -432,17 +426,19 @@ mod tests {
     /// slot is rejected.
     #[test]
     fn upgrade_note_rejects_too_many_storage_items() -> anyhow::Result<()> {
-        const MAX_NUM_ROOTS: u32 = 254;
+        const MAX_NUM_ROOTS: u32 = 253;
+        const NUM_REMOVED: u32 = MAX_NUM_ROOTS / 2;
+        const NUM_ADDED: u32 = MAX_NUM_ROOTS - NUM_REMOVED;
 
-        let note = Note::from(upgrade_note(MAX_NUM_ROOTS / 2, MAX_NUM_ROOTS / 2).build()?);
+        let note = Note::from(upgrade_note(NUM_REMOVED, NUM_ADDED).build()?);
         assert_eq!(note.storage().items().len(), MAX_NOTE_STORAGE_ITEMS);
 
         assert_matches!(
-            upgrade_note(MAX_NUM_ROOTS / 2, MAX_NUM_ROOTS / 2 + 1).build(),
+            upgrade_note(NUM_REMOVED, NUM_ADDED + 1).build(),
             Err(NoteError::TooManyStorageItems(_))
         );
         assert_matches!(
-            upgrade_note(MAX_NUM_ROOTS / 2, MAX_NUM_ROOTS / 2)
+            upgrade_note(NUM_REMOVED, NUM_ADDED)
                 .create_slot(StorageSlot::with_empty_value(StorageSlotName::new("test::value")?))
                 .build(),
             Err(NoteError::TooManyStorageItems(_))

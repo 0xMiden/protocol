@@ -13,14 +13,15 @@ use miden::standards::note::note_target
 # Memory base at which the note storage is written by `active_note::get_storage`.
 const STORAGE_PTR = 0
 
-# Memory address of the number of created slots in the header of the Upgrade note storage.
-const NUM_CREATED_SLOTS_PTR = STORAGE_PTR + 2
+# Memory addresses of the number of removed and added procedure roots in the Upgrade note storage.
+const NUM_REMOVED_ROOTS_PTR = STORAGE_PTR
+const NUM_ADDED_ROOTS_PTR = STORAGE_PTR + 1
 
 # Memory address of the new authentication procedure root in the Upgrade note storage.
 const NEW_AUTH_ROOT_PTR = STORAGE_PTR + 4
 
 # Memory address of the removed procedure roots in the Upgrade note storage, which the added
-# procedure roots, the created slots and the slot data follow.
+# procedure roots and the storage upgrade follow.
 const REMOVED_ROOTS_PTR = STORAGE_PTR + 8
 
 # Number of elements of a CREATED_SLOT record and the offset of the slot value in it.
@@ -65,11 +66,13 @@ const ERR_UPGRADE_NOTE_IS_NOT_PUBLIC = "upgrade note must be public"
 #! The upgrade is read from the note storage:
 #! ```text
 #! [
-#!   num_removed_roots, num_added_roots, num_created_slots, 0,
-#!   NEW_AUTH_ROOT, [REMOVED_ROOT*], [ADDED_ROOT*], [CREATED_SLOT*], [SLOT_DATA*]
+#!   num_removed_roots, num_added_roots, 0, 0, NEW_AUTH_ROOT, [REMOVED_ROOT*], [ADDED_ROOT*],
+#!   num_created_slots, 0, 0, 0, [CREATED_SLOT*], [SLOT_DATA*]
 #! ]
 #! ```
 #! where:
+#! - the first line is the encoding of the code upgrade, see the Rust
+#!   `AccountCodeUpgrade::to_elements`.
 #! - the roots in each list are sorted in ascending order.
 #! - NEW_AUTH_ROOT is the empty word if the upgrade keeps the current authentication procedure.
 #! - CREATED_SLOT is `[0, slot_type, slot_id_suffix, slot_id_prefix, SLOT_VALUE]`, sorted by slot
@@ -100,8 +103,8 @@ const ERR_UPGRADE_NOTE_IS_NOT_PUBLIC = "upgrade note must be public"
 #! Panics if:
 #! - the note is not public.
 #! - the consuming account is not the note's target account, or the target attachment is missing.
-#! - the padding of the header or of a slot data item is not zero.
-#! - the counts in the header or in a slot data item are not u32 values or do not match the number
+#! - the padding of a header or of a slot data item is not zero.
+#! - the counts in a header or in a slot data item are not u32 values or do not match the number
 #!   of storage items.
 #! - the advice map already holds a different value under a key that the script inserts, e.g.
 #!   provided through the transaction arguments.
@@ -128,51 +131,66 @@ pub proc main(args: NoteArgs)
     add.STORAGE_PTR
     # => [storage_end_ptr, pad(16)]
 
-    # validate the header
+    # compute the end of the code upgrade
     # ---------------------------------------------------------------------------------------------
 
-    padw mem_loadw_le.STORAGE_PTR
-    # => [num_removed_roots, num_added_roots, num_created_slots, 0, storage_end_ptr, pad(16)]
-
-    movup.3 assertz.err=ERR_UPGRADE_NOTE_HEADER_PADDING_NOT_ZERO
-    # => [num_removed_roots, num_added_roots, num_created_slots, storage_end_ptr, pad(16)]
+    # the kernel validates the padding that follows the counts
+    mem_load.NUM_ADDED_ROOTS_PTR mem_load.NUM_REMOVED_ROOTS_PTR
+    # => [num_removed_roots, num_added_roots, storage_end_ptr, pad(16)]
 
     # the u32 counts cannot make the pointers wrap around the field modulus
     u32assert2.err=ERR_UPGRADE_NOTE_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS
-    movup.2 u32assert.err=ERR_UPGRADE_NOTE_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS movdn.2
-    # => [num_removed_roots, num_added_roots, num_created_slots, storage_end_ptr, pad(16)]
+    # => [num_removed_roots, num_added_roots, storage_end_ptr, pad(16)]
 
     mul.WORD_NUM_ELEMENTS add.REMOVED_ROOTS_PTR
-    # => [removed_roots_end_ptr, num_added_roots, num_created_slots, storage_end_ptr, pad(16)]
+    # => [removed_roots_end_ptr, num_added_roots, storage_end_ptr, pad(16)]
 
     swap mul.WORD_NUM_ELEMENTS dup.1 add
-    # => [added_roots_end_ptr, removed_roots_end_ptr, num_created_slots, storage_end_ptr, pad(16)]
-
-    movup.2 mul.CREATED_SLOT_NUM_ELEMENTS dup.1 add
-    # => [created_slots_end_ptr, added_roots_end_ptr, removed_roots_end_ptr, storage_end_ptr,
-    #     pad(16)]
+    # => [added_roots_end_ptr, removed_roots_end_ptr, storage_end_ptr, pad(16)]
 
     u32assert.err=ERR_UPGRADE_NOTE_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS
-    dup dup.4 u32lte assert.err=ERR_UPGRADE_NOTE_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS
-    # => [created_slots_end_ptr, added_roots_end_ptr, removed_roots_end_ptr, storage_end_ptr,
+    # => [added_roots_end_ptr, removed_roots_end_ptr, storage_end_ptr, pad(16)]
+
+    # validate the storage upgrade header, which follows the added roots
+    # ---------------------------------------------------------------------------------------------
+
+    padw dup.4 mem_loadw_le
+    # => [num_created_slots, 0, 0, 0, added_roots_end_ptr, removed_roots_end_ptr, storage_end_ptr,
     #     pad(16)]
+
+    movup.3 assertz.err=ERR_UPGRADE_NOTE_HEADER_PADDING_NOT_ZERO
+    movup.2 assertz.err=ERR_UPGRADE_NOTE_HEADER_PADDING_NOT_ZERO
+    swap assertz.err=ERR_UPGRADE_NOTE_HEADER_PADDING_NOT_ZERO
+    # => [num_created_slots, added_roots_end_ptr, removed_roots_end_ptr, storage_end_ptr, pad(16)]
+
+    u32assert.err=ERR_UPGRADE_NOTE_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS
+    # => [num_created_slots, added_roots_end_ptr, removed_roots_end_ptr, storage_end_ptr, pad(16)]
+
+    # the created slots follow the header
+    dup.1 add.WORD_NUM_ELEMENTS
+    # => [created_slots_ptr, num_created_slots, added_roots_end_ptr, removed_roots_end_ptr,
+    #     storage_end_ptr, pad(16)]
+
+    swap mul.CREATED_SLOT_NUM_ELEMENTS dup.1 add
+    # => [created_slots_end_ptr, created_slots_ptr, added_roots_end_ptr, removed_roots_end_ptr,
+    #     storage_end_ptr, pad(16)]
+
+    u32assert.err=ERR_UPGRADE_NOTE_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS
+    dup dup.5 u32lte assert.err=ERR_UPGRADE_NOTE_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS
+    # => [created_slots_end_ptr, created_slots_ptr, added_roots_end_ptr, removed_roots_end_ptr,
+    #     storage_end_ptr, pad(16)]
 
     # insert the code and storage upgrade into the advice map
     # ---------------------------------------------------------------------------------------------
 
-    dup.1 dup.3
-    # => [removed_roots_end_ptr, added_roots_end_ptr, created_slots_end_ptr, added_roots_end_ptr,
-    #     removed_roots_end_ptr, storage_end_ptr, pad(16)]
+    movup.2 movup.3
+    # => [removed_roots_end_ptr, added_roots_end_ptr, created_slots_end_ptr, created_slots_ptr,
+    #     storage_end_ptr, pad(16)]
 
     exec.insert_code_upgrade
-    # => [CODE_UPGRADE_COMMITMENT, created_slots_end_ptr, added_roots_end_ptr,
-    #     removed_roots_end_ptr, storage_end_ptr, pad(16)]
-
-    movup.6 drop
-    # => [CODE_UPGRADE_COMMITMENT, created_slots_end_ptr, added_roots_end_ptr, storage_end_ptr,
+    # => [CODE_UPGRADE_COMMITMENT, created_slots_end_ptr, created_slots_ptr, storage_end_ptr,
     #     pad(16)]
 
-    # the created slots start where the added roots end
     movup.6 movup.5 movup.6
     # => [created_slots_ptr, created_slots_end_ptr, storage_end_ptr, CODE_UPGRADE_COMMITMENT,
     #     pad(16)]
@@ -199,8 +217,7 @@ end
 
 #! Inserts the code upgrade in the note storage into the advice map and returns its commitment.
 #!
-#! The advice map value is the note storage up to the end of the added roots, in which the number of
-#! created slots is overwritten with zero, since the encoding of a code upgrade has padding there.
+#! The advice map value is the note storage up to the end of the added roots.
 #!
 #! Inputs:  [removed_roots_end_ptr, added_roots_end_ptr]
 #! Outputs: [CODE_UPGRADE_COMMITMENT]
@@ -213,9 +230,6 @@ proc insert_code_upgrade(
     removed_roots_end_ptr: ptr<word>,
     added_roots_end_ptr: ptr<word>
 ) -> CodeUpgradeCommitment
-    push.0 mem_store.NUM_CREATED_SLOTS_PTR
-    # => [removed_roots_end_ptr, added_roots_end_ptr]
-
     padw mem_loadw_le.NEW_AUTH_ROOT_PTR
     # => [NEW_AUTH_ROOT, removed_roots_end_ptr, added_roots_end_ptr]
 
@@ -223,14 +237,13 @@ proc insert_code_upgrade(
     dup.5 dup.5 exec.eidos::hash_words
     # => [ADDED_ROOTS_COMMITMENT, NEW_AUTH_ROOT, removed_roots_end_ptr, added_roots_end_ptr]
 
-    dup.8 push.REMOVED_ROOTS_PTR exec.eidos::hash_words
-    # => [REMOVED_ROOTS_COMMITMENT, ADDED_ROOTS_COMMITMENT, NEW_AUTH_ROOT, removed_roots_end_ptr,
-    #     added_roots_end_ptr]
+    movup.8 push.REMOVED_ROOTS_PTR exec.eidos::hash_words
+    # => [REMOVED_ROOTS_COMMITMENT, ADDED_ROOTS_COMMITMENT, NEW_AUTH_ROOT, added_roots_end_ptr]
 
     exec.native_account::compute_code_upgrade_commitment
-    # => [CODE_UPGRADE_COMMITMENT, removed_roots_end_ptr, added_roots_end_ptr]
+    # => [CODE_UPGRADE_COMMITMENT, added_roots_end_ptr]
 
-    movup.4 drop push.STORAGE_PTR movdn.4
+    push.STORAGE_PTR movdn.4
     # => [CODE_UPGRADE_COMMITMENT, storage_ptr, added_roots_end_ptr]
 
     adv.insert_mem movup.4 drop movup.4 drop

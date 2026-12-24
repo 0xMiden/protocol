@@ -1410,13 +1410,18 @@ async fn test_auth_network_account_rejects_private_upgrade_note() -> anyhow::Res
     Ok(())
 }
 
-/// Returns the storage of an upgrade note with the given header, an empty new auth procedure root
-/// and procedure roots with the given seeds.
-fn upgrade_note_storage(header: [Felt; 4], root_seeds: &[u32]) -> Vec<Felt> {
-    header
+/// Returns the storage of an upgrade note with the given headers of the code and storage upgrade,
+/// an empty new auth procedure root and procedure roots with the given seeds.
+fn upgrade_note_storage(
+    code_header: [Felt; 4],
+    root_seeds: &[u32],
+    storage_header: [Felt; 4],
+) -> Vec<Felt> {
+    code_header
         .into_iter()
         .chain(Word::empty())
         .chain(root_seeds.iter().flat_map(|seed| Word::from([*seed, 0, 0, 0])))
+        .chain(storage_header)
         .collect()
 }
 
@@ -1440,8 +1445,9 @@ fn created_slot_note_storage(modify: impl FnOnce(&mut Vec<Felt>)) -> anyhow::Res
 }
 
 /// The index of the slot data in the storage returned by [`created_slot_note_storage`], which
-/// follows the header, the new auth procedure root and the created slot.
-const SLOT_DATA_IDX: usize = 16;
+/// follows the code upgrade header, the new auth procedure root, the storage upgrade header and the
+/// created slot.
+const SLOT_DATA_IDX: usize = 20;
 
 /// Executes a transaction in which an upgradeable network account consumes a note from its owner
 /// that carries the upgrade note script and `storage`.
@@ -1474,19 +1480,43 @@ async fn consume_upgrade_note_with_storage(
 #[rstest]
 #[case::empty(vec![], ERR_UPGRADE_NOTE_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS)]
 #[case::missing_root(
-    upgrade_note_storage([Felt::ONE, Felt::ZERO, Felt::ZERO, Felt::ZERO], &[]),
+    upgrade_note_storage([Felt::ONE, Felt::ZERO, Felt::ZERO, Felt::ZERO], &[], [Felt::ZERO; 4]),
     ERR_UPGRADE_NOTE_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS,
 )]
 #[case::extra_root(
-    upgrade_note_storage([Felt::ZERO, Felt::ONE, Felt::ZERO, Felt::ZERO], &[1, 2]),
+    upgrade_note_storage([Felt::ZERO, Felt::ONE, Felt::ZERO, Felt::ZERO], &[1, 2], [Felt::ZERO; 4]),
     ERR_UPGRADE_NOTE_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS,
 )]
 #[case::missing_created_slot(
-    upgrade_note_storage([Felt::ZERO, Felt::ONE, Felt::ONE, Felt::ZERO], &[1]),
+    upgrade_note_storage(
+        [Felt::ZERO, Felt::ONE, Felt::ZERO, Felt::ZERO],
+        &[1],
+        [Felt::ONE, Felt::ZERO, Felt::ZERO, Felt::ZERO],
+    ),
     ERR_UPGRADE_NOTE_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS,
 )]
-#[case::non_zero_header_padding(
-    upgrade_note_storage([Felt::ZERO, Felt::ONE, Felt::ZERO, Felt::ONE], &[1]),
+#[case::non_zero_storage_header_padding_1(
+    upgrade_note_storage(
+        [Felt::ZERO, Felt::ONE, Felt::ZERO, Felt::ZERO],
+        &[1],
+        [Felt::ZERO, Felt::ONE, Felt::ZERO, Felt::ZERO],
+    ),
+    ERR_UPGRADE_NOTE_HEADER_PADDING_NOT_ZERO,
+)]
+#[case::non_zero_storage_header_padding_2(
+    upgrade_note_storage(
+        [Felt::ZERO, Felt::ONE, Felt::ZERO, Felt::ZERO],
+        &[1],
+        [Felt::ZERO, Felt::ZERO, Felt::ONE, Felt::ZERO],
+    ),
+    ERR_UPGRADE_NOTE_HEADER_PADDING_NOT_ZERO,
+)]
+#[case::non_zero_storage_header_padding_3(
+    upgrade_note_storage(
+        [Felt::ZERO, Felt::ONE, Felt::ZERO, Felt::ZERO],
+        &[1],
+        [Felt::ZERO, Felt::ZERO, Felt::ZERO, Felt::ONE],
+    ),
     ERR_UPGRADE_NOTE_HEADER_PADDING_NOT_ZERO,
 )]
 #[case::missing_slot_data(
@@ -1526,8 +1556,11 @@ async fn test_auth_network_account_rejects_upgrade_note_with_malformed_storage(
 #[tokio::test]
 async fn test_auth_network_account_rejects_upgrade_note_with_negative_num_removed()
 -> anyhow::Result<()> {
-    let storage =
-        upgrade_note_storage([-Felt::ONE, Felt::from(2u32), Felt::ZERO, Felt::ZERO], &[1]);
+    let storage = upgrade_note_storage(
+        [-Felt::ONE, Felt::from(2u32), Felt::ZERO, Felt::ZERO],
+        &[1],
+        [Felt::ZERO; 4],
+    );
     let result = consume_upgrade_note_with_storage(storage).await?;
 
     let expected_error = ERR_UPGRADE_NOTE_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS;
@@ -1541,18 +1574,26 @@ async fn test_auth_network_account_rejects_upgrade_note_with_negative_num_remove
     Ok(())
 }
 
-/// An upgrade note whose storage holds unsorted or duplicate procedure roots must be rejected.
+/// An upgrade note whose storage holds an invalid code upgrade must be rejected, even though the
+/// note script does not validate it.
 #[rstest]
 #[case::unsorted_roots(upgrade_note_storage(
     [Felt::from(2u32), Felt::ZERO, Felt::ZERO, Felt::ZERO],
     &[2, 1],
+    [Felt::ZERO; 4],
 ))]
 #[case::duplicate_roots(upgrade_note_storage(
     [Felt::ZERO, Felt::from(2u32), Felt::ZERO, Felt::ZERO],
     &[1, 1],
+    [Felt::ZERO; 4],
+))]
+#[case::non_zero_header_padding(upgrade_note_storage(
+    [Felt::ZERO, Felt::ONE, Felt::ZERO, Felt::ONE],
+    &[1],
+    [Felt::ZERO; 4],
 ))]
 #[tokio::test]
-async fn test_auth_network_account_rejects_upgrade_note_with_unsorted_roots(
+async fn test_auth_network_account_rejects_upgrade_note_with_invalid_code_upgrade(
     #[case] storage: Vec<Felt>,
 ) -> anyhow::Result<()> {
     let result = consume_upgrade_note_with_storage(storage).await?;
