@@ -21,7 +21,9 @@ use miden_protocol::account::{
     AccountCodeUpgrade,
     AccountComponent,
     AccountId,
+    AccountStorageUpgrade,
     AccountType,
+    AccountUpgrade,
     RoleSymbol,
     StorageMap,
     StorageMapKey,
@@ -795,14 +797,18 @@ pub fn tx_consume_upgrade_note_network() -> Result<MockTransaction> {
     let note: Note = UpgradeNote::builder()
         .sender(owner)
         .target(account.id())
-        .code_upgrade(AccountCodeUpgrade::compute_diff(account.code(), &upgraded_code))
-        .create_slot(StorageSlot::with_value(
-            StorageSlotName::new("miden::bench::created_value")?,
-            Word::from([1, 2, 3, 4u32]),
-        ))
-        .create_slot(StorageSlot::with_map(
-            StorageSlotName::new("miden::bench::created_map")?,
-            created_map,
+        .account_upgrade(AccountUpgrade::new(
+            AccountCodeUpgrade::compute_diff(account.code(), &upgraded_code),
+            AccountStorageUpgrade::new([
+                StorageSlot::with_value(
+                    StorageSlotName::new("miden::bench::created_value")?,
+                    Word::from([1, 2, 3, 4u32]),
+                ),
+                StorageSlot::with_map(
+                    StorageSlotName::new("miden::bench::created_map")?,
+                    created_map,
+                ),
+            ])?,
         ))
         .serial_number(Word::from([1u32, 0, 0, 0]))
         .build()?
