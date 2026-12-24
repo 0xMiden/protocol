@@ -10,11 +10,17 @@ use miden_protocol::account::delta::AssetDeltaOperation;
 use miden_protocol::account::{
     AccountCodeUpgrade,
     AccountId,
+    AccountStorageUpgrade,
     AssetDelta,
     StorageMap,
     StorageMapKey,
+    StorageMapPatch,
+    StorageMapPatchEntries,
+    StorageSlotId,
     StorageSlotName,
+    StorageSlotPatch,
     StorageSlotType,
+    StorageValuePatch,
 };
 use miden_protocol::asset::{Asset, AssetId, AssetVault};
 use miden_protocol::block::account_tree::AccountIdKey;
@@ -142,6 +148,12 @@ pub(crate) enum TransactionEvent {
         /// The code upgrade read from the advice map under the commitment the kernel initializes,
         /// which the kernel asserts to match the upgrade.
         code_upgrade: AccountCodeUpgrade,
+    },
+
+    AccountAfterStorageUpgrade {
+        /// The names and `Create` patches of the slots that the storage upgrade created, read from
+        /// the advice map.
+        created_slots: Vec<(StorageSlotName, StorageSlotPatch)>,
     },
 
     NoteBeforeCreated {
@@ -468,6 +480,16 @@ impl TransactionEvent {
                 Some(TransactionEvent::AccountBeforeCodeUpgrade { code_upgrade })
             },
 
+            TransactionEventId::AccountAfterStorageUpgrade => {
+                // Expected stack state: [event, STORAGE_UPGRADE_COMMITMENT]
+                let storage_upgrade_commitment = process.get_stack_word(1);
+
+                let created_slots =
+                    extract_created_storage_slots(process, storage_upgrade_commitment)?;
+
+                Some(TransactionEvent::AccountAfterStorageUpgrade { created_slots })
+            },
+
             TransactionEventId::NoteBeforeCreated => {
                 // Expected stack state:  [event, tag, note_type, RECIPIENT]
                 let tag = process.get_stack_item(1);
@@ -792,6 +814,102 @@ fn extract_transaction_log(
         .ok_or_else(|| TransactionKernelError::other("invalid transaction log content length"))?;
     TransactionLog::new(emitter, topic, content)
         .map_err(|err| TransactionKernelError::other_with_source("invalid transaction log", err))
+}
+
+/// Extracts the names and `Create` patches of the slots that a storage upgrade created from the
+/// advice map.
+///
+/// The kernel has already validated the storage upgrade under the storage upgrade commitment and
+/// the entries of each created map under its root.
+fn extract_created_storage_slots(
+    process: &ProcessorState,
+    storage_upgrade_commitment: Word,
+) -> Result<Vec<(StorageSlotName, StorageSlotPatch)>, TransactionKernelError> {
+    // See account::upgrade_storage for the layout. The kernel does not yet accept removed slots, so
+    // only the created slots are read.
+    let created_slots_commitment =
+        *extract_advice_map_words(process, storage_upgrade_commitment, "storage upgrade")?
+            .first()
+            .ok_or_else(|| TransactionKernelError::other("storage upgrade advice is empty"))?;
+
+    extract_advice_map_words(process, created_slots_commitment, "created storage slots")?
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&[slot_header, value]| {
+            let [_reserved, slot_type, slot_id_suffix, slot_id_prefix] =
+                slot_header.into_elements();
+            let slot_name = extract_created_slot_name(
+                process,
+                StorageSlotId::new(slot_id_suffix, slot_id_prefix),
+            )?;
+            let slot_type = StorageSlotType::try_from(slot_type).map_err(|err| {
+                TransactionKernelError::other_with_source("invalid created storage slot type", err)
+            })?;
+
+            let slot_patch = match slot_type {
+                StorageSlotType::Value => {
+                    StorageSlotPatch::Value(StorageValuePatch::Create { value })
+                },
+                StorageSlotType::Map => {
+                    // Each entry is [VALUE, KEY].
+                    let entries: StorageMapPatchEntries =
+                        extract_advice_map_words(process, value, "storage map")?
+                            .as_chunks::<2>()
+                            .0
+                            .iter()
+                            .map(|&[value, key]| (StorageMapKey::new(key), value))
+                            .collect();
+                    StorageSlotPatch::Map(StorageMapPatch::Create { entries })
+                },
+            };
+
+            Ok((slot_name, slot_patch))
+        })
+        .collect()
+}
+
+/// Extracts the name of the slot with `slot_id` that a storage upgrade created from the advice map.
+///
+/// The advice map entry is not authenticated, so the name is accepted only if it derives
+/// `slot_id`.
+fn extract_created_slot_name(
+    process: &ProcessorState,
+    slot_id: StorageSlotId,
+) -> Result<StorageSlotName, TransactionKernelError> {
+    let elements = process
+        .advice_provider()
+        .get_mapped_values(&AccountStorageUpgrade::slot_name_advice_map_key(slot_id))
+        .ok_or(TransactionKernelError::AccountStorageUpgradeSlotNameMissing(slot_id))?;
+    let slot_name = AccountStorageUpgrade::slot_name_from_elements(elements).map_err(|source| {
+        TransactionKernelError::AccountStorageUpgradeSlotNameInvalid { slot_id, source }
+    })?;
+
+    if slot_name.id() != slot_id {
+        return Err(TransactionKernelError::AccountStorageUpgradeSlotNameMismatch {
+            expected: slot_id,
+            actual: slot_name.id(),
+        });
+    }
+
+    Ok(slot_name)
+}
+
+/// Extracts the words stored in the advice map under the provided key.
+fn extract_advice_map_words(
+    process: &ProcessorState,
+    key: Word,
+    description: &str,
+) -> Result<Vec<Word>, TransactionKernelError> {
+    process
+        .advice_provider()
+        .get_mapped_values(&key)
+        .and_then(|elements| elements.to_words())
+        .ok_or_else(|| {
+            TransactionKernelError::other(format!(
+                "missing or invalid {description} advice for key {key}"
+            ))
+        })
 }
 
 /// Checks if the necessary witness for accessing the asset identified by the asset ID is already

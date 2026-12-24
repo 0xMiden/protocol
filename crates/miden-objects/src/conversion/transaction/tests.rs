@@ -8,9 +8,11 @@ use miden_protocol::account::{
     AccountIdVersion,
     AccountPatch,
     AccountProcedureRoot,
+    AccountStorageUpgrade,
     AccountType,
     AccountUpdateDetails,
     AssetCallbackFlag,
+    StorageSlotName,
 };
 use miden_protocol::batch::BatchAccountUpdate;
 use miden_protocol::note::{Note, NoteType, PartialNote, PartialNoteMetadata};
@@ -87,7 +89,7 @@ fn account_update_roundtrips_through_protobuf_bytes() {
 }
 
 #[rstest]
-#[case::without_code_upgrade(None)]
+#[case::without_upgrade(None, None)]
 #[case::with_code_upgrade(Some(
     AccountCodeUpgrade::new(
         BTreeSet::from([AccountProcedureRoot::from_raw(dummy_word(11))]),
@@ -95,10 +97,16 @@ fn account_update_roundtrips_through_protobuf_bytes() {
         Some(AccountProcedureRoot::from_raw(dummy_word(13))),
     )
     .unwrap()
-))]
+), None)]
+#[case::with_storage_upgrade(None, Some("miden::test::created_slot"))]
 fn transaction_args_roundtrip_normalizes_note_args_order(
     #[case] account_code_upgrade: Option<AccountCodeUpgrade>,
+    #[case] created_slot: Option<&str>,
 ) -> anyhow::Result<()> {
+    let account_storage_upgrade = created_slot
+        .map(StorageSlotName::new)
+        .transpose()?
+        .map(|slot_name| AccountStorageUpgrade::new([slot_name]));
     let first = note_id(1);
     let second = note_id(2);
     let args = TransactionArgs::from_parts(
@@ -110,6 +118,7 @@ fn transaction_args_roundtrip_normalizes_note_args_order(
         AdviceInputs::default().with_map([(dummy_word(6), vec![Felt::from(7_u32)])]),
         dummy_word(8),
         account_code_upgrade,
+        account_storage_upgrade,
         Some(IesSealSeed::new([10; 32])),
     );
 

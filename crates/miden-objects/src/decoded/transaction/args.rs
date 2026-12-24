@@ -75,6 +75,7 @@ impl Verify for TransactionArgs {
             self.advice_inputs.verify()?,
             self.auth_args,
             self.account_code_upgrade.verify()?,
+            self.account_storage_upgrade.verify()?,
             self.ies_seal_seed.verify()?,
         ))
     }

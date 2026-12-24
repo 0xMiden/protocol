@@ -345,6 +345,25 @@ const CODE_UPGRADE_NUM_ADDED_ROOTS_PTR = 532756
 # The roots are sorted in ascending order and occupy up to 255 words.
 const CODE_UPGRADE_ADDED_ROOTS_PTR = 532760
 
+# PATCH SLOT LIST
+# -------------------------------------------------------------------------------------------------
+
+# The memory address at which the number of entries in the patch slot list is stored.
+#
+# The patch slot list is only written by a storage upgrade. It holds one [slot_idx, patch_op] entry
+# for each storage slot that the account patch visits, in the order in which the patch visits them.
+const PATCH_SLOT_LIST_NUM_ENTRIES_PTR = 533780
+
+# The memory address at which the entries of the patch slot list begin.
+# The section spans `MAX_NUM_STORAGE_SLOTS` (255) entries.
+const PATCH_SLOT_LIST_PTR = 533784
+
+# The number of elements of an entry in the patch slot list.
+const PATCH_SLOT_LIST_ENTRY_LENGTH = 2
+
+# The offset of the patch operation in an entry of the patch slot list.
+const PATCH_SLOT_LIST_ENTRY_PATCH_OP_OFFSET = 1
+
 # INPUT NOTES DATA
 # -------------------------------------------------------------------------------------------------
 
@@ -1620,6 +1639,27 @@ pub proc set_code_upgrade_commitment(code_upgrade_commitment: Commitment)
     mem_storew_le.CODE_UPGRADE_COMMITMENT_PTR dropw
 end
 
+#! Returns the native account storage upgrade commitment.
+#!
+#! Inputs:  []
+#! Outputs: [STORAGE_UPGRADE_COMMITMENT]
+#!
+#! Where:
+#! - STORAGE_UPGRADE_COMMITMENT is the commitment to the storage upgrade, or the empty word if no
+#!   storage upgrade is pending.
+pub proc get_storage_upgrade_commitment() -> Commitment
+    padw mem_loadw_le.STORAGE_UPGRADE_COMMITMENT_PTR
+end
+
+#! Returns 1 if a storage upgrade of the native account is pending, 0 otherwise.
+#!
+#! Inputs:  []
+#! Outputs: [has_storage_upgrade]
+pub proc has_storage_upgrade() -> Bool
+    exec.get_storage_upgrade_commitment exec.word::eqz not
+    # => [has_storage_upgrade]
+end
+
 #! Sets the native account storage upgrade commitment.
 #!
 #! Inputs:  [STORAGE_UPGRADE_COMMITMENT]
@@ -1687,6 +1727,61 @@ end
 #! - added_roots_ptr is the memory address of the first added procedure root.
 pub proc get_code_upgrade_added_roots_ptr() -> ptr<AccountProcedureRoot>
     push.CODE_UPGRADE_ADDED_ROOTS_PTR
+end
+
+#! Returns the number of entries in the patch slot list.
+#!
+#! Inputs:  []
+#! Outputs: [num_entries]
+pub proc get_patch_slot_list_num_entries() -> u8
+    mem_load.PATCH_SLOT_LIST_NUM_ENTRIES_PTR
+end
+
+#! Returns the entry of the patch slot list at the provided index.
+#!
+#! WARNING: The entry index is assumed to be in bounds of the patch slot list.
+#!
+#! Inputs:  [entry_idx]
+#! Outputs: [slot_idx, patch_op]
+#!
+#! Where:
+#! - entry_idx is the index of the entry in the patch slot list.
+#! - slot_idx is the index of the storage slot that the patch visits.
+#! - patch_op is the patch operation of the storage slot.
+pub proc get_patch_slot_list_entry(entry_idx: u8) -> (u8, u8)
+    mul.PATCH_SLOT_LIST_ENTRY_LENGTH add.PATCH_SLOT_LIST_PTR
+    # => [entry_ptr]
+
+    dup add.PATCH_SLOT_LIST_ENTRY_PATCH_OP_OFFSET mem_load
+    # => [patch_op, entry_ptr]
+
+    swap mem_load
+    # => [slot_idx, patch_op]
+end
+
+#! Appends an entry to the patch slot list.
+#!
+#! Inputs:  [patch_op, slot_idx]
+#! Outputs: []
+#!
+#! Where:
+#! - patch_op is the patch operation of the storage slot.
+#! - slot_idx is the index of the storage slot that the patch visits.
+pub proc append_patch_slot_list_entry(patch_op: u8, slot_idx: u8)
+    exec.get_patch_slot_list_num_entries
+    # => [num_entries, patch_op, slot_idx]
+
+    dup add.1 mem_store.PATCH_SLOT_LIST_NUM_ENTRIES_PTR
+    # => [entry_idx, patch_op, slot_idx]
+
+    mul.PATCH_SLOT_LIST_ENTRY_LENGTH add.PATCH_SLOT_LIST_PTR
+    # => [entry_ptr, patch_op, slot_idx]
+
+    dup movdn.2 add.PATCH_SLOT_LIST_ENTRY_PATCH_OP_OFFSET mem_store
+    # => [entry_ptr, slot_idx]
+
+    mem_store
+    # => []
 end
 
 #! Sets the dirty flag for the native account storage commitment.

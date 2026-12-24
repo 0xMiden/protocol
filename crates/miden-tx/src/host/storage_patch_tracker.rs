@@ -29,7 +29,8 @@ use crate::TransactionKernelError;
 ///
 /// For a new account, every slot is recorded as a [`StorageValuePatch::Create`] /
 /// [`StorageMapPatch::Create`], which represents the account's full storage state. For an existing
-/// account, changes are recorded as `Update` patches and no-op updates are normalized away.
+/// account, changes are recorded as `Update` patches and no-op updates are normalized away, while
+/// the slots that a storage upgrade creates are recorded as `Create` patches.
 #[derive(Debug, Clone)]
 pub struct StoragePatchTracker {
     /// The _initial_ storage header of the native account against which the transaction is
@@ -192,6 +193,21 @@ impl StoragePatchTracker {
         Ok(())
     }
 
+    /// Records a slot that a storage upgrade creates.
+    ///
+    /// The `slot_patch` must be a `Create` patch.
+    pub fn create_slot(
+        &mut self,
+        slot_name: StorageSlotName,
+        slot_patch: StorageSlotPatch,
+    ) -> Result<(), TransactionKernelError> {
+        AccountStoragePatch::from_raw(BTreeMap::from_iter([(slot_name, slot_patch)]))
+            .and_then(|create_patch| self.patch.merge(create_patch))
+            .map_err(|source| {
+                TransactionKernelError::other_with_source("failed to create slot on patch", source)
+            })
+    }
+
     /// Consumes `self` and returns the resulting, normalized [`AccountStoragePatch`].
     pub fn into_patch(self) -> AccountStoragePatch {
         self.normalize()
@@ -202,8 +218,8 @@ impl StoragePatchTracker {
 
     /// Normalizes the storage patch.
     ///
-    /// `Create` patches are always retained, since they represent the full storage state of a new
-    /// account. `Update` patches are retained only if they actually change the initial state:
+    /// `Create` patches are always retained, since they represent the full state of a new slot.
+    /// `Update` patches are retained only if they actually change the initial state:
     ///
     /// - value slot updates whose new value equals the initial value are removed.
     /// - map slot updates drop the entries whose new value equals the initial value, and the map

@@ -76,3 +76,7 @@ pub const EMPTY_SMT_ROOT =
 pub const STORAGE_SLOT_TYPE_VALUE = 0
 pub const STORAGE_SLOT_TYPE_MAP = 1
 pub const STORAGE_SLOT_TYPE_ARRAY = 2
+
+# Operations on a storage slot in an account patch
+pub const PATCH_OP_CREATE = 0
+pub const PATCH_OP_UPDATE = 1
