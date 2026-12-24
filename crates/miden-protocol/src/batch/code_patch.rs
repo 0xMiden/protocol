@@ -16,8 +16,18 @@ use crate::{MastForest, Word};
 
 /// The merged code patch of the transactions of a batch.
 ///
-/// It has the invariants of a [`TransactionCodePatch`], but its own limits, because it contains
-/// the code of many transactions.
+/// Its forest has the invariants of a [`TransactionCodePatch`], but its own limits, because it
+/// contains the code of many transactions.
+///
+/// Its created procedures and dependencies are the unions of those of the transactions, so that a
+/// batch kernel can easily compute them. A procedure that one transaction creates and another one
+/// depends on is therefore both a created procedure and a dependency. Its insertion into the code
+/// tree is then a no-op.
+///
+/// [`MastForest::merge`] replaces the external node of a dependency with any node that has its
+/// digest, i.e. a created procedure or code that another transaction inlines. The patch keeps such
+/// dependencies as contained dependencies, so that the external nodes of the forest and the
+/// contained dependencies are together the union of the dependencies of the transactions.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BatchCodePatch(CodePatch<BatchCodePatch>);
 
@@ -34,23 +44,26 @@ impl BatchCodePatch {
     // CONSTRUCTORS
     // --------------------------------------------------------------------------------------------
 
-    /// Creates a new [`BatchCodePatch`] from the MAST forest of the created procedures.
+    /// Creates a new [`BatchCodePatch`] from the MAST forest of the created procedures and the
+    /// dependencies whose code the forest contains.
     ///
     /// # Errors
     ///
     /// Returns an error if the forest is not a valid patch (see [`TransactionCodePatch::new`]) for
-    /// the limits [`Self::MAX_ROOTS`] and [`Self::MAX_SIZE`].
-    pub fn new(mast: Arc<MastForest>) -> Result<Self, CodePatchError> {
-        CodePatch::new(mast).map(Self)
+    /// the limits [`Self::MAX_ROOTS`] and [`Self::MAX_SIZE`], or if a contained dependency is
+    /// duplicated, an external node of the forest, or not the digest of a node of the forest.
+    pub fn new(
+        mast: Arc<MastForest>,
+        contained_dependencies: impl IntoIterator<Item = ProcedureRoot>,
+    ) -> Result<Self, CodePatchError> {
+        CodePatch::new(mast, contained_dependencies).map(Self)
     }
 
     /// Merges the patches of the transactions of a batch into one patch.
     ///
-    /// The merge deduplicates code that more than one patch contains. A dependency of one patch is
-    /// not a dependency of the merged patch if another patch contains its code, because
-    /// [`MastForest::merge`] replaces the external node with this code. If the code is a created
-    /// procedure, the patches prove against different code tree roots, and its insertion into the
-    /// code tree is a no-op.
+    /// The merge deduplicates code that more than one patch contains. The created procedures and
+    /// the dependencies of the merged patch are the unions of those of the patches (see
+    /// [`BatchCodePatch`]).
     ///
     /// # Errors
     ///
@@ -59,7 +72,7 @@ impl BatchCodePatch {
     /// - the merged forest is not a valid patch (see [`Self::new`]), e.g. because it exceeds the
     ///   limits or contains two procedures with equal digests that differ in their MAST.
     pub fn merge<'patch>(
-        patches: impl IntoIterator<Item = &'patch TransactionCodePatch>,
+        patches: impl IntoIterator<Item = &'patch TransactionCodePatch, IntoIter: Clone>,
     ) -> Result<Self, CodePatchError> {
         CodePatch::merge(patches.into_iter().map(TransactionCodePatch::as_core)).map(Self)
     }
@@ -77,9 +90,15 @@ impl BatchCodePatch {
         self.0.created_procedures()
     }
 
-    /// Returns the set of dependencies.
+    /// Returns the set of dependencies, i.e. the external nodes of the forest and the contained
+    /// dependencies.
     pub fn dependencies(&self) -> BTreeSet<ProcedureRoot> {
         self.0.dependencies()
+    }
+
+    /// Returns the set of dependencies whose code the forest contains.
+    pub fn contained_dependencies(&self) -> &BTreeSet<ProcedureRoot> {
+        self.0.contained_dependencies()
     }
 
     /// Returns `true` if the patch creates no procedures.
