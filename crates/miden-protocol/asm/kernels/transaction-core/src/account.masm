@@ -1119,7 +1119,7 @@ end
 #!
 #! The created slots are written to the active storage slots section after the initial slots. They
 #! are not counted in the number of storage slots, so they are not accessible until the epilogue
-#! activates the upgrade. The initial and the created slots are walked in slot ID order to write the
+#! activates the upgrade. The initial and the created slots are merged in slot ID order to write the
 #! patch slot list, which defines the order in which the account patch visits the slots.
 #!
 #! Inputs:
@@ -1229,8 +1229,12 @@ proc upgrade_storage(storage_upgrade_commitment: Commitment)
     assert_eqw.err=ERR_ACCOUNT_UPGRADE_CREATED_SLOTS_COMMITMENT_MISMATCH
     # => [STORAGE_UPGRADE_COMMITMENT, created_slots_end_idx, num_initial_slots]
 
-    # walk the initial and the created slots in slot ID order
+    # merge the initial and the created slots in slot ID order
     # ---------------------------------------------------------------------------------------------
+
+    # both lists are sorted, but their slot IDs can interleave. The account patch and the upgraded
+    # storage must be sorted by slot ID, so visiting all initial slots before all created slots is
+    # not sufficient.
 
     movup.4 movup.5 dup push.0
     # => [initial_slot_idx, created_slot_idx, num_initial_slots, created_slots_end_idx,
@@ -1298,6 +1302,9 @@ end
 
 #! Returns 1 if the next slot in slot ID order is the initial slot at initial_slot_idx, and 0 if it
 #! is the created slot at created_slot_idx.
+#!
+#! This is the comparison step of the merge of the initial and the created slots, which are each
+#! sorted by slot ID.
 #!
 #! WARNING: At least one initial or created slot is assumed to be left.
 #!
