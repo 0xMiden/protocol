@@ -20,6 +20,7 @@ use miden_protocol::account::{
     AccountStorage,
     AccountStorageUpgrade,
     AccountType,
+    AccountUpgrade,
     StorageMap,
     StorageMapKey,
     StorageMapPatch,
@@ -1267,7 +1268,7 @@ fn upgraded_mock_account_code() -> anyhow::Result<AccountCode> {
 /// Returns the upgrade from the code of the existing mock account to the upgraded mock account
 /// code.
 fn mock_code_upgrade() -> anyhow::Result<AccountCodeUpgrade> {
-    Ok(AccountCodeUpgrade::from_code_diff(
+    Ok(AccountCodeUpgrade::compute_diff(
         existing_mock_account().code(),
         &upgraded_mock_account_code()?,
     ))
@@ -1345,7 +1346,7 @@ async fn test_account_upgrade_stores_code_upgrade(
     let account = existing_mock_account();
     let code_upgrade = new_code
         .as_ref()
-        .map(|new_code| AccountCodeUpgrade::from_code_diff(account.code(), new_code));
+        .map(|new_code| AccountCodeUpgrade::compute_diff(account.code(), new_code));
     let code_upgrade_commitment =
         code_upgrade.as_ref().map_or(Word::empty(), AccountCodeUpgrade::commitment);
     let expected_code_commitment = new_code
@@ -1357,7 +1358,10 @@ async fn test_account_upgrade_stores_code_upgrade(
     let mut builder = TestTransactionBuilder::new(account);
     if let (Some(new_code), Some(code_upgrade)) = (&new_code, &code_upgrade) {
         builder = builder
-            .account_code_upgrade(code_upgrade.clone())
+            .account_upgrade(AccountUpgrade::new(
+                code_upgrade.clone(),
+                AccountStorageUpgrade::default(),
+            ))
             .registered_code(new_code.mast());
     }
     let exec_output =
@@ -1431,7 +1435,7 @@ async fn test_account_upgrade_replaces_code(
         .build_existing()?;
     let new_code = AccountCode::from_components(&new_components)?;
     let is_upgrade = new_code.commitment() != account.code().commitment();
-    let code_upgrade = AccountCodeUpgrade::from_code_diff(account.code(), &new_code);
+    let code_upgrade = AccountCodeUpgrade::compute_diff(account.code(), &new_code);
 
     let tx_script = format!(
         r#"
@@ -1461,7 +1465,7 @@ async fn test_account_upgrade_replaces_code(
 
     let provable_tx = TestTransactionBuilder::new(account.clone())
         .tx_script(tx_script)
-        .account_code_upgrade(code_upgrade)
+        .account_upgrade(AccountUpgrade::new(code_upgrade, AccountStorageUpgrade::default()))
         .registered_code(new_code.mast())
         .build()?
         .execute_provable()
@@ -1505,7 +1509,10 @@ async fn test_account_upgrade_with_signature_auth() -> anyhow::Result<()> {
     let executed_tx = mock_chain
         .build_transaction(account.id())
         .tx_script(upgrade_tx_script([(code_upgrade.commitment(), Word::empty())])?)
-        .account_code_upgrade(code_upgrade.clone())
+        .account_upgrade(AccountUpgrade::new(
+            code_upgrade.clone(),
+            AccountStorageUpgrade::default(),
+        ))
         .build()?
         .execute()
         .await?;
@@ -1543,7 +1550,10 @@ async fn test_account_upgrade_rejects_invalid_initialization(
 ) -> anyhow::Result<()> {
     let result = TestTransactionBuilder::new(existing_mock_account())
         .tx_script(upgrade_tx_script(upgrades)?)
-        .account_code_upgrade(mock_code_upgrade()?)
+        .account_upgrade(AccountUpgrade::new(
+            mock_code_upgrade()?,
+            AccountStorageUpgrade::default(),
+        ))
         .registered_code(upgraded_mock_account_code()?.mast())
         .build()?
         .execute()
@@ -1562,21 +1572,17 @@ async fn test_account_upgrade_rejects_invalid_initialization(
 async fn test_account_upgrade_rejects_upgrade_after_storage_upgrade(
     #[case] second_upgrade: (Word, Word),
 ) -> anyhow::Result<()> {
-    let created_slots = created_storage_slots()?;
-    let (storage_upgrade_commitment, advice_entries) = storage_upgrade_advice(&created_slots);
+    let storage_upgrade = AccountStorageUpgrade::new(created_storage_slots()?)?;
 
-    let mut tx_builder = TestTransactionBuilder::new(existing_mock_account())
+    let result = TestTransactionBuilder::new(existing_mock_account())
         .tx_script(upgrade_tx_script([
-            (Word::empty(), storage_upgrade_commitment),
+            (Word::empty(), storage_upgrade.commitment()),
             second_upgrade,
         ])?)
-        .account_storage_upgrade(AccountStorageUpgrade::new(
-            created_slots.iter().map(|slot| slot.name().clone()),
-        ));
-    for (key, value) in advice_entries {
-        tx_builder = tx_builder.add_advice_map_entry(key, value);
-    }
-    let result = tx_builder.build()?.execute().await;
+        .account_upgrade(AccountUpgrade::new(AccountCodeUpgrade::default(), storage_upgrade))
+        .build()?
+        .execute()
+        .await;
 
     assert_transaction_executor_error!(result, ERR_ACCOUNT_UPGRADE_ALREADY_PENDING);
 
@@ -1594,7 +1600,7 @@ async fn test_account_upgrade_noop_keeps_pending_upgrade() -> anyhow::Result<()>
             (code_upgrade.commitment(), Word::empty()),
             (Word::empty(), Word::empty()),
         ])?)
-        .account_code_upgrade(code_upgrade)
+        .account_upgrade(AccountUpgrade::new(code_upgrade, AccountStorageUpgrade::default()))
         .registered_code(upgraded_code.mast())
         .build()?
         .execute()
@@ -1701,37 +1707,10 @@ fn storage_upgrade_sections_advice(
     )
 }
 
-/// Returns the advice map entry that provides the entries of the provided storage map.
-fn storage_map_advice(map: &StorageMap) -> (Word, Vec<Felt>) {
-    let entries = map
-        .entries()
-        .flat_map(|(key, value)| value.as_elements().iter().chain(key.as_elements()).copied())
-        .collect();
-    (map.root(), entries)
-}
-
-/// Returns the commitment to the storage upgrade that creates the provided slots and the advice
-/// map entries that provide it.
-fn storage_upgrade_advice(created_slots: &[StorageSlot]) -> (Word, Vec<(Word, Vec<Felt>)>) {
-    let mut sorted_slots: Vec<&StorageSlot> = created_slots.iter().collect();
-    sorted_slots.sort_by_key(|slot| slot.id());
-    let records: Vec<[Felt; 8]> = sorted_slots.into_iter().map(created_slot_record).collect();
-
-    let (commitment, mut advice_entries) = storage_upgrade_records_advice(&records);
-    advice_entries.extend(created_slots.iter().filter_map(|slot| match slot.content() {
-        StorageSlotContent::Map(map) => Some(storage_map_advice(map)),
-        StorageSlotContent::Value(_) => None,
-    }));
-
-    (commitment, advice_entries)
-}
-
 /// Executes a transaction that writes to an initial value slot and an initial map slot and then
-/// initializes a storage upgrade with the provided commitment.
+/// initializes the provided storage upgrade.
 async fn execute_storage_upgrade_tx(
     account: Account,
-    storage_upgrade_commitment: Word,
-    advice_entries: Vec<(Word, Vec<Felt>)>,
     storage_upgrade: AccountStorageUpgrade,
 ) -> anyhow::Result<ExecutedTransaction> {
     let tx_script = format!(
@@ -1758,6 +1737,7 @@ async fn execute_storage_upgrade_tx(
             dropw dropw
         end
         "#,
+        storage_upgrade_commitment = storage_upgrade.commitment(),
         mock_value_slot0 = *MOCK_VALUE_SLOT0,
         mock_map_slot = *MOCK_MAP_SLOT,
         new_value = Word::from([21, 22, 23, 24u32]),
@@ -1765,14 +1745,12 @@ async fn execute_storage_upgrade_tx(
     );
     let tx_script = CodeBuilder::with_mock_packages().compile_tx_script(tx_script)?;
 
-    let mut tx_builder = TestTransactionBuilder::new(account)
+    Ok(TestTransactionBuilder::new(account)
         .tx_script(tx_script)
-        .account_storage_upgrade(storage_upgrade);
-    for (key, value) in advice_entries {
-        tx_builder = tx_builder.add_advice_map_entry(key, value);
-    }
-
-    Ok(tx_builder.build()?.execute().await?)
+        .account_upgrade(AccountUpgrade::new(AccountCodeUpgrade::default(), storage_upgrade))
+        .build()?
+        .execute()
+        .await?)
 }
 
 /// Tests that a storage upgrade creates the slots in the final account and patch.
@@ -1783,24 +1761,11 @@ async fn execute_storage_upgrade_tx(
 async fn test_account_upgrade_creates_storage_slots() -> anyhow::Result<()> {
     let account = existing_mock_account();
     let created_slots = created_storage_slots()?;
-    let (storage_upgrade_commitment, advice_entries) = storage_upgrade_advice(&created_slots);
-    let storage_upgrade =
-        AccountStorageUpgrade::new(created_slots.iter().map(|slot| slot.name().clone()));
+    let storage_upgrade = AccountStorageUpgrade::new(created_slots.clone())?;
 
-    let tx_without_upgrade = execute_storage_upgrade_tx(
-        account.clone(),
-        Word::empty(),
-        Vec::new(),
-        AccountStorageUpgrade::default(),
-    )
-    .await?;
-    let tx_with_upgrade = execute_storage_upgrade_tx(
-        account.clone(),
-        storage_upgrade_commitment,
-        advice_entries,
-        storage_upgrade,
-    )
-    .await?;
+    let tx_without_upgrade =
+        execute_storage_upgrade_tx(account.clone(), AccountStorageUpgrade::default()).await?;
+    let tx_with_upgrade = execute_storage_upgrade_tx(account.clone(), storage_upgrade).await?;
 
     let storage_patch_without_upgrade = tx_without_upgrade.account_patch().storage();
     let storage_patch_with_upgrade = tx_with_upgrade.account_patch().storage();
@@ -1843,7 +1808,7 @@ async fn test_account_upgrade_created_slot_is_inaccessible(
 ) -> anyhow::Result<()> {
     let created_slots = created_storage_slots()?;
     let created_slot = &created_slots[0];
-    let (storage_upgrade_commitment, advice_entries) = storage_upgrade_advice(&created_slots);
+    let storage_upgrade = AccountStorageUpgrade::new(created_slots.clone())?;
 
     let tx_script = format!(
         r#"
@@ -1860,19 +1825,17 @@ async fn test_account_upgrade_created_slot_is_inaccessible(
             {access_slot}
         end
         "#,
+        storage_upgrade_commitment = storage_upgrade.commitment(),
         created_slot_name = created_slot.name(),
     );
     let tx_script = CodeBuilder::with_mock_packages().compile_tx_script(tx_script)?;
 
-    let mut tx_builder = TestTransactionBuilder::new(existing_mock_account())
+    let result = TestTransactionBuilder::new(existing_mock_account())
         .tx_script(tx_script)
-        .account_storage_upgrade(AccountStorageUpgrade::new(
-            created_slots.iter().map(|slot| slot.name().clone()),
-        ));
-    for (key, value) in advice_entries {
-        tx_builder = tx_builder.add_advice_map_entry(key, value);
-    }
-    let result = tx_builder.build()?.execute().await;
+        .account_upgrade(AccountUpgrade::new(AccountCodeUpgrade::default(), storage_upgrade))
+        .build()?
+        .execute()
+        .await;
 
     assert_transaction_executor_error!(result, ERR_ACCOUNT_UNKNOWN_STORAGE_SLOT_NAME);
 
@@ -1884,8 +1847,7 @@ async fn test_account_upgrade_created_slot_is_inaccessible(
 #[tokio::test]
 async fn test_account_upgrade_storage_upgrade_changes_state() -> anyhow::Result<()> {
     let account = Account::mock(ACCOUNT_ID_REGULAR_PUBLIC_ACCOUNT_UPDATABLE_CODE, [NoAuth]);
-    let created_slots = created_storage_slots()?;
-    let (storage_upgrade_commitment, advice_entries) = storage_upgrade_advice(&created_slots);
+    let storage_upgrade = AccountStorageUpgrade::new(created_storage_slots()?)?;
 
     let tx_script = format!(
         r#"
@@ -1904,18 +1866,16 @@ async fn test_account_upgrade_storage_upgrade_changes_state() -> anyhow::Result<
             dropw dropw dropw drop drop drop
         end
         "#,
+        storage_upgrade_commitment = storage_upgrade.commitment(),
     );
     let tx_script = CodeBuilder::with_mock_packages().compile_tx_script(tx_script)?;
 
-    let mut tx_builder = TestTransactionBuilder::new(account.clone())
+    let executed_tx = TestTransactionBuilder::new(account.clone())
         .tx_script(tx_script)
-        .account_storage_upgrade(AccountStorageUpgrade::new(
-            created_slots.iter().map(|slot| slot.name().clone()),
-        ));
-    for (key, value) in advice_entries {
-        tx_builder = tx_builder.add_advice_map_entry(key, value);
-    }
-    let executed_tx = tx_builder.build()?.execute().await?;
+        .account_upgrade(AccountUpgrade::new(AccountCodeUpgrade::default(), storage_upgrade))
+        .build()?
+        .execute()
+        .await?;
 
     assert_eq!(executed_tx.final_account().nonce(), account.nonce() + Felt::ONE);
 
@@ -1928,19 +1888,15 @@ async fn test_account_upgrade_replaces_code_and_creates_storage_slots() -> anyho
     let upgraded_code = upgraded_mock_account_code()?;
     let code_upgrade = mock_code_upgrade()?;
     let created_slots = created_storage_slots()?;
-    let (storage_upgrade_commitment, advice_entries) = storage_upgrade_advice(&created_slots);
+    let storage_upgrade = AccountStorageUpgrade::new(created_slots.clone())?;
 
-    let mut tx_builder = TestTransactionBuilder::new(existing_mock_account())
-        .tx_script(upgrade_tx_script([(code_upgrade.commitment(), storage_upgrade_commitment)])?)
-        .account_code_upgrade(code_upgrade)
+    let executed_tx = TestTransactionBuilder::new(existing_mock_account())
+        .tx_script(upgrade_tx_script([(code_upgrade.commitment(), storage_upgrade.commitment())])?)
+        .account_upgrade(AccountUpgrade::new(code_upgrade, storage_upgrade))
         .registered_code(upgraded_code.mast())
-        .account_storage_upgrade(AccountStorageUpgrade::new(
-            created_slots.iter().map(|slot| slot.name().clone()),
-        ));
-    for (key, value) in advice_entries {
-        tx_builder = tx_builder.add_advice_map_entry(key, value);
-    }
-    let executed_tx = tx_builder.build()?.execute().await?;
+        .build()?
+        .execute()
+        .await?;
 
     let final_account = executed_tx.final_account();
     assert_eq!(final_account.code_commitment(), upgraded_code.commitment());
@@ -1968,8 +1924,7 @@ async fn test_account_get_upgrade_commitments(#[case] upgrades_code: bool) -> an
     } else {
         (Word::empty(), Word::empty())
     };
-    let created_slots = created_storage_slots()?;
-    let (storage_upgrade_commitment, advice_entries) = storage_upgrade_advice(&created_slots);
+    let storage_upgrade = AccountStorageUpgrade::new(created_storage_slots()?)?;
 
     let tx_script = format!(
         r#"
@@ -1990,20 +1945,17 @@ async fn test_account_get_upgrade_commitments(#[case] upgrades_code: bool) -> an
             push.{storage_upgrade_commitment} assert_eqw.err="storage upgrade commitment"
             dropw dropw
         end
-        "#
+        "#,
+        storage_upgrade_commitment = storage_upgrade.commitment(),
     );
 
-    let mut tx_builder = TestTransactionBuilder::new(existing_mock_account())
+    TestTransactionBuilder::new(existing_mock_account())
         .tx_script(CodeBuilder::with_mock_packages().compile_tx_script(tx_script)?)
-        .account_code_upgrade(code_upgrade)
+        .account_upgrade(AccountUpgrade::new(code_upgrade, storage_upgrade))
         .registered_code(upgraded_code.mast())
-        .account_storage_upgrade(AccountStorageUpgrade::new(
-            created_slots.iter().map(|slot| slot.name().clone()),
-        ));
-    for (key, value) in advice_entries {
-        tx_builder = tx_builder.add_advice_map_entry(key, value);
-    }
-    tx_builder.build()?.execute().await?;
+        .build()?
+        .execute()
+        .await?;
 
     Ok(())
 }
@@ -2018,17 +1970,14 @@ async fn test_account_upgrade_creates_asset_callback_slots() -> anyhow::Result<(
         AssetCallbacks::on_before_note_sealed_slot(),
     ]
     .map(|slot_name| StorageSlot::with_value(slot_name.clone(), Word::from([1, 2, 3, 4u32])));
-    let (storage_upgrade_commitment, advice_entries) = storage_upgrade_advice(&callback_slots);
+    let storage_upgrade = AccountStorageUpgrade::new(callback_slots.clone())?;
 
-    let mut tx_builder = TestTransactionBuilder::new(account)
-        .tx_script(upgrade_tx_script([(Word::empty(), storage_upgrade_commitment)])?)
-        .account_storage_upgrade(AccountStorageUpgrade::new(
-            callback_slots.iter().map(|slot| slot.name().clone()),
-        ));
-    for (key, value) in advice_entries {
-        tx_builder = tx_builder.add_advice_map_entry(key, value);
-    }
-    let executed_tx = tx_builder.build()?.execute().await?;
+    let executed_tx = TestTransactionBuilder::new(account)
+        .tx_script(upgrade_tx_script([(Word::empty(), storage_upgrade.commitment())])?)
+        .account_upgrade(AccountUpgrade::new(AccountCodeUpgrade::default(), storage_upgrade))
+        .build()?
+        .execute()
+        .await?;
 
     for callback_slot in &callback_slots {
         assert_eq!(
@@ -2042,26 +1991,19 @@ async fn test_account_upgrade_creates_asset_callback_slots() -> anyhow::Result<(
 
 /// Tests that the host rejects a storage upgrade if the advice map does not provide the name of a
 /// created slot.
-#[rstest::rstest]
-#[case::no_storage_upgrade(None)]
-#[case::created_slot_name_missing(Some(AccountStorageUpgrade::new([
-    created_storage_slots()?[0].name().clone(),
-])))]
 #[tokio::test]
-async fn test_account_upgrade_rejects_missing_created_slot_name(
-    #[case] storage_upgrade: Option<AccountStorageUpgrade>,
-) -> anyhow::Result<()> {
+async fn test_account_upgrade_rejects_missing_created_slot_name() -> anyhow::Result<()> {
     let created_slots = created_storage_slots()?;
     let missing_slot_id = created_slots[1].id();
-    let (storage_upgrade_commitment, advice_entries) = storage_upgrade_advice(&created_slots);
+    let missing_key = AccountStorageUpgrade::slot_name_advice_map_key(missing_slot_id);
+    let storage_upgrade = AccountStorageUpgrade::new(created_slots)?;
 
     let mut tx_builder = TestTransactionBuilder::new(existing_mock_account())
-        .tx_script(upgrade_tx_script([(Word::empty(), storage_upgrade_commitment)])?);
-    if let Some(storage_upgrade) = storage_upgrade {
-        tx_builder = tx_builder.account_storage_upgrade(storage_upgrade);
-    }
-    for (key, value) in advice_entries {
-        tx_builder = tx_builder.add_advice_map_entry(key, value);
+        .tx_script(upgrade_tx_script([(Word::empty(), storage_upgrade.commitment())])?);
+    for (key, value) in storage_upgrade.to_advice_map_entries() {
+        if key != missing_key {
+            tx_builder = tx_builder.add_advice_map_entry(key, value);
+        }
     }
     let result = tx_builder.build()?.execute().await;
 
@@ -2084,20 +2026,17 @@ async fn test_account_upgrade_rejects_missing_created_slot_name(
 async fn test_account_upgrade_rejects_mismatched_created_slot_name() -> anyhow::Result<()> {
     let created_slot = created_storage_slots()?[0].clone();
     let other_slot_name = StorageSlotName::new("miden::test::other_slot")?;
-    let (storage_upgrade_commitment, advice_entries) =
-        storage_upgrade_advice(core::slice::from_ref(&created_slot));
-    let (_, other_slot_name_elements) = AccountStorageUpgrade::new([other_slot_name.clone()])
-        .to_advice_map_entries()
-        .next()
-        .context("storage upgrade should provide one name")?;
+    let name_key = AccountStorageUpgrade::slot_name_advice_map_key(created_slot.id());
+    let storage_upgrade = AccountStorageUpgrade::new([created_slot.clone()])?;
 
     let mut tx_builder = TestTransactionBuilder::new(existing_mock_account())
-        .tx_script(upgrade_tx_script([(Word::empty(), storage_upgrade_commitment)])?)
-        .add_advice_map_entry(
-            AccountStorageUpgrade::slot_name_advice_map_key(created_slot.id()),
-            other_slot_name_elements,
-        );
-    for (key, value) in advice_entries {
+        .tx_script(upgrade_tx_script([(Word::empty(), storage_upgrade.commitment())])?);
+    for (key, value) in storage_upgrade.to_advice_map_entries() {
+        let value = if key == name_key {
+            other_slot_name.to_elements()
+        } else {
+            value
+        };
         tx_builder = tx_builder.add_advice_map_entry(key, value);
     }
     let result = tx_builder.build()?.execute().await;
@@ -2508,7 +2447,7 @@ async fn test_account_upgrade_requires_nonce_increment() -> anyhow::Result<()> {
 
     let result = TestTransactionBuilder::with_noop_auth_account()
         .tx_script(upgrade_tx_script([(code_upgrade.commitment(), Word::empty())])?)
-        .account_code_upgrade(code_upgrade)
+        .account_upgrade(AccountUpgrade::new(code_upgrade, AccountStorageUpgrade::default()))
         .registered_code(upgraded_mock_account_code()?.mast())
         .build()?
         .execute()

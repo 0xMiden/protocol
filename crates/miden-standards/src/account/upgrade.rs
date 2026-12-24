@@ -29,8 +29,7 @@ procedure_root!(
 /// The procedure wraps the protocol `native_account::upgrade` kernel procedure, letting an account
 /// remove, add and replace its own procedures and create storage slots. The upgraded code must use
 /// the storage layout that the upgrade results in. Otherwise, the account can become unusable. See
-/// [`AccountCodeUpgrade`](miden_protocol::account::AccountCodeUpgrade) and
-/// [`AccountStorageUpgrade`](miden_protocol::account::AccountStorageUpgrade).
+/// [`AccountUpgrade`](miden_protocol::account::AccountUpgrade).
 ///
 /// The account's authority must authorize every upgrade.
 ///

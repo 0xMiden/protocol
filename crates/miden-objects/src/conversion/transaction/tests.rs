@@ -11,7 +11,11 @@ use miden_protocol::account::{
     AccountStorageUpgrade,
     AccountType,
     AccountUpdateDetails,
+    AccountUpgrade,
     AssetCallbackFlag,
+    StorageMap,
+    StorageMapKey,
+    StorageSlot,
     StorageSlotName,
 };
 use miden_protocol::batch::BatchAccountUpdate;
@@ -89,24 +93,27 @@ fn account_update_roundtrips_through_protobuf_bytes() {
 }
 
 #[rstest]
-#[case::without_upgrade(None, None)]
-#[case::with_code_upgrade(Some(
+#[case::without_upgrade(AccountUpgrade::default())]
+#[case::with_upgrade(AccountUpgrade::new(
     AccountCodeUpgrade::new(
         BTreeSet::from([AccountProcedureRoot::from_raw(dummy_word(11))]),
         BTreeSet::from([AccountProcedureRoot::from_raw(dummy_word(12))]),
         Some(AccountProcedureRoot::from_raw(dummy_word(13))),
-    )
-    .unwrap()
-), None)]
-#[case::with_storage_upgrade(None, Some("miden::test::created_slot"))]
+    )?,
+    AccountStorageUpgrade::new([
+        StorageSlot::with_value(StorageSlotName::new("miden::test::value")?, dummy_word(14)),
+        StorageSlot::with_map(
+            StorageSlotName::new("miden::test::map")?,
+            StorageMap::with_entries([(
+                StorageMapKey::from_raw(dummy_word(15)),
+                dummy_word(16),
+            )])?,
+        ),
+    ])?,
+))]
 fn transaction_args_roundtrip_normalizes_note_args_order(
-    #[case] account_code_upgrade: Option<AccountCodeUpgrade>,
-    #[case] created_slot: Option<&str>,
+    #[case] account_upgrade: AccountUpgrade,
 ) -> anyhow::Result<()> {
-    let account_storage_upgrade = created_slot
-        .map(StorageSlotName::new)
-        .transpose()?
-        .map(|slot_name| AccountStorageUpgrade::new([slot_name]));
     let first = note_id(1);
     let second = note_id(2);
     let args = TransactionArgs::from_parts(
@@ -117,8 +124,7 @@ fn transaction_args_roundtrip_normalizes_note_args_order(
         Vec::new(),
         AdviceInputs::default().with_map([(dummy_word(6), vec![Felt::from(7_u32)])]),
         dummy_word(8),
-        account_code_upgrade,
-        account_storage_upgrade,
+        account_upgrade,
         Some(IesSealSeed::new([10; 32])),
     );
 

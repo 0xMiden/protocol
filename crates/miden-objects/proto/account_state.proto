@@ -30,6 +30,18 @@ message AccountStorage {
   repeated StorageSlot slots = 1;
 }
 
+// An upgrade of an account's storage. Every created map slot carries its entries, so its size is
+// unbounded.
+message AccountStorageUpgrade {
+  repeated StorageSlot created_slots = 1;
+}
+
+// An upgrade of an account's code and storage, each of which is empty if it does not change.
+message AccountUpgrade {
+  AccountCodeUpgrade code = 1;
+  AccountStorageUpgrade storage = 2;
+}
+
 // A complete account. It carries every storage map entry and every vault asset, so its size is
 // unbounded; prefer PartialAccount for transport.
 //

@@ -177,10 +177,9 @@ end
 #! Where:
 #! - CODE_UPGRADE_COMMITMENT is the commitment to the code upgrade, see
 #!   `compute_code_upgrade_commitment`. The advice map must provide the procedure roots of the
-#!   upgrade under it, see the Rust `AccountCodeUpgrade::to_advice_map_entry`.
-#! - STORAGE_UPGRADE_COMMITMENT is the commitment to the storage upgrade, which must be
-#!   in the advice map together with the entries of each created map slot (see the kernel's
-#!   account::upgrade).
+#!   upgrade under it, see the Rust `AccountCodeUpgrade::to_advice_map_entries`.
+#! - STORAGE_UPGRADE_COMMITMENT is the commitment to the storage upgrade. The advice map must provide
+#!   the storage upgrade under it, see the Rust `AccountStorageUpgrade::to_advice_map_entries`.
 #!
 #! Panics if:
 #! - an asset callback is executing.

@@ -795,7 +795,7 @@ pub fn tx_consume_upgrade_note_network() -> Result<MockTransaction> {
     let note: Note = UpgradeNote::builder()
         .sender(owner)
         .target(account.id())
-        .code_upgrade(AccountCodeUpgrade::from_code_diff(account.code(), &upgraded_code))
+        .code_upgrade(AccountCodeUpgrade::compute_diff(account.code(), &upgraded_code))
         .create_slot(StorageSlot::with_value(
             StorageSlotName::new("miden::bench::created_value")?,
             Word::from([1, 2, 3, 4u32]),

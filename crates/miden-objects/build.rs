@@ -168,6 +168,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ".account.AccountCode",
             ".account.AccountCodeUpgrade",
             ".account.AccountStorageUpgrade",
+            ".account.AccountUpgrade",
             ".blockchain.NextProtocolConfig",
             ".note.NoteId",
             ".primitives.AdviceStack",

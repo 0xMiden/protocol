@@ -64,15 +64,28 @@ pub use proto::account::DecodedAccountStorageUpgrade as AccountStorageUpgrade;
 
 impl Verify for AccountStorageUpgrade {
     type Verified = miden_protocol::account::AccountStorageUpgrade;
-    type Error = miden_protocol::errors::StorageSlotNameError;
+    type Error = VerificationError;
     fn verify(self) -> Result<Self::Verified, Self::Error> {
-        let created_slots = self
-            .created_slots
-            .into_inner()
-            .into_iter()
-            .map(miden_protocol::account::StorageSlotName::new)
-            .collect::<Result<alloc::vec::Vec<_>, _>>()?;
-        Ok(Self::Verified::new(created_slots))
+        // Check the slot count before verifying the slots, so an oversized message is rejected
+        // without first building a tree for each of its map slots.
+        let num_slots = self.created_slots.as_slice().len();
+        if num_slots > miden_protocol::account::AccountStorage::MAX_NUM_STORAGE_SLOTS {
+            return Err(miden_protocol::errors::AccountStorageUpgradeError::TooManyCreatedSlots(
+                num_slots,
+            )
+            .into());
+        }
+        Ok(Self::Verified::new(self.created_slots.verify()?)?)
+    }
+}
+
+pub use proto::account::DecodedAccountUpgrade as AccountUpgrade;
+
+impl Verify for AccountUpgrade {
+    type Verified = miden_protocol::account::AccountUpgrade;
+    type Error = VerificationError;
+    fn verify(self) -> Result<Self::Verified, Self::Error> {
+        Ok(Self::Verified::new(self.code.verify()?, self.storage.verify()?))
     }
 }
 

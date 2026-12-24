@@ -5,6 +5,7 @@ use core::error::Error;
 
 use assert_matches::assert_matches;
 use miden_protocol::Word;
+use miden_protocol::account::AccountUpgrade;
 use miden_protocol::utils::serde::DeserializationError;
 
 use crate::decoded::transaction::test_utils::note_id;
@@ -45,8 +46,7 @@ fn transaction_args_decode_optional_script_without_verifying_it() {
         Default::default(),
         Default::default(),
         Word::empty(),
-        None,
-        None,
+        AccountUpgrade::default(),
         None,
     );
     let wire = proto::transaction::TransactionArgs::from(&input);
@@ -94,8 +94,7 @@ fn note_argument_decoding_normalizes_arbitrary_entry_order() {
             merkle_store: Some(proto::primitives::MerkleStore { nodes: vec![] }),
         }),
         auth_args: Some(dummy_word(6).into()),
-        account_code_upgrade: None,
-        account_storage_upgrade: None,
+        account_upgrade: Some((&AccountUpgrade::default()).into()),
         output_note_recipients: vec![],
         signatures: vec![],
         ies_seal_seed: None,
@@ -137,8 +136,7 @@ fn transaction_args_reject_duplicate_note_ids() {
             merkle_store: Some(proto::primitives::MerkleStore { nodes: vec![] }),
         }),
         auth_args: Some(dummy_word(5).into()),
-        account_code_upgrade: None,
-        account_storage_upgrade: None,
+        account_upgrade: Some((&AccountUpgrade::default()).into()),
         output_note_recipients: vec![],
         signatures: vec![],
         ies_seal_seed: None,

@@ -9,9 +9,11 @@ use miden_protocol::account::{
     AccountStoragePatch,
     AccountStorageUpgrade,
     AccountUpdateDetails,
+    AccountUpgrade,
     AccountVaultPatch,
     StorageMapPatch,
     StorageMapPatchEntries,
+    StorageSlot,
     StorageSlotPatch,
     StorageValuePatch,
 };
@@ -63,8 +65,17 @@ impl From<&AccountStorageUpgrade> for proto::account::AccountStorageUpgrade {
             created_slots: upgrade
                 .created_slots()
                 .iter()
-                .map(|slot_name| slot_name.as_str().to_owned())
+                .map(|(name, content)| StorageSlot::new(name.clone(), content.clone()).into())
                 .collect(),
+        }
+    }
+}
+
+impl From<&AccountUpgrade> for proto::account::AccountUpgrade {
+    fn from(upgrade: &AccountUpgrade) -> Self {
+        Self {
+            code: Some(upgrade.code().into()),
+            storage: Some(upgrade.storage().into()),
         }
     }
 }
