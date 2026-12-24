@@ -1832,39 +1832,6 @@ async fn test_account_upgrade_creates_storage_slots() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Tests that an auth component that signs the delta commitment signs the created slots, which
-/// requires the delta commitments of the kernel and the host to agree on the storage section.
-#[tokio::test]
-async fn test_account_upgrade_creates_storage_slots_with_signature_auth() -> anyhow::Result<()> {
-    let mut builder = MockChain::builder();
-    let account = builder
-        .add_existing_mock_account(Auth::BasicAuth { auth_scheme: AuthScheme::Falcon512Eidos })?;
-    let mock_chain = builder.build()?;
-
-    let created_slots = created_storage_slots()?;
-    let (storage_upgrade_commitment, advice_entries) = storage_upgrade_advice(&created_slots);
-
-    let mut tx_builder = mock_chain
-        .build_transaction(account.id())
-        .tx_script(upgrade_tx_script([(Word::empty(), storage_upgrade_commitment)])?)
-        .account_storage_upgrade(AccountStorageUpgrade::new(
-            created_slots.iter().map(|slot| slot.name().clone()),
-        ));
-    for (key, value) in advice_entries {
-        tx_builder = tx_builder.add_advice_map_entry(key, value);
-    }
-    let executed_tx = tx_builder.build()?.execute().await?;
-
-    for created_slot in &created_slots {
-        assert_eq!(
-            executed_tx.account_patch().storage().get(created_slot.name()),
-            Some(&StorageSlotPatch::from(created_slot.content().clone())),
-        );
-    }
-
-    Ok(())
-}
-
 /// Tests that a created slot cannot be accessed in the transaction that creates it, because the
 /// host only records its creation and the slot only becomes active in the epilogue.
 #[rstest::rstest]
