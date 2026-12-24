@@ -67,7 +67,6 @@ use miden_protocol::errors::tx_kernel::{
     ERR_ACCOUNT_UPGRADE_STORAGE_SLOT_ALREADY_EXISTS,
     ERR_ACCOUNT_UPGRADE_STORAGE_SLOT_REMOVAL_UNSUPPORTED,
     ERR_ACCOUNT_UPGRADE_STORAGE_UPGRADE_COMMITMENT_MISMATCH,
-    ERR_ACCOUNT_UPGRADE_STORAGE_UPGRADE_IS_EMPTY,
     ERR_ACCOUNT_UPGRADE_TOO_MANY_PROCEDURE_ROOTS,
     ERR_MEM_WORDS_NOT_STRICTLY_SORTED,
 };
@@ -2054,9 +2053,38 @@ async fn test_account_upgrade_rejects_mismatched_created_slot_name() -> anyhow::
     Ok(())
 }
 
+/// Tests that a storage upgrade without created slots is a no-op, so it does not prevent a later
+/// upgrade.
+///
+/// [`AccountStorageUpgrade`] commits to an empty upgrade as the empty word, so the test builds the
+/// commitment manually.
+#[tokio::test]
+async fn test_account_upgrade_without_created_slots_is_noop() -> anyhow::Result<()> {
+    let created_slot = created_storage_slots()?[0].clone();
+    let storage_upgrade = AccountStorageUpgrade::new([created_slot.clone()])?;
+    let (empty_upgrade_commitment, advice_entries) = storage_upgrade_records_advice(&[]);
+
+    let mut tx_builder = TestTransactionBuilder::new(existing_mock_account())
+        .tx_script(upgrade_tx_script([
+            (Word::empty(), empty_upgrade_commitment),
+            (Word::empty(), storage_upgrade.commitment()),
+        ])?)
+        .account_upgrade(AccountUpgrade::new(AccountCodeUpgrade::default(), storage_upgrade));
+    for (key, value) in advice_entries {
+        tx_builder = tx_builder.add_advice_map_entry(key, value);
+    }
+    let executed_tx = tx_builder.build()?.execute().await?;
+
+    assert_eq!(
+        executed_tx.account_patch().storage().get(created_slot.name()),
+        Some(&StorageSlotPatch::from(created_slot.content().clone())),
+    );
+
+    Ok(())
+}
+
 /// Tests that the kernel rejects invalid storage upgrades.
 #[rstest::rstest]
-#[case::empty_storage_upgrade(storage_upgrade_records_advice(&[]), ERR_ACCOUNT_UPGRADE_STORAGE_UPGRADE_IS_EMPTY)]
 #[case::too_many_storage_slots(
     // the mock account has 3 slots, so 253 created slots exceed the maximum of 255
     storage_upgrade_records_advice(&[[ZERO; 8]; 253]),

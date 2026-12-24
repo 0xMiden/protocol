@@ -165,8 +165,8 @@ end
 #! current auth procedure authenticates the upgrade.
 #!
 #! An empty CODE_UPGRADE_COMMITMENT upgrades no code, and neither does an upgrade that results in
-#! the current code. An empty STORAGE_UPGRADE_COMMITMENT upgrades no storage. A call with two empty
-#! commitments is a no-op.
+#! the current code. An empty STORAGE_UPGRADE_COMMITMENT upgrades no storage, and neither does an
+#! upgrade that creates no slots. A call with two empty commitments is a no-op.
 #!
 #! WARNING: The upgraded code must use the storage layout that the upgrade results in. Otherwise,
 #! the account can become unusable.
