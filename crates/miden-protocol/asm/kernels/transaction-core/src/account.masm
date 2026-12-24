@@ -1420,6 +1420,8 @@ end
 
 #! Copies the storage slot record at read_ptr to write_ptr.
 #!
+#! This is cheaper than mem::memcopy_words, whose fixed overhead dominates for two words.
+#!
 #! Inputs:  [write_ptr, read_ptr]
 #! Outputs: []
 proc copy_slot_record(write_ptr: ptr<StorageSlot>, read_ptr: ptr<StorageSlot>)
