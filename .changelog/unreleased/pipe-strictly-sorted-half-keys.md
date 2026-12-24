@@ -1,0 +1,1 @@
+Added `pipe_strictly_sorted_half_key_value_pairs_to_memory` and `pipe_strictly_sorted_partial_key_value_pairs_to_memory` to `miden::protocol_utils::mem` to pipe key-value pairs to memory while asserting strict ascending order of their half keys.
