@@ -5,6 +5,8 @@ use miden_protocol::account::{
     AccountCodeUpgrade,
     AccountId,
     AccountProcedureRoot,
+    AccountStorageUpgrade,
+    AccountUpgrade,
     StorageSlot,
     StorageSlotContent,
     StorageSlotHeader,
@@ -54,11 +56,10 @@ static UPGRADE_SCRIPT: LazyLock<NoteScript> = LazyLock::new(|| {
 /// calling the `upgrade` procedure of its
 /// [`UpgradeManager`](crate::account::upgrade::UpgradeManager) component.
 ///
-/// The note's storage holds the [`AccountCodeUpgrade`] and the created storage slots with their
-/// names and map entries; the note script documents the layout. The script inserts this data into
-/// the advice map, from which the transaction kernel and host load the upgrade. If the transaction
-/// already provides a different value under one of the keys through the advice map, consuming the
-/// note fails.
+/// The note's storage holds the [`AccountUpgrade`]; the note script documents the layout. The
+/// script inserts this data into the advice map, from which the transaction kernel and host load
+/// the upgrade. If the transaction already provides a different value under one of the keys through
+/// the advice map, consuming the note fails.
 ///
 /// The upgrade carries only procedure roots, so the code of the procedures it adds must be
 /// available to the transaction executor, e.g. because it is registered.
@@ -72,9 +73,7 @@ static UPGRADE_SCRIPT: LazyLock<NoteScript> = LazyLock::new(|| {
 pub struct UpgradeNote {
     sender: AccountId,
     target: AccountId,
-    code_upgrade: AccountCodeUpgrade,
-    /// The created slots, which the slot name sorts by slot ID.
-    created_slots: BTreeMap<StorageSlotName, StorageSlotContent>,
+    account_upgrade: AccountUpgrade,
     serial_number: Word,
     attachments: NoteAttachments,
 }
@@ -91,6 +90,8 @@ impl UpgradeNote {
     /// Returns an error if:
     /// - the procedures do not form a valid [`AccountCodeUpgrade`] (see
     ///   [`AccountCodeUpgrade::new`]).
+    /// - the created slots do not form a valid [`AccountStorageUpgrade`] (see
+    ///   [`AccountStorageUpgrade::new`]).
     /// - the upgrade does not fit into the note storage (see [`NoteStorage::new`]).
     /// - `target` is not a public account (the note is bound to it via a `NetworkAccountTarget`,
     ///   which requires a public target).
@@ -116,6 +117,12 @@ impl UpgradeNote {
                         err,
                     )
                 })?;
+        let storage_upgrade = AccountStorageUpgrade::new(
+            created_slots.into_iter().map(|(name, content)| StorageSlot::new(name, content)),
+        )
+        .map_err(|err| {
+            NoteError::other_with_source("upgrade note carries an invalid storage upgrade", err)
+        })?;
 
         // Bind the note to `target`.
         NetworkAccountTarget::ensure_presence(&mut attachments, target).map_err(|err| {
@@ -130,8 +137,7 @@ impl UpgradeNote {
         let note = Self {
             sender,
             target,
-            code_upgrade,
-            created_slots,
+            account_upgrade: AccountUpgrade::new(code_upgrade, storage_upgrade),
             serial_number,
             attachments,
         };
@@ -178,14 +184,9 @@ impl UpgradeNote {
         self.target
     }
 
-    /// Returns the code upgrade the note applies to the target account.
-    pub fn code_upgrade(&self) -> &AccountCodeUpgrade {
-        &self.code_upgrade
-    }
-
-    /// Returns the storage slots the note creates in the target account, sorted by slot ID.
-    pub fn created_slots(&self) -> &BTreeMap<StorageSlotName, StorageSlotContent> {
-        &self.created_slots
+    /// Returns the upgrade the note applies to the target account.
+    pub fn account_upgrade(&self) -> &AccountUpgrade {
+        &self.account_upgrade
     }
 
     /// Returns the note's serial number.
@@ -207,20 +208,22 @@ impl UpgradeNote {
     ///
     /// Returns an error if the upgrade does not fit into the note storage.
     fn to_note_storage(&self) -> Result<NoteStorage, NoteError> {
-        let mut storage_items = self.code_upgrade.to_elements();
+        let created_slots = self.account_upgrade.storage().created_slots();
+
+        let mut storage_items = self.account_upgrade.code().to_elements();
         storage_items.extend([
-            Felt::from(self.created_slots.len() as u32),
+            Felt::from(created_slots.len() as u32),
             Felt::ZERO,
             Felt::ZERO,
             Felt::ZERO,
         ]);
 
-        for (name, content) in &self.created_slots {
+        for (name, content) in created_slots {
             let header = StorageSlotHeader::new(name.clone(), content.slot_type(), content.value());
             storage_items.extend(header.to_double_word());
         }
 
-        for (name, content) in &self.created_slots {
+        for (name, content) in created_slots {
             let name = name.to_elements();
             let map_entries: Vec<DoubleWord> = match content {
                 StorageSlotContent::Value(_) => Vec::new(),
@@ -290,12 +293,14 @@ impl<S: upgrade_note_builder::State> UpgradeNoteBuilder<S> {
         self
     }
 
-    /// Sets the procedures that the note removes, adds and replaces to those of `code_upgrade`,
-    /// replacing any procedures set before.
-    pub fn code_upgrade(mut self, code_upgrade: AccountCodeUpgrade) -> Self {
+    /// Sets the procedures that the note removes, adds and replaces and the slots that it creates
+    /// to those of `account_upgrade`, replacing any procedures and slots set before.
+    pub fn account_upgrade(mut self, account_upgrade: AccountUpgrade) -> Self {
+        let code_upgrade = account_upgrade.code();
         self.removed_procedures = code_upgrade.removed_procedures().clone();
         self.added_procedures = code_upgrade.added_procedures().clone();
         self.new_auth_procedure = code_upgrade.new_auth_procedure();
+        self.created_slots = account_upgrade.storage().created_slots().clone();
         self
     }
 }
@@ -408,7 +413,8 @@ mod tests {
         )?;
         assert_eq!(note.sender(), sender);
         assert_eq!(note.target(), target);
-        assert_eq!(note.code_upgrade(), &expected_upgrade);
+        assert_eq!(note.account_upgrade().code(), &expected_upgrade);
+        assert!(note.account_upgrade().storage().is_empty());
 
         let note = Note::from(note);
         assert_eq!(note.metadata().note_type(), NoteType::Public);

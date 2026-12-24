@@ -40,6 +40,7 @@ use crate::account::{
     StorageMapKey,
     StorageSlotId,
     StorageSlotName,
+    StorageSlotType,
 };
 use crate::address::AddressType;
 use crate::asset::AssetClass;
@@ -384,6 +385,30 @@ pub enum AccountCodeUpgradeError {
     EncodedRootCountMismatch,
     #[error("procedure roots of the encoded account code upgrade must be sorted and unique")]
     EncodedRootsNotSorted,
+}
+
+// ACCOUNT STORAGE UPGRADE ERROR
+// ================================================================================================
+
+#[derive(Debug, Error)]
+pub enum AccountStorageUpgradeError {
+    #[error(
+        "account storage upgrade creates {0} slots but it may create at most {max}",
+        max = AccountStorage::MAX_NUM_STORAGE_SLOTS
+    )]
+    TooManyCreatedSlots(usize),
+    #[error("account storage upgrade creates slot {0} multiple times")]
+    DuplicateCreatedSlot(StorageSlotName),
+    #[error("account storage upgrade cannot remove slot {0} because slot removal is not supported")]
+    SlotRemovalUnsupported(StorageSlotName),
+    #[error(
+        "account storage upgrade cannot change the type of slot {slot_name} from {old_type} to {new_type}"
+    )]
+    SlotTypeChanged {
+        slot_name: StorageSlotName,
+        old_type: StorageSlotType,
+        new_type: StorageSlotType,
+    },
 }
 
 // ACCOUNT COMPONENT NAME ERROR

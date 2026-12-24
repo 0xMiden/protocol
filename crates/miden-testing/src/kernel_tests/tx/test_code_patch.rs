@@ -16,7 +16,9 @@ use miden_protocol::account::{
     AccountCodeUpgrade,
     AccountComponent,
     AccountId,
+    AccountStorageUpgrade,
     AccountType,
+    AccountUpgrade,
     StorageSlot,
     StorageSlotName,
 };
@@ -512,7 +514,7 @@ async fn upgrade_procedures_are_top_level_roots_if_public(
         MockAccountComponent::with_empty_slots().into(),
         AddComponent.into(),
     ])?;
-    let code_upgrade = AccountCodeUpgrade::from_code_diff(account.code(), &upgraded_code);
+    let code_upgrade = AccountCodeUpgrade::compute_diff(account.code(), &upgraded_code);
     assert!(code_upgrade.new_auth_procedure().is_some());
     let added_procedures = code_upgrade
         .new_procedures()
@@ -532,7 +534,7 @@ async fn upgrade_procedures_are_top_level_roots_if_public(
     let executed_tx = mock_chain
         .build_transaction(account.clone())
         .tx_script(upgrade_tx_script(code_upgrade.commitment())?)
-        .account_code_upgrade(code_upgrade)
+        .account_upgrade(AccountUpgrade::new(code_upgrade, AccountStorageUpgrade::default()))
         .register_code(upgraded_code.mast())
         .build()?
         .execute()
@@ -570,7 +572,7 @@ async fn private_upgrade_without_code_is_rejected() -> anyhow::Result<()> {
         MockAccountComponent::with_empty_slots().into(),
         AddComponent.into(),
     ])?;
-    let code_upgrade = AccountCodeUpgrade::from_code_diff(account.code(), &upgraded_code);
+    let code_upgrade = AccountCodeUpgrade::compute_diff(account.code(), &upgraded_code);
 
     let mut builder = MockChain::builder();
     builder.add_account(account.clone())?;
@@ -579,7 +581,7 @@ async fn private_upgrade_without_code_is_rejected() -> anyhow::Result<()> {
     let result = mock_chain
         .build_transaction(account.clone())
         .tx_script(upgrade_tx_script(code_upgrade.commitment())?)
-        .account_code_upgrade(code_upgrade)
+        .account_upgrade(AccountUpgrade::new(code_upgrade, AccountStorageUpgrade::default()))
         .build()?
         .execute()
         .await;
@@ -619,7 +621,7 @@ async fn noop_upgrade_procedures_are_not_top_level_roots() -> anyhow::Result<()>
     let executed_tx = mock_chain
         .build_transaction(account.id())
         .tx_script(upgrade_tx_script(code_upgrade.commitment())?)
-        .account_code_upgrade(code_upgrade)
+        .account_upgrade(AccountUpgrade::new(code_upgrade, AccountStorageUpgrade::default()))
         .build()?
         .execute()
         .await?;

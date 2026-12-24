@@ -165,8 +165,8 @@ end
 #! current auth procedure authenticates the upgrade.
 #!
 #! An empty CODE_UPGRADE_COMMITMENT upgrades no code, and neither does an upgrade that results in
-#! the current code. An empty STORAGE_UPGRADE_COMMITMENT upgrades no storage. A call with two empty
-#! commitments is a no-op.
+#! the current code. An empty STORAGE_UPGRADE_COMMITMENT upgrades no storage, and neither does an
+#! upgrade that creates no slots. A call with two empty commitments is a no-op.
 #!
 #! WARNING: The upgraded code must use the storage layout that the upgrade results in. Otherwise,
 #! the account can become unusable.
@@ -177,10 +177,9 @@ end
 #! Where:
 #! - CODE_UPGRADE_COMMITMENT is the commitment to the code upgrade, see
 #!   `compute_code_upgrade_commitment`. The advice map must provide the procedure roots of the
-#!   upgrade under it, see the Rust `AccountCodeUpgrade::to_advice_map_entry`.
-#! - STORAGE_UPGRADE_COMMITMENT is the commitment to the storage upgrade, which must be
-#!   in the advice map together with the entries of each created map slot (see the kernel's
-#!   account::upgrade).
+#!   upgrade under it, see the Rust `AccountCodeUpgrade::to_advice_map_entries`.
+#! - STORAGE_UPGRADE_COMMITMENT is the commitment to the storage upgrade. The advice map must provide
+#!   the storage upgrade under it, see the Rust `AccountStorageUpgrade::to_advice_map_entries`.
 #!
 #! Panics if:
 #! - an asset callback is executing.

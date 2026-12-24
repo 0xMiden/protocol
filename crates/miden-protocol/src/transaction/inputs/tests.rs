@@ -12,6 +12,7 @@ use crate::account::{
     AccountCode,
     AccountId,
     AccountStorage,
+    AccountUpgrade,
     PartialAccount,
     StorageMap,
     StorageMapKey,
@@ -148,8 +149,7 @@ fn builder_preserves_all_transaction_input_components() -> anyhow::Result<()> {
         Vec::new(),
         AdviceInputs::default(),
         Word::new([Felt::from(2_u32); 4]),
-        None,
-        None,
+        AccountUpgrade::default(),
         None,
     );
     let foreign_account = account_inputs(&mock_account(foreign_account_id()?)?)?;

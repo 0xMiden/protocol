@@ -58,10 +58,6 @@ message AccountCodeUpgrade {
   optional primitives.Word new_auth_procedure = 3;
 }
 
-message AccountStorageUpgrade {
-  repeated string created_slots = 1;
-}
-
 message StorageSlotId {
   primitives.Felt suffix = 1;
   primitives.Felt prefix = 2;

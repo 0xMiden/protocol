@@ -48,6 +48,7 @@ impl_verification_error_from!(
     miden_protocol::errors::AccountError,
     miden_protocol::errors::AccountIdError,
     miden_protocol::errors::AccountPatchError,
+    miden_protocol::errors::AccountStorageUpgradeError,
     miden_protocol::errors::AccountTreeError,
     miden_protocol::errors::AssetError,
     miden_protocol::errors::AssetVaultError,

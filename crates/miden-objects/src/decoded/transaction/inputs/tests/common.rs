@@ -13,6 +13,7 @@ use miden_protocol::account::{
     AccountStorage,
     AccountStorageHeader,
     AccountType,
+    AccountUpgrade,
     AssetCallbackFlag,
     PartialAccount,
     PartialStorage,
@@ -238,8 +239,7 @@ pub fn dummy_transaction_inputs() -> TransactionInputs {
         dummy_signatures(),
         dummy_advice_inputs([52, 53], 54, 55),
         dummy_word(56),
-        None,
-        None,
+        AccountUpgrade::default(),
         None,
     );
     let foreign_accounts = vec![
