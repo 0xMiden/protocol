@@ -54,7 +54,7 @@ impl ProvableBatch {
 
     /// Consumes the provable batch, returning the proposed batch and the witnesses needed to prove
     /// it.
-    pub(crate) fn into_parts(self) -> (ProposedBatch, VmWitness, Vec<PrecompileWitness>) {
+    pub fn into_parts(self) -> (ProposedBatch, VmWitness, Vec<PrecompileWitness>) {
         (self.proposed_batch, self.witness, self.precompile_witnesses)
     }
 }

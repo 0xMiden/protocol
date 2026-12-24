@@ -24,6 +24,7 @@ concurrent = [
   "dep:miden-standards",
   "dep:miden-testing",
   "dep:miden-tx",
+  "dep:miden-tx-batch",
   "dep:miden-usdcx",
   "dep:miden-vm-stark",
   "dep:rand",
@@ -48,6 +49,11 @@ harness = false
 name    = "time_counting_benchmarks"
 path    = "src/time_counting_benchmarks/prove.rs"
 
+[[bench]]
+harness = false
+name    = "batch_time_counting_benchmarks"
+path    = "src/time_counting_benchmarks/batch.rs"
+
 [dependencies]
 # Workspace dependencies
 miden-agglayer  = { optional = true, workspace = true }
@@ -56,6 +62,7 @@ miden-protocol  = { optional = true, workspace = true }
 miden-standards = { optional = true, workspace = true }
 miden-testing   = { optional = true, workspace = true }
 miden-tx        = { optional = true, workspace = true }
+miden-tx-batch  = { optional = true, workspace = true }
 miden-usdcx     = { optional = true, workspace = true }
 miden-vm-stark  = { optional = true, workspace = true }
 

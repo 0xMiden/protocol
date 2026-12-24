@@ -4,6 +4,7 @@ use std::io::Write;
 use std::path::Path;
 
 use anyhow::{Context, Result};
+use bench_transaction::batch_benchmarks::write_batch_bench_results;
 use bench_transaction::code_registry_size::write_code_registry_size;
 use bench_transaction::context_setups::build_benchmark_context;
 use bench_transaction::cycle_counting_benchmarks::ExecutionBenchmark;
@@ -54,6 +55,8 @@ async fn main() -> Result<()> {
 
     // store benchmark results in the JSON file
     write_bench_results_to_json(path, benchmark_results)?;
+
+    write_batch_bench_results(Path::new("bin/bench-transaction/bench-batch.json"))?;
 
     if update_cost_tables {
         bench_transaction::note_costs::update_cost_tables(&measured_cycles)?;

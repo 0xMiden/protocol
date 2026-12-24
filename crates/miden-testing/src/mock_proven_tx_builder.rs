@@ -17,7 +17,10 @@ use miden_protocol::transaction::{
 };
 use miden_protocol::vm::ExecutionProof;
 
-/// A builder to build mocked [`ProvenTransaction`]s.
+/// A builder for mock [`ProvenTransaction`]s that carry a dummy proof.
+///
+/// It builds transactions without executing or proving them, for tests and benchmarks that need
+/// batches of transactions with a given shape.
 pub struct MockProvenTxBuilder {
     account_id: AccountId,
     initial_account_commitment: Word,

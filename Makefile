@@ -172,24 +172,29 @@ generate-solidity-test-vectors: ## Regenerate Solidity test vectors using Foundr
 # --- benchmarking --------------------------------------------------------------------------------
 
 .PHONY: bench-tx
-bench-tx: ## Run cycle counts and transaction latency benchmarks
+bench-tx: ## Run cycle counts and transaction and batch latency benchmarks
 	$(MAKE) bench-tx-cycles
 	$(MAKE) bench-tx-time
+	$(MAKE) bench-batch-time
 
 .PHONY: bench-tx-cycles
-bench-tx-cycles: ## Regenerate transaction cycle counts, trace shapes and the code registry size
+bench-tx-cycles: ## Regenerate transaction cycle counts, trace shapes, batch trace shapes and the code registry size
 	cargo run --locked --release --bin bench-transaction --features concurrent
 
 .PHONY: bench-tx-time
 bench-tx-time: ## Measure transaction latency
 	cargo bench --locked -p bench-transaction --bench time_counting_benchmarks --features concurrent
 
+.PHONY: bench-batch-time
+bench-batch-time: ## Measure batch kernel execution latency
+	cargo bench --locked -p bench-transaction --bench batch_time_counting_benchmarks --features concurrent
+
 .PHONY: bench-note-checker
 bench-note-checker: ## Run note checker benchmarks
 	cargo bench --bin bench-note-checker --bench benches
 
 .PHONY: update-generated
-update-generated: ## Regenerate bench-tx.json, code-registry-size.json and the checked-in note consumption cost tables
+update-generated: ## Regenerate bench-tx.json, bench-batch.json, code-registry-size.json and the checked-in note consumption cost tables
 	cargo run --release --bin bench-transaction --features concurrent -- update-generated
 	cargo +nightly fmt -p miden-standards -p miden-agglayer -p miden-usdcx
 

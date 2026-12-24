@@ -40,10 +40,9 @@ use miden_tx_batch::{BatchExecutor, LocalBatchProver};
 use rand::rngs::SmallRng;
 use rand::{RngExt, SeedableRng};
 
-use super::proven_tx_builder::MockProvenTxBuilder;
 use crate::kernel_tests::block::utils::code_patch_sharing_mock_code;
 use crate::utils::create_p2any_note;
-use crate::{AccountState, Auth, MockChain, MockChainBuilder};
+use crate::{AccountState, Auth, MockChain, MockChainBuilder, MockProvenTxBuilder};
 
 fn mock_account_id(num: u8) -> AccountId {
     AccountIdBuilder::new().build_with_rng(&mut SmallRng::from_seed([num; 32]))
