@@ -41,6 +41,15 @@ use crate::mock_chain::{MockTransactionInput, MockTransactionNoteInput, load_def
 /// inputs are only resolved against the chain in [`Self::build`], once all input notes are known,
 /// by calling [`MockChain::get_transaction_inputs`].
 ///
+/// # Error Messages
+///
+/// Errors raised in the code of the default packages, i.e. the transaction kernel, the libraries
+/// and the standard account components, carry only an error code by default, because loading the
+/// debug info that contains the messages slows down each test. To get the messages, set the
+/// environment variable `MIDEN_TESTING_DEBUG=1`, which requires the `std` feature, or call
+/// [`MockTransactionBuilder::load_default_packages`]. To get the messages of other packages, load
+/// them with [`Self::load_package`].
+///
 /// # Examples
 ///
 /// ```
@@ -94,6 +103,7 @@ pub struct MockTransactionBuilder<'chain> {
     ies_seal_seed: Option<IesSealSeed>,
     code_to_register: Vec<Arc<MastForest>>,
     loaded_packages: Vec<LoadedMastForest>,
+    load_default_packages: bool,
     source_manager: Option<Arc<dyn SourceManagerSync>>,
 }
 
@@ -129,6 +139,7 @@ impl<'chain> MockTransactionBuilder<'chain> {
             ies_seal_seed: Some(IesSealSeed::new([0; 32])),
             code_to_register: Vec::new(),
             loaded_packages: Vec::new(),
+            load_default_packages: false,
             source_manager: None,
         }
     }
@@ -341,11 +352,17 @@ impl<'chain> MockTransactionBuilder<'chain> {
 
     /// Loads a package for execution, so that errors raised in its code carry messages.
     ///
-    /// The packages of the transaction kernel and the core, protocol, standards, AggLayer and xUSDC
-    /// libraries are loaded by default. Contrary to [`Self::register_code`], the transaction cannot
+    /// This is meant for custom packages. See the [type-level docs](Self#error-messages) for how to
+    /// load the default packages. Contrary to [`Self::register_code`], the transaction cannot
     /// register the code of the package.
     pub fn load_package(mut self, package: &Package) -> Self {
         self.loaded_packages.push(loaded_mast_forest_from_package(package));
+        self
+    }
+
+    /// Loads the default packages, so that errors raised in their code carry messages.
+    pub fn load_default_packages(mut self) -> Self {
+        self.load_default_packages = true;
         self
     }
 
@@ -414,7 +431,9 @@ impl<'chain> MockTransactionBuilder<'chain> {
         tx_inputs.set_tx_args(tx_args);
 
         let mast_store = TransactionMastStore::new();
-        load_default_packages(&mast_store);
+        if self.load_default_packages || is_debug_enabled() {
+            load_default_packages(&mast_store);
+        }
         mast_store.load_account_code(tx_inputs.account().code());
         for (account, _) in self.foreign_account_inputs.values() {
             mast_store.load_account_code(account.code());
@@ -443,4 +462,19 @@ impl<'chain> MockTransactionBuilder<'chain> {
             code_to_register: self.code_to_register,
         })
     }
+}
+
+// HELPERS
+// ================================================================================================
+
+/// Returns `true` if [error messages](MockTransactionBuilder#error-messages) are enabled.
+///
+/// This is an environment variable rather than a feature, so that switching does not recompile the
+/// tests.
+fn is_debug_enabled() -> bool {
+    #[cfg(any(feature = "std", test))]
+    return std::env::var_os("MIDEN_TESTING_DEBUG").is_some_and(|value| value == "1");
+
+    #[cfg(not(any(feature = "std", test)))]
+    false
 }

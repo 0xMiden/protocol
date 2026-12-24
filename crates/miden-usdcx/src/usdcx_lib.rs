@@ -21,12 +21,10 @@ static USDCX_PACKAGE: LazyLock<Arc<Package>> = LazyLock::new(|| {
 // MIDEN USDCX LIBRARY
 // ================================================================================================
 
-/// The shipped USDCx MASM library, including the xUSDC note scripts.
+/// The USDCx MASM library.
 ///
-/// The xUSDC note scripts and account components reference this library rather than carrying
-/// copies of it, so the `DataStore` of any executor that runs them must provide its code. If the
-/// code registry does not contain the library, or to get error messages from its code, load it with
-/// `TransactionMastStore::insert_package`.
+/// The USDCx note scripts and account components reference this library rather than carrying
+/// copies of it, so the `DataStore` of any executor that runs them must provide its code.
 #[derive(Clone)]
 pub struct UsdcxLibrary(Arc<Package>);
 

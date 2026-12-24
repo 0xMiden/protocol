@@ -530,7 +530,7 @@ mod tests {
         let account = builder.add_existing_mock_account(Auth::IncrNonce)?;
         let mock_chain = builder.build()?;
 
-        let mock_tx = mock_chain.build_transaction(account).build()?;
+        let mock_tx = mock_chain.build_transaction(account).load_default_packages().build()?;
 
         // A value that exceeds u32::MAX triggers the `u32assert` inside `compute_fee`.
         let code = format!(

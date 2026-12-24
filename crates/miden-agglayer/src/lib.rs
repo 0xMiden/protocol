@@ -85,9 +85,7 @@ static BRIDGE_COMPONENT_PACKAGE: LazyLock<Package> = LazyLock::new(|| {
 ///
 /// The note scripts this crate builds are external references into this package rather than
 /// self-contained copies of it, so the `DataStore` of any executor that runs AggLayer notes must
-/// provide its code. This mirrors the standard note scripts, which are external references into the
-/// standards library. If the code registry does not contain the package, or to get error messages
-/// from its code, load it with `TransactionMastStore::insert_package`.
+/// provide its code.
 pub fn agglayer_package() -> Package {
     AGGLAYER_PACKAGE.clone()
 }
