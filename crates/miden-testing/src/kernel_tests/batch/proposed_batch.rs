@@ -7,9 +7,10 @@ use assert_matches::assert_matches;
 use miden_crypto::rand::EidosRandomCoin;
 use miden_protocol::account::{Account, AccountId, AccountType};
 use miden_protocol::asset::NonFungibleAsset;
-use miden_protocol::batch::{BatchCodePatch, ProposedBatch};
+use miden_protocol::batch::{BatchCodePatch, BatchNoteTree, ProposedBatch};
 use miden_protocol::block::BlockNumber;
 use miden_protocol::crypto::merkle::MerkleError;
+use miden_protocol::crypto::merkle::smt::LeafIndex;
 use miden_protocol::errors::{BatchAccountUpdateError, ProposedBatchError, ProvenBatchError};
 use miden_protocol::note::{
     Note,
@@ -39,6 +40,7 @@ use miden_tx::LocalTransactionProver;
 use miden_tx_batch::{BatchExecutor, LocalBatchProver};
 use rand::rngs::SmallRng;
 use rand::{RngExt, SeedableRng};
+use rstest::rstest;
 
 use super::proven_tx_builder::MockProvenTxBuilder;
 use crate::kernel_tests::block::utils::code_patch_sharing_mock_code;
@@ -371,6 +373,93 @@ fn too_many_output_notes_before_erasure() -> anyhow::Result<()> {
         error,
         ProposedBatchError::TooManyOutputNotes(count) if count == MAX_OUTPUT_NOTES_PER_BATCH + 1
     );
+
+    Ok(())
+}
+
+/// Tests that the batch note tree is built over the batch's final output notes, with the note at
+/// index `i` of `output_notes()` at leaf `i`, and that proving the batch carries its root onto the
+/// proven batch. The maximum case fills the tree to capacity.
+#[rstest]
+#[case::no_output_notes(0)]
+#[case::three_output_notes(3)]
+#[case::max_output_notes(MAX_OUTPUT_NOTES_PER_BATCH)]
+fn batch_note_tree_built_over_output_notes(#[case] num_notes: usize) -> anyhow::Result<()> {
+    let TestSetup { mut chain, account1, .. } = setup_chain();
+    let block1 = chain.block_header(1);
+    let block2 = chain.prove_next_block()?;
+
+    let output_notes = mock_notes(num_notes)
+        .into_iter()
+        .map(|note| RawOutputNote::Full(note).into_output_note())
+        .collect::<Result<Vec<_>, _>>()?;
+    let tx =
+        MockProvenTxBuilder::with_account(account1.id(), Word::empty(), account1.to_commitment())
+            .reference_block(&block1)
+            .output_notes(output_notes)
+            .build()?;
+
+    let proposed_batch = ProposedBatch::new_unverified(
+        [tx].into_iter().map(Arc::new).collect(),
+        block2.header().clone(),
+        chain.latest_partial_blockchain(),
+        BTreeMap::default(),
+    )?;
+    assert_eq!(proposed_batch.output_notes().len(), num_notes);
+
+    let tree = proposed_batch.batch_note_tree().clone().into_smt();
+    assert_eq!(tree.num_leaves(), num_notes);
+    for (index, note) in proposed_batch.output_notes().iter().enumerate() {
+        let leaf_index = LeafIndex::new(u64::try_from(index)?)?;
+        assert_eq!(tree.get_leaf(&leaf_index), note.id().as_word());
+    }
+
+    let proven_batch = chain.prove_transaction_batch(proposed_batch.clone())?;
+    assert_eq!(proven_batch.batch_note_tree_root(), proposed_batch.batch_note_tree().root());
+
+    Ok(())
+}
+
+/// Tests that notes erased within a batch (created and consumed in the same batch) are excluded
+/// from the batch note tree, so its root matches a tree built from the post-erasure output notes.
+#[test]
+fn batch_note_tree_excludes_erased_notes() -> anyhow::Result<()> {
+    let TestSetup { mut chain, account1, account2, .. } = setup_chain();
+    let block1 = chain.block_header(1);
+    let block2 = chain.prove_next_block()?;
+
+    // tx1 creates an erased note (consumed by tx2) and a kept note.
+    let erased_note = mock_note(40);
+    let kept_note = mock_output_note(41);
+    let tx1 =
+        MockProvenTxBuilder::with_account(account1.id(), Word::empty(), account1.to_commitment())
+            .reference_block(&block1)
+            .output_notes(vec![
+                RawOutputNote::Full(erased_note.clone()).into_output_note().unwrap(),
+                kept_note.clone(),
+            ])
+            .build()?;
+    let tx2 =
+        MockProvenTxBuilder::with_account(account2.id(), Word::empty(), account2.to_commitment())
+            .reference_block(&block1)
+            .unauthenticated_notes(vec![erased_note.clone()])
+            .build()?;
+
+    let batch = ProposedBatch::new_unverified(
+        [tx1, tx2].into_iter().map(Arc::new).collect(),
+        block2.header().clone(),
+        chain.latest_partial_blockchain(),
+        BTreeMap::default(),
+    )?;
+
+    // Only the kept note survives erasure.
+    assert_eq!(batch.output_notes(), core::slice::from_ref(&kept_note));
+    assert_eq!(batch.batch_note_tree().num_leaves(), 1);
+
+    let expected_tree = BatchNoteTree::with_contiguous_leaves(
+        core::slice::from_ref(&kept_note).iter().map(Into::into),
+    )?;
+    assert_eq!(batch.batch_note_tree().root(), expected_tree.root());
 
     Ok(())
 }

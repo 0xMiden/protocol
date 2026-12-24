@@ -34,6 +34,7 @@ message ProvenBatch {
   primitives.ExecutionProof proof = 8;
   repeated TransactionLogs transaction_logs = 9;
   BatchCodePatch code_patch = 10;
+  primitives.Word batch_note_tree_root = 11;
 }
 
 // The merged code patch of the transactions of a batch.

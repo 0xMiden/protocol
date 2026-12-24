@@ -51,6 +51,7 @@ impl From<&ProvenBatch> for proto::transaction::ProvenBatch {
             transaction_logs: value.transaction_logs().as_slice().iter().map(Into::into).collect(),
             code_patch: Some(value.code_patch().into()),
             proof: Some(value.proof().into()),
+            batch_note_tree_root: Some(value.batch_note_tree_root().into()),
         }
     }
 }
