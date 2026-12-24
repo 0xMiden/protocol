@@ -1,9 +1,9 @@
 {
   "genesis_registry": {
-    "procedures": 1640,
-    "nodes": 7538,
-    "serialized_bytes": 752872,
-    "hashless_bytes": 511784
+    "procedures": 1659,
+    "nodes": 7701,
+    "serialized_bytes": 763002,
+    "hashless_bytes": 516570
   },
   "groups": [
     {
@@ -50,10 +50,10 @@
     },
     {
       "name": "xusdc",
-      "procedures": 0,
-      "nodes": 4,
-      "serialized_bytes": 189,
-      "hashless_bytes": 189
+      "procedures": 19,
+      "nodes": 202,
+      "serialized_bytes": 11899,
+      "hashless_bytes": 6139
     }
   ]
 }

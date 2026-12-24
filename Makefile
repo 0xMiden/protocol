@@ -10,6 +10,9 @@ WARNINGS=RUSTDOCFLAGS="-D warnings"
 # Enable backtraces for tests where we return an anyhow::Result. If enabled, anyhow::Error will
 # then contain a `Backtrace` and print it when a test returns an error.
 BACKTRACE=RUST_BACKTRACE=1
+# Show the messages of MASM errors in mock transactions instead of only error codes. This slows down
+# the tests, see `MockTransactionBuilder` in `miden-testing`.
+TESTING_DEBUG=MIDEN_TESTING_DEBUG=1
 
 # -- linting --------------------------------------------------------------------------------------
 
@@ -104,7 +107,7 @@ testr: test-release
 # Running `make test name=test_name` will only run the test `test_name`.
 .PHONY: test
 test:
-	$(BACKTRACE) cargo nextest run --profile default --cargo-profile test-dev --features concurrent,testing,std $(name)
+	$(BACKTRACE) $(TESTING_DEBUG) cargo nextest run --profile default --cargo-profile test-dev --features concurrent,testing,std $(name)
 
 
 # Run all tests except the proving tests (imperfectly filtered based on name) with debug mode.
@@ -112,7 +115,7 @@ test:
 # source manager (see `source_manager_ext::load_masm_source_files`).
 .PHONY: test-dev
 test-dev: ## Run default tests excluding slow prove tests in debug mode intended to be run locally
-	$(BACKTRACE) cargo nextest run --profile default --cargo-profile test-dev --features concurrent,testing,std --filter-expr "not test(prove)"
+	$(BACKTRACE) $(TESTING_DEBUG) cargo nextest run --profile default --cargo-profile test-dev --features concurrent,testing,std --filter-expr "not test(prove)"
 
 
 .PHONY: test-docs

@@ -1568,7 +1568,7 @@ async fn test_auth_network_account_rejects_upgrade_note_with_negative_num_remove
         result,
         matches ProcessorError::Operation(OperationError::U32AssertionFailed { err_code, err_msg, .. })
             if err_code == expected_error.code()
-                && err_msg.as_deref() == Some(expected_error.message())
+                && err_msg.as_deref().is_none_or(|message| message == expected_error.message())
     );
 
     Ok(())

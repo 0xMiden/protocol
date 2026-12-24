@@ -13,16 +13,25 @@ rust-version.workspace = true
 version.workspace      = true
 
 [features]
-std = ["miden-objects/std", "miden-protocol/std", "miden-standards/std", "miden-tx/std"]
+std = [
+  "miden-agglayer/std",
+  "miden-objects/std",
+  "miden-protocol/std",
+  "miden-standards/std",
+  "miden-tx/std",
+  "miden-usdcx/std",
+]
 
 [dependencies]
 # Workspace dependencies
+miden-agglayer     = { workspace = true }
 miden-block-prover = { features = ["testing"], workspace = true }
 miden-objects      = { features = ["testing"], workspace = true }
 miden-protocol     = { features = ["testing"], workspace = true }
 miden-standards    = { features = ["testing"], workspace = true }
 miden-tx           = { features = ["testing"], workspace = true }
 miden-tx-batch     = { features = ["testing"], workspace = true }
+miden-usdcx        = { workspace = true }
 
 # Miden dependencies
 miden-core-lib  = { workspace = true }

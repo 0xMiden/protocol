@@ -6,16 +6,13 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::Context;
-use miden_agglayer::{AggLayerBridge, agglayer_package};
-use miden_protocol::account::AccountComponentCode;
+use miden_agglayer::agglayer_package;
 use miden_protocol::transaction::TransactionKernel;
 use miden_protocol::utils::serde::Serializable;
 use miden_protocol::{CoreLibrary, MastForest, ProtocolLib};
 use miden_standards::StandardsLib;
 use miden_standards::account::components::StandardAccountComponent;
-use miden_usdcx::account::XReserveFaucetExtension;
-use miden_usdcx::account::xreserve::XReserveStablecoinBuilder;
-use miden_usdcx::note::xreserve_admin::XReserveSetAttesterNote;
+use miden_usdcx::UsdcxLibrary;
 use serde::{Deserialize, Serialize};
 
 // CODE REGISTRY SIZE
@@ -105,10 +102,8 @@ fn merge<'a>(forests: impl IntoIterator<Item = &'a Arc<MastForest>>) -> anyhow::
 /// Returns the code that mainnet genesis is expected to register, grouped for the per-group
 /// breakdown.
 ///
-/// This is a superset of the [`MockChain`](miden_testing::MockChain) genesis code registry, which
-/// only registers the libraries. Mainnet genesis also registers the standard account components,
-/// whose auth procedures are not part of the standards library, and the AggLayer and xUSDC code,
-/// whose accounts are deployed at or right after genesis.
+/// This includes the standard account components, whose auth procedures are not part of the
+/// standards library.
 fn genesis_code() -> [(&'static str, Vec<Arc<MastForest>>); 7] {
     [
         ("transaction kernel", vec![TransactionKernel::package().mast_forest().clone()]),
@@ -116,34 +111,17 @@ fn genesis_code() -> [(&'static str, Vec<Arc<MastForest>>); 7] {
         ("protocol", vec![ProtocolLib::default().package().mast_forest().clone()]),
         ("standards", vec![StandardsLib::default().package().mast_forest().clone()]),
         ("standard components", standard_components()),
-        (
-            "agglayer",
-            vec![
-                agglayer_package().mast_forest().clone(),
-                component_forest(AggLayerBridge::code()),
-            ],
-        ),
-        (
-            "xusdc",
-            vec![
-                component_forest(XReserveFaucetExtension::code()),
-                component_forest(
-                    XReserveStablecoinBuilder::burn_policy_component().component_code(),
-                ),
-                XReserveSetAttesterNote::script().mast(),
-            ],
-        ),
+        ("agglayer", vec![agglayer_package().mast_forest().clone()]),
+        ("xusdc", vec![UsdcxLibrary::default().mast_forest().clone()]),
     ]
 }
 
 /// Returns the code of every account component in the standards crate.
 fn standard_components() -> Vec<Arc<MastForest>> {
-    StandardAccountComponent::all_codes().iter().map(component_forest).collect()
-}
-
-/// Returns the [`MastForest`] of an account component.
-fn component_forest(code: &AccountComponentCode) -> Arc<MastForest> {
-    code.as_package().mast_forest().clone()
+    StandardAccountComponent::all_codes()
+        .iter()
+        .map(|code| code.as_package().mast_forest().clone())
+        .collect()
 }
 
 // TESTS
