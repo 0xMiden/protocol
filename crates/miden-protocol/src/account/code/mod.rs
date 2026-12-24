@@ -1,24 +1,14 @@
 use alloc::collections::BTreeSet;
-use alloc::string::ToString;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
-use miden_core::mast::{MastForest, SparseMastForest, UntrustedMastForest};
+use miden_core::mast::{MastForest, SparseMastForest};
 use miden_core::prettier::PrettyPrint;
 use miden_mast_package::debug_info::PackageDebugInfo;
 use miden_processor::LoadedMastForest;
 
-use super::{
-    AccountError,
-    ByteReader,
-    ByteWriter,
-    Deserializable,
-    DeserializationError,
-    Felt,
-    Hasher,
-    Serializable,
-};
+use super::{AccountError, Felt, Hasher};
 use crate::Word;
 use crate::account::{AccountCodeInterface, AccountComponent, AccountId};
 use crate::errors::AccountCodeUpgradeError;
@@ -398,49 +388,6 @@ impl PartialOrd for AccountCode {
 
 impl Eq for AccountCode {}
 
-// SERIALIZATION
-// ================================================================================================
-
-impl Serializable for AccountCode {
-    fn write_into<W: ByteWriter>(&self, target: &mut W) {
-        self.mast.write_hashless(target);
-        // since the number of procedures is guaranteed to be between 2 and 256, we can store the
-        // number as a single byte - but we do have to subtract 1 to store 256 as 255.
-        target.write_u8((self.procedures.len() - 1) as u8);
-        target.write_many(self.procedures());
-    }
-
-    fn get_size_hint(&self) -> usize {
-        // Size of the serialized procedures length.
-        let u8_size = 0u8.get_size_hint();
-        let mut size = u8_size + self.mast.hashless_size_hint();
-
-        for procedure in self.procedures() {
-            size += procedure.get_size_hint();
-        }
-
-        size
-    }
-}
-
-impl Deserializable for AccountCode {
-    fn read_from<R: ByteReader>(source: &mut R) -> Result<Self, DeserializationError> {
-        // The bytes may be untrusted, so node hashes are rebuilt from the forest's structure.
-        let mast = UntrustedMastForest::read_from_reader(source)?
-            .validate()
-            .map_err(|err| DeserializationError::InvalidValue(err.to_string()))?;
-        let mast = Arc::new(mast);
-        let num_procedures = (source.read_u8()? as usize) + 1;
-
-        let procedures = source
-            .read_many_iter(num_procedures)?
-            .collect::<Result<Vec<AccountProcedureRoot>, _>>()?;
-
-        Self::from_parts(mast, procedures)
-            .map_err(|err| DeserializationError::InvalidValue(err.to_string()))
-    }
-}
-
 // PRETTY PRINT
 // ================================================================================================
 
@@ -594,13 +541,11 @@ fn procedures_as_elements(procedures: &[AccountProcedureRoot]) -> Vec<Felt> {
 
 #[cfg(test)]
 mod tests {
-    use alloc::vec::Vec;
-
     use anyhow::Context;
     use assert_matches::assert_matches;
     use rstest::rstest;
 
-    use super::{AccountCode, ByteWriter, Deserializable, DeserializationError, Serializable};
+    use super::AccountCode;
     use crate::Word;
     use crate::account::code::build_procedure_commitment;
     use crate::account::component::AccountComponentMetadata;
@@ -609,16 +554,6 @@ mod tests {
     use crate::testing::account_code::CODE;
     use crate::testing::assembler::assemble_test_package;
     use crate::testing::noop_auth_component::NoopAuthComponent;
-
-    #[test]
-    fn test_serde_account_code() -> anyhow::Result<()> {
-        let code = AccountCode::mock();
-        let serialized = code.to_bytes();
-        let deserialized = AccountCode::read_from_bytes(&serialized)?;
-        assert_eq!(deserialized, code);
-
-        Ok(())
-    }
 
     /// Minimal code keeps the procedures and the commitment, but carries no MAST of its own.
     #[test]
@@ -796,26 +731,6 @@ mod tests {
         assert_matches!(
             err,
             AccountError::AccountCodeProcedureNotInMastForest(root) if root == non_existent_root
-        );
-    }
-
-    #[test]
-    fn test_account_code_deserialization_rejects_duplicate_roots() {
-        let code = AccountCode::mock();
-        let procedures = code.procedures();
-
-        let mut bytes = Vec::new();
-        code.mast().write_hashless(&mut bytes);
-        bytes.write_u8(3 - 1); // num_procedures is serialized as count - 1
-        procedures[0].write_into(&mut bytes);
-        procedures[1].write_into(&mut bytes);
-        procedures[1].write_into(&mut bytes);
-
-        let err = AccountCode::read_from_bytes(&bytes).unwrap_err();
-
-        assert_matches!(
-            err,
-            DeserializationError::InvalidValue(msg) if msg.contains("duplicate procedure with root")
         );
     }
 

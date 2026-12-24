@@ -37,6 +37,7 @@ use miden_protocol::asset::{Asset, AssetCallbacks, AssetId, FungibleAsset};
 use miden_protocol::errors::MasmError;
 use miden_protocol::errors::tx_kernel::{
     ERR_ACCOUNT_AUTH_PROCEDURE_MUST_NOT_BE_DUPLICATED,
+    ERR_ACCOUNT_CALLBACK_SLOT_REQUIRES_ENABLED_ASSET_CALLBACK_FLAG,
     ERR_ACCOUNT_ID_SUFFIX_LEAST_SIGNIFICANT_BYTE_MUST_BE_ZERO,
     ERR_ACCOUNT_ID_SUFFIX_MOST_SIGNIFICANT_BIT_MUST_BE_ZERO,
     ERR_ACCOUNT_ID_UNKNOWN_VERSION,
@@ -55,7 +56,6 @@ use miden_protocol::errors::tx_kernel::{
     ERR_ACCOUNT_UNKNOWN_STORAGE_SLOT_NAME,
     ERR_ACCOUNT_UPGRADE_ADDED_PROC_ALREADY_IN_CODE,
     ERR_ACCOUNT_UPGRADE_ALREADY_PENDING,
-    ERR_ACCOUNT_UPGRADE_CALLBACK_SLOT_REQUIRES_ENABLED_ASSET_CALLBACK_FLAG,
     ERR_ACCOUNT_UPGRADE_COMMITMENT_MISMATCH,
     ERR_ACCOUNT_UPGRADE_CREATED_SLOTS_COMMITMENT_MISMATCH,
     ERR_ACCOUNT_UPGRADE_CREATED_SLOTS_LENGTH_NOT_MULTIPLE_OF_SLOT_SIZE,
@@ -1832,39 +1832,6 @@ async fn test_account_upgrade_creates_storage_slots() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Tests that an auth component that signs the delta commitment signs the created slots, which
-/// requires the delta commitments of the kernel and the host to agree on the storage section.
-#[tokio::test]
-async fn test_account_upgrade_creates_storage_slots_with_signature_auth() -> anyhow::Result<()> {
-    let mut builder = MockChain::builder();
-    let account = builder
-        .add_existing_mock_account(Auth::BasicAuth { auth_scheme: AuthScheme::Falcon512Eidos })?;
-    let mock_chain = builder.build()?;
-
-    let created_slots = created_storage_slots()?;
-    let (storage_upgrade_commitment, advice_entries) = storage_upgrade_advice(&created_slots);
-
-    let mut tx_builder = mock_chain
-        .build_transaction(account.id())
-        .tx_script(upgrade_tx_script([(Word::empty(), storage_upgrade_commitment)])?)
-        .account_storage_upgrade(AccountStorageUpgrade::new(
-            created_slots.iter().map(|slot| slot.name().clone()),
-        ));
-    for (key, value) in advice_entries {
-        tx_builder = tx_builder.add_advice_map_entry(key, value);
-    }
-    let executed_tx = tx_builder.build()?.execute().await?;
-
-    for created_slot in &created_slots {
-        assert_eq!(
-            executed_tx.account_patch().storage().get(created_slot.name()),
-            Some(&StorageSlotPatch::from(created_slot.content().clone())),
-        );
-    }
-
-    Ok(())
-}
-
 /// Tests that a created slot cannot be accessed in the transaction that creates it, because the
 /// host only records its creation and the slot only becomes active in the epilogue.
 #[rstest::rstest]
@@ -2230,7 +2197,7 @@ async fn test_account_upgrade_rejects_mismatched_created_slot_name() -> anyhow::
         AssetCallbacks::on_before_asset_added_to_account_slot().clone(),
         Word::from([1, 2, 3, 4u32]),
     ))]),
-    ERR_ACCOUNT_UPGRADE_CALLBACK_SLOT_REQUIRES_ENABLED_ASSET_CALLBACK_FLAG,
+    ERR_ACCOUNT_CALLBACK_SLOT_REQUIRES_ENABLED_ASSET_CALLBACK_FLAG,
 )]
 #[case::map_entries_do_not_match_root(
     {

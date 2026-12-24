@@ -4,13 +4,6 @@ use crate::account::delta::AssetDeltaOperation;
 use crate::asset::AssetVault;
 use crate::crypto::SequentialCommit;
 use crate::errors::AccountError;
-use crate::utils::serde::{
-    ByteReader,
-    ByteWriter,
-    Deserializable,
-    DeserializationError,
-    Serializable,
-};
 use crate::{Felt, Hasher, Word, ZERO};
 
 mod account_id;
