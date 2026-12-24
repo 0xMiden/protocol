@@ -7,7 +7,6 @@ use std::sync::Arc;
 
 use anyhow::Context;
 use miden_agglayer::agglayer_package;
-use miden_protocol::account::AccountComponentCode;
 use miden_protocol::transaction::TransactionKernel;
 use miden_protocol::utils::serde::Serializable;
 use miden_protocol::{CoreLibrary, MastForest, ProtocolLib};
