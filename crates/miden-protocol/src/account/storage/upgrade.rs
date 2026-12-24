@@ -2,8 +2,6 @@ use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
 use crate::account::{StorageSlotId, StorageSlotName};
-use crate::utils::serde::{Deserializable, DeserializationError, Serializable};
-use crate::utils::{bytes_to_word_padded_elements, word_padded_elements_to_bytes};
 use crate::{ACCOUNT_STORAGE_SLOT_NAME_ADVICE_DOMAIN, Felt, Hasher, Word};
 
 // ACCOUNT STORAGE UPGRADE
@@ -54,27 +52,8 @@ impl AccountStorageUpgrade {
     /// transaction, one entry per slot.
     pub fn to_advice_map_entries(&self) -> impl Iterator<Item = (Word, Vec<Felt>)> + '_ {
         self.created_slots.iter().map(|slot_name| {
-            (
-                Self::slot_name_advice_map_key(slot_name.id()),
-                bytes_to_word_padded_elements(&slot_name.to_bytes()),
-            )
+            (Self::slot_name_advice_map_key(slot_name.id()), slot_name.to_elements())
         })
-    }
-
-    /// Decodes a slot name from the value of its advice map entry, as produced by
-    /// [`AccountStorageUpgrade::to_advice_map_entries`].
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if `elements` do not encode a valid slot name.
-    pub fn slot_name_from_elements(
-        elements: &[Felt],
-    ) -> Result<StorageSlotName, DeserializationError> {
-        let bytes = word_padded_elements_to_bytes(elements).ok_or_else(|| {
-            DeserializationError::InvalidValue("encoded storage slot name is not padded".into())
-        })?;
-
-        StorageSlotName::read_from_bytes(&bytes)
     }
 }
 
@@ -100,7 +79,7 @@ mod tests {
         let (key, elements) = &entries[0];
         assert_eq!(*key, AccountStorageUpgrade::slot_name_advice_map_key(slot_name.id()));
         assert_eq!(elements.len() % WORD_SIZE, 0);
-        assert_eq!(AccountStorageUpgrade::slot_name_from_elements(elements)?, slot_name);
+        assert_eq!(StorageSlotName::try_from_elements(elements)?, slot_name);
 
         Ok(())
     }

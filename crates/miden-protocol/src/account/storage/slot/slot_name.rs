@@ -1,8 +1,10 @@
 use alloc::string::{String, ToString};
 use alloc::sync::Arc;
+use alloc::vec::Vec;
 use core::fmt::Display;
 use core::str::FromStr;
 
+use crate::Felt;
 use crate::account::name_validation::{self, NameValidationError};
 use crate::account::storage::slot::StorageSlotId;
 use crate::errors::StorageSlotNameError;
@@ -13,6 +15,7 @@ use crate::utils::serde::{
     DeserializationError,
     Serializable,
 };
+use crate::utils::{bytes_to_word_padded_elements, word_padded_elements_to_bytes};
 
 /// The name of an account storage slot.
 ///
@@ -73,6 +76,19 @@ impl StorageSlotName {
         Ok(Self { name, id })
     }
 
+    /// Decodes a slot name from the elements produced by [`StorageSlotName::to_elements`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `elements` do not encode a valid slot name.
+    pub fn try_from_elements(elements: &[Felt]) -> Result<Self, DeserializationError> {
+        let bytes = word_padded_elements_to_bytes(elements).ok_or_else(|| {
+            DeserializationError::InvalidValue("encoded storage slot name is not padded".into())
+        })?;
+
+        Self::read_from_bytes(&bytes)
+    }
+
     // ACCESSORS
     // --------------------------------------------------------------------------------------------
 
@@ -94,6 +110,11 @@ impl StorageSlotName {
     /// Returns the [`StorageSlotId`] derived from the slot name.
     pub fn id(&self) -> StorageSlotId {
         self.id
+    }
+
+    /// Returns the encoding of the slot name as field elements, which consists of whole words.
+    pub fn to_elements(&self) -> Vec<Felt> {
+        bytes_to_word_padded_elements(&self.to_bytes())
     }
 
     // HELPERS

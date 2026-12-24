@@ -23,6 +23,10 @@ use miden_protocol::account::{
     AccountId,
     AccountType,
     RoleSymbol,
+    StorageMap,
+    StorageMapKey,
+    StorageSlot,
+    StorageSlotName,
 };
 use miden_protocol::asset::AssetAmount;
 use miden_protocol::crypto::ecdh::ecgfp5::SecretKey;
@@ -757,7 +761,7 @@ pub fn tx_consume_network_account_config_note_network() -> Result<MockTransactio
 ///
 /// The account carries `UpgradeManager` gated by the Ownable2Step owner via
 /// `Authority::OwnerControlled`. The note upgrades the account to its current code extended with
-/// `BasicWallet`.
+/// `BasicWallet` and creates a value slot and a map slot with one entry.
 pub fn tx_consume_upgrade_note_network() -> Result<MockTransaction> {
     let mut builder = super::chain_builder(true);
 
@@ -784,10 +788,22 @@ pub fn tx_consume_upgrade_note_network() -> Result<MockTransaction> {
         .build_existing()?;
     builder.add_account(account.clone())?;
 
+    let created_map = StorageMap::with_entries([(
+        StorageMapKey::from_raw(Word::from([1, 2, 3, 4u32])),
+        Word::from([5, 6, 7, 8u32]),
+    )])?;
     let note: Note = UpgradeNote::builder()
         .sender(owner)
         .target(account.id())
         .code_upgrade(AccountCodeUpgrade::from_code_diff(account.code(), &upgraded_code))
+        .create_slot(StorageSlot::with_value(
+            StorageSlotName::new("miden::bench::created_value")?,
+            Word::from([1, 2, 3, 4u32]),
+        ))
+        .create_slot(StorageSlot::with_map(
+            StorageSlotName::new("miden::bench::created_map")?,
+            created_map,
+        ))
         .serial_number(Word::from([1u32, 0, 0, 0]))
         .build()?
         .into();

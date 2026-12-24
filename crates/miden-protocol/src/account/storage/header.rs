@@ -278,7 +278,7 @@ impl StorageSlotHeader {
     ///
     /// The low word is `[0, slot_type, slot_id_suffix, slot_id_prefix]` and the high word is the
     /// slot value.
-    pub(crate) fn to_double_word(&self) -> DoubleWord {
+    pub fn to_double_word(&self) -> DoubleWord {
         let id = self.id();
         let header_word = Word::new([Felt::ZERO, self.r#type.as_felt(), id.suffix(), id.prefix()]);
         DoubleWord::new(header_word, self.value)
