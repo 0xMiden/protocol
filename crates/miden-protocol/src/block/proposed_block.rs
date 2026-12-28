@@ -258,11 +258,9 @@ impl ProposedBlock {
         // Aggregate account updates across batches.
         // --------------------------------------------------------------------------------------------
 
-        let account_updated_witnesses = build_account_update_witnesses(
-            &batches,
-            account_witnesses,
-            prev_block_header.account_root(),
-        )?;
+        let aggregator = AccountUpdateAggregator::from_batches(&batches)?;
+        let account_updated_witnesses = aggregator
+            .into_update_witnesses(account_witnesses, prev_block_header.account_root())?;
 
         // Compute the block's output note batches from the individual batch output notes.
         // --------------------------------------------------------------------------------------------
@@ -969,44 +967,6 @@ fn compute_batch_output_notes(
     batch_output_notes
 }
 
-// ACCOUNT UPDATES
-// ================================================================================================
-
-fn build_account_update_witnesses(
-    batches: &[ProvenBatch],
-    mut witnesses: BTreeMap<AccountId, AccountWitness>,
-    prev_account_root: Word,
-) -> Result<Vec<(AccountId, AccountUpdateWitness)>, ProposedBlockError> {
-    let mut accounts = BTreeMap::new();
-    for batch in batches {
-        for (&id, update) in batch.account_updates() {
-            accounts
-                .entry(id)
-                .or_insert_with(|| AccountTransitions::new(id))
-                .insert(batch.id(), update)?;
-        }
-    }
-
-    let mut updates = Vec::with_capacity(accounts.len());
-    for (id, transitions) in accounts {
-        let witness = witnesses.remove(&id).ok_or(ProposedBlockError::MissingAccountWitness(id))?;
-        // A witness for another ID with the same prefix proves this account is absent.
-        let initial = if witness.id() == id {
-            witness.state_commitment()
-        } else {
-            Word::empty()
-        };
-
-        if let Some((final_state, details)) = transitions.merge(initial)? {
-            updates.push((id, AccountUpdateWitness::new(initial, final_state, witness, details)));
-        } else {
-            // Only changed accounts participate in compute_account_root.
-            check_account_root(prev_account_root, witness.into_proof().compute_root())?;
-        }
-    }
-    Ok(updates)
-}
-
 fn check_account_root(expected: Word, actual: Word) -> Result<(), ProposedBlockError> {
     if actual != expected {
         return Err(ProposedBlockError::StaleAccountTreeRoot {
@@ -1017,35 +977,46 @@ fn check_account_root(expected: Word, actual: Word) -> Result<(), ProposedBlockE
     Ok(())
 }
 
-/// All starting states for one account must be reached, even those with only NOOPs.
-struct AccountTransitions {
-    account_id: AccountId,
-    by_initial_state: BTreeMap<Word, Option<(BatchAccountUpdate, BatchId)>>,
+// ACCOUNT UPDATE AGGREGATOR
+// ================================================================================================
+
+/// Each starting state must be reached. A NOOP requires its state but leaves the outgoing
+/// transition available for another batch.
+type AccountTransitions = BTreeMap<Word, Option<(BatchAccountUpdate, BatchId)>>;
+
+#[derive(Default)]
+struct AccountUpdateAggregator {
+    updates: BTreeMap<AccountId, AccountTransitions>,
 }
 
-impl AccountTransitions {
-    fn new(account_id: AccountId) -> Self {
-        Self {
-            account_id,
-            by_initial_state: BTreeMap::new(),
+impl AccountUpdateAggregator {
+    /// Groups batch updates by account and initial state, independent of batch order.
+    fn from_batches(batches: &[ProvenBatch]) -> Result<Self, ProposedBlockError> {
+        let mut aggregator = Self::default();
+        for batch in batches {
+            for (&account_id, update) in batch.account_updates() {
+                aggregator.insert_update(account_id, batch.id(), update)?;
+            }
         }
+        Ok(aggregator)
     }
 
-    fn insert(
+    fn insert_update(
         &mut self,
+        account_id: AccountId,
         batch_id: BatchId,
         update: &BatchAccountUpdate,
     ) -> Result<(), ProposedBlockError> {
         let initial = update.initial_state_commitment();
-        let transition = self.by_initial_state.entry(initial).or_default();
-        // NOOPs require the state but leave its outgoing transition available.
+        let transitions = self.updates.entry(account_id).or_default();
+        let transition = transitions.entry(initial).or_default();
         if initial == update.final_state_commitment() {
             return Ok(());
         }
 
         if let Some((_, first_batch_id)) = transition.replace((update.clone(), batch_id)) {
             return Err(ProposedBlockError::ConflictingBatchesUpdateSameAccount {
-                account_id: self.account_id,
+                account_id,
                 initial_state_commitment: initial,
                 first_batch_id,
                 second_batch_id: batch_id,
@@ -1054,30 +1025,57 @@ impl AccountTransitions {
         Ok(())
     }
 
+    /// Every account needs a witness, but only state changes produce update witnesses.
+    fn into_update_witnesses(
+        self,
+        mut witnesses: BTreeMap<AccountId, AccountWitness>,
+        prev_account_root: Word,
+    ) -> Result<Vec<(AccountId, AccountUpdateWitness)>, ProposedBlockError> {
+        let mut updates = Vec::with_capacity(self.updates.len());
+        for (id, transitions) in self.updates {
+            let witness =
+                witnesses.remove(&id).ok_or(ProposedBlockError::MissingAccountWitness(id))?;
+            // A witness for another ID with the same prefix proves this account is absent.
+            let initial = if witness.id() == id {
+                witness.state_commitment()
+            } else {
+                Word::empty()
+            };
+
+            if let Some((final_state, details)) = Self::aggregate_account(id, initial, transitions)?
+            {
+                updates
+                    .push((id, AccountUpdateWitness::new(initial, final_state, witness, details)));
+            } else {
+                // Only changed accounts participate in compute_account_root.
+                check_account_root(prev_account_root, witness.into_proof().compute_root())?;
+            }
+        }
+        Ok(updates)
+    }
+
     /// Follows the chain from the initial state, returning None for a NOOP-only account.
-    fn merge(
-        mut self,
+    fn aggregate_account(
+        account_id: AccountId,
         mut state: Word,
+        mut transitions: AccountTransitions,
     ) -> Result<Option<(Word, AccountUpdateDetails)>, ProposedBlockError> {
         let mut details: Option<AccountUpdateDetails> = None;
-        while let Some((update, _)) = self.by_initial_state.remove(&state).flatten() {
+        while let Some((update, _)) = transitions.remove(&state).flatten() {
             state = update.final_state_commitment();
             details = Some(match details {
                 None => update.into_update(),
                 Some(details) => details.merge(update.into_update()).map_err(|source| {
-                    ProposedBlockError::AccountUpdateError {
-                        account_id: self.account_id,
-                        source: Box::new(source),
-                    }
+                    ProposedBlockError::AccountUpdateError { account_id, source: Box::new(source) }
                 })?,
             });
         }
 
-        if !self.by_initial_state.is_empty() {
+        if !transitions.is_empty() {
             return Err(ProposedBlockError::InconsistentAccountStateTransition {
-                account_id: self.account_id,
+                account_id,
                 state_commitment: state,
-                remaining_state_commitments: self.by_initial_state.into_keys().collect(),
+                remaining_state_commitments: transitions.into_keys().collect(),
             });
         }
 

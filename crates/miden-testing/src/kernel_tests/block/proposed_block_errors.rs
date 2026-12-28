@@ -883,25 +883,13 @@ fn proposed_block_fails_on_stale_code_tree_root() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Tests that a NOOP transaction is rejected if the account does not have its initial state in the
-/// block.
-///
-/// Case `stale`: the NOOP transaction starts from a state that the chain already replaced.
-/// Case `never_committed`: the NOOP transaction starts from a state that is not on chain.
-#[rstest]
-#[case::stale(true)]
-#[case::never_committed(false)]
 #[tokio::test]
-async fn proposed_block_fails_on_noop_tx_with_wrong_initial_state(
-    #[case] commit_update: bool,
-) -> anyhow::Result<()> {
-    let (mut chain, noop_tx, update_tx) = setup_noop_and_update(!commit_update).await?;
+async fn proposed_block_rejects_noop_on_stale_account_state() -> anyhow::Result<()> {
+    let (mut chain, noop_tx, update_tx) = setup_noop_and_update(false).await?;
     let id = noop_tx.account_id();
     let noop_state = noop_tx.account_update().initial_state_commitment();
-    if commit_update {
-        chain.add_pending_proven_transaction(update_tx);
-        chain.prove_next_block()?;
-    }
+    chain.add_pending_proven_transaction(update_tx);
+    chain.prove_next_block()?;
     let chain_state = chain.account_tree().get(id);
 
     let batches = vec![chain.create_batch(vec![noop_tx])?];

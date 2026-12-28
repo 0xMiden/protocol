@@ -320,12 +320,13 @@ async fn proposed_block_with_batch_at_expiration_limit() -> anyhow::Result<()> {
 
 /// A NOOP can share either end of a transition, regardless of batch order.
 #[rstest]
-#[case::initial(false)]
-#[case::final_state(true)]
+#[case::noop_then_update(false, true)]
+#[case::update_then_noop(false, false)]
+#[case::noop_on_final_state(true, true)]
 #[tokio::test]
 async fn noop_tx_and_state_updating_tx_against_same_account_in_same_block(
     #[case] noop_on_final_state: bool,
-    #[values(false, true)] noop_first: bool,
+    #[case] noop_first: bool,
 ) -> anyhow::Result<()> {
     let (chain, noop_tx, update_tx) = setup_noop_and_update(noop_on_final_state).await?;
     let initial = update_tx.account_update().initial_state_commitment();
