@@ -20,7 +20,11 @@ use crate::kernel_tests::batch::proposed_batch::{
     generate_account,
     setup_circular_note_dependency_test,
 };
-use crate::kernel_tests::block::utils::{MockChainBlockExt, create_code_patch_batch};
+use crate::kernel_tests::block::utils::{
+    MockChainBlockExt,
+    create_code_patch_batch,
+    setup_noop_and_update,
+};
 use crate::utils::create_p2any_note;
 use crate::{Auth, MockChain};
 
@@ -874,6 +878,63 @@ fn proposed_block_fails_on_stale_code_tree_root() -> anyhow::Result<()> {
         proposed_block.into_header_and_body(),
         Err(ProposedBlockError::StaleCodeTreeRoot { stale_code_tree_root: root, .. })
             if root == stale_code_tree_root
+    );
+
+    Ok(())
+}
+
+/// Tests that a NOOP transaction is rejected if the account does not have its initial state in the
+/// block.
+///
+/// Case `stale`: the NOOP transaction starts from a state that the chain already replaced.
+/// Case `never_committed`: the NOOP transaction starts from a state that is not on chain.
+#[rstest]
+#[case::stale(true)]
+#[case::never_committed(false)]
+#[tokio::test]
+async fn proposed_block_fails_on_noop_tx_with_wrong_initial_state(
+    #[case] commit_update: bool,
+) -> anyhow::Result<()> {
+    let (mut chain, noop_tx, update_tx) = setup_noop_and_update(!commit_update).await?;
+    let id = noop_tx.account_id();
+    let noop_state = noop_tx.account_update().initial_state_commitment();
+    if commit_update {
+        chain.add_pending_proven_transaction(update_tx);
+        chain.prove_next_block()?;
+    }
+    let chain_state = chain.account_tree().get(id);
+
+    let batches = vec![chain.create_batch(vec![noop_tx])?];
+    let block_inputs = chain.get_block_inputs(&batches)?;
+
+    assert_matches!(
+        ProposedBlock::new(block_inputs, batches),
+        Err(ProposedBlockError::InconsistentAccountStateTransition {
+            account_id,
+            state_commitment,
+            remaining_state_commitments,
+        }) if account_id == id
+            && state_commitment == chain_state
+            && remaining_state_commitments == vec![noop_state]
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn proposed_block_rejects_stale_witness_for_noop_only_account() -> anyhow::Result<()> {
+    let (mut chain, noop_tx, update_tx) = setup_noop_and_update(false).await?;
+    let id = noop_tx.account_id();
+    let stale_witness = chain.account_tree().open(id);
+    chain.add_pending_proven_transaction(update_tx);
+    chain.prove_next_block()?;
+
+    let batches = vec![chain.create_batch(vec![noop_tx])?];
+    let mut inputs = chain.get_block_inputs(&batches)?;
+    inputs.account_witnesses_mut().insert(id, stale_witness);
+    assert_matches!(
+        ProposedBlock::new(inputs, batches),
+        Err(ProposedBlockError::StaleAccountTreeRoot { .. })
     );
 
     Ok(())
