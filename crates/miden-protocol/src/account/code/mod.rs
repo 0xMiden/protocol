@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 use core::cmp::Ordering;
 
 use miden_core::advice::AdviceMap;
-use miden_core::mast::{MastForest, SparseMastForest};
+use miden_core::mast::{MastForest, MastForestMergeSource, SparseMastForest};
 use miden_core::prettier::PrettyPrint;
 use miden_mast_package::debug_info::PackageDebugInfo;
 use miden_processor::LoadedMastForest;
@@ -283,6 +283,11 @@ impl AccountCode {
     /// it, taken from this code if possible. The other upgraded procedures are external nodes,
     /// whose code must be available elsewhere to execute them, e.g. in the code registry.
     ///
+    /// The code of an upgraded procedure is taken from the first forest that contains it as a
+    /// non-external node, as complete as that forest has it: procedures that the forest links
+    /// dynamically remain external nodes. The upgraded code of a private account is therefore only
+    /// as complete as the forests that provide its code.
+    ///
     /// The advice map of the upgraded code combines the advice maps of the forests that provide its
     /// code, where the entries of `procedure_forests` override the ones of this code.
     ///
@@ -347,23 +352,29 @@ impl AccountCode {
 
         // The advice map of a later forest overrides the entries of an earlier one, so that the
         // entries of `procedure_forests` override the ones of this code.
-        let mut forests = Vec::new();
+        let mut sparse_forests = Vec::new();
         let mut advice_map = AdviceMap::default();
         for (source_forest, node_ids) in source_forests.iter().zip(&node_ids) {
             if node_ids.is_empty() {
                 continue;
             }
-            let (forest, _) = SparseMastForest::from_procedure_roots(source_forest, node_ids)
-                .and_then(|sparse_forest| sparse_forest.to_mast_forest_with_externals())
-                .map_err(AccountCodeUpgradeError::MastForest)?;
-            forests.push(forest);
+            sparse_forests.push(
+                SparseMastForest::from_procedure_roots(source_forest, node_ids)
+                    .map_err(AccountCodeUpgradeError::MastForest)?,
+            );
             advice_map.extend(source_forest.advice_map().clone());
         }
-        forests.push(
-            create_external_node_forest(external_procedures)
-                .map_err(AccountCodeUpgradeError::MastForest)?,
-        );
-        let (mast, _) = MastForest::merge(&forests).map_err(AccountCodeUpgradeError::MastForest)?;
+        let external_forest = create_external_node_forest(external_procedures)
+            .map_err(AccountCodeUpgradeError::MastForest)?;
+        // The sparse forests are merged directly, without converting each of them to a dense one
+        // first. The external procedures remain procedure roots of the merged forest.
+        let (mast, _) = MastForest::merge(
+            sparse_forests
+                .iter()
+                .map(MastForestMergeSource::from)
+                .chain(core::iter::once(MastForestMergeSource::from(&external_forest))),
+        )
+        .map_err(AccountCodeUpgradeError::MastForest)?;
         let mast = mast.with_advice_map(advice_map);
 
         Self::from_parts(Arc::new(mast), procedures)
