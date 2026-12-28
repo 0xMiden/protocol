@@ -60,6 +60,22 @@ impl Verify for AccountCodeUpgrade {
     }
 }
 
+pub use proto::account::DecodedAccountStorageUpgrade as AccountStorageUpgrade;
+
+impl Verify for AccountStorageUpgrade {
+    type Verified = miden_protocol::account::AccountStorageUpgrade;
+    type Error = miden_protocol::errors::StorageSlotNameError;
+    fn verify(self) -> Result<Self::Verified, Self::Error> {
+        let created_slots = self
+            .created_slots
+            .into_inner()
+            .into_iter()
+            .map(miden_protocol::account::StorageSlotName::new)
+            .collect::<Result<alloc::vec::Vec<_>, _>>()?;
+        Ok(Self::Verified::new(created_slots))
+    }
+}
+
 pub use proto::account::DecodedAccountWitness as AccountWitness;
 
 impl Verify for AccountWitness {

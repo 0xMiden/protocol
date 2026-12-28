@@ -3,7 +3,6 @@ mod vault;
 
 mod storage;
 mod update_details;
-use alloc::string::ToString;
 use alloc::vec::Vec;
 
 pub use code::AccountCodePatch;
@@ -23,13 +22,6 @@ use crate::account::{Account, AccountId, AccountStorage};
 use crate::asset::AssetVault;
 use crate::crypto::SequentialCommit;
 use crate::errors::{AccountError, AccountPatchError};
-use crate::utils::serde::{
-    ByteReader,
-    ByteWriter,
-    Deserializable,
-    DeserializationError,
-    Serializable,
-};
 use crate::{ACCOUNT_PATCH_COMMITMENT_DOMAIN, DoubleWord, Felt, Hasher, Word};
 
 /// An [`AccountPatch`] describes the new absolute state of an account after one or more
@@ -186,6 +178,10 @@ impl AccountPatch {
     /// - both patches carry a final nonce and the nonce in `other` is not greater than the nonce in
     ///   `self`.
     /// - a storage slot is used as different slot types in the two patches.
+    /// - the merged storage or vault patch exceeds its limit, see
+    ///   [`AccountStoragePatch::MAX_NUM_UPDATES`] and [`AccountVaultPatch::MAX_NUM_UPDATES`].
+    ///
+    /// If an error is returned, `self` may be partially merged.
     pub fn merge(&mut self, other: Self) -> Result<(), AccountPatchError> {
         if self.account_id != other.account_id {
             return Err(AccountPatchError::AccountIdMismatch {
@@ -216,7 +212,7 @@ impl AccountPatch {
         }
 
         self.storage.merge(other.storage)?;
-        self.vault.merge(other.vault);
+        self.vault.merge(other.vault)?;
         self.code.merge(other.code);
 
         Ok(())
@@ -454,37 +450,6 @@ impl SequentialCommit for AccountPatch {
     }
 }
 
-impl Serializable for AccountPatch {
-    fn write_into<W: ByteWriter>(&self, target: &mut W) {
-        self.account_id.write_into(target);
-        self.storage.write_into(target);
-        self.vault.write_into(target);
-        self.code.write_into(target);
-        self.final_nonce.write_into(target);
-    }
-
-    fn get_size_hint(&self) -> usize {
-        self.account_id.get_size_hint()
-            + self.storage.get_size_hint()
-            + self.vault.get_size_hint()
-            + self.code.get_size_hint()
-            + self.final_nonce.get_size_hint()
-    }
-}
-
-impl Deserializable for AccountPatch {
-    fn read_from<R: ByteReader>(source: &mut R) -> Result<Self, DeserializationError> {
-        let account_id = AccountId::read_from(source)?;
-        let storage = AccountStoragePatch::read_from(source)?;
-        let vault = AccountVaultPatch::read_from(source)?;
-        let code = AccountCodePatch::read_from(source)?;
-        let final_nonce = <Option<Felt>>::read_from(source)?;
-
-        Self::new(account_id, storage, vault, code, final_nonce)
-            .map_err(|err| DeserializationError::InvalidValue(err.to_string()))
-    }
-}
-
 // TESTS
 // ================================================================================================
 
@@ -493,7 +458,6 @@ mod tests {
 
     use anyhow::Context;
     use assert_matches::assert_matches;
-    use miden_core::serde::Deserializable;
     use rstest::rstest;
 
     use super::{AccountCodePatch, AccountPatch, AccountVaultPatch};
@@ -507,7 +471,7 @@ mod tests {
         StorageSlotPatch,
         StorageValuePatch,
     };
-    use crate::asset::{Asset, FungibleAsset, NonFungibleAsset};
+    use crate::asset::{Asset, FungibleAsset};
     use crate::errors::{AccountError, AccountPatchError};
     use crate::testing::account_id::{
         ACCOUNT_ID_PRIVATE_SENDER,
@@ -515,7 +479,6 @@ mod tests {
     };
     use crate::testing::add_component::AddComponent;
     use crate::testing::noop_auth_component::NoopAuthComponent;
-    use crate::utils::serde::Serializable;
     use crate::{ACCOUNT_PATCH_COMMITMENT_DOMAIN, Felt, Hasher, Word};
 
     #[test]
@@ -526,49 +489,6 @@ mod tests {
 
         assert_eq!(patch.to_commitment(), expected);
         assert_ne!(patch.to_commitment(), Word::empty());
-    }
-
-    #[test]
-    fn account_patch_serde() -> anyhow::Result<()> {
-        let account_id = AccountId::try_from(ACCOUNT_ID_PRIVATE_SENDER).unwrap();
-        let asset_0 = FungibleAsset::mock(100);
-        let asset_1 = FungibleAsset::new(ACCOUNT_ID_PRIVATE_SENDER.try_into()?, 500_000)?.into();
-        let asset_2 = NonFungibleAsset::mock(&[10]);
-        let asset_3 = NonFungibleAsset::mock(&[20]);
-        let vault_patch = AccountVaultPatch::with_assets([asset_0, asset_1, asset_2, asset_3]);
-
-        let storage_patch = AccountStoragePatch::from_iters(
-            [StorageSlotName::mock(1)],
-            [
-                (StorageSlotName::mock(2), Word::from([1, 1, 1, 1u32])),
-                (StorageSlotName::mock(3), Word::from([1, 1, 0, 1u32])),
-            ],
-            [(
-                StorageSlotName::mock(4),
-                StorageMapPatch::from_iters(
-                    [
-                        StorageMapKey::from_array([1, 1, 1, 0]),
-                        StorageMapKey::from_array([0, 1, 1, 1]),
-                    ],
-                    [(StorageMapKey::from_array([1, 1, 1, 1]), Word::from([1, 1, 1, 1u32]))],
-                ),
-            )],
-        );
-
-        assert_eq!(storage_patch.to_bytes().len(), storage_patch.get_size_hint());
-        assert_eq!(vault_patch.to_bytes().len(), vault_patch.get_size_hint());
-
-        let account_patch = AccountPatch::new(
-            account_id,
-            storage_patch,
-            vault_patch,
-            AccountCodePatch::default(),
-            Some(Felt::from(5u8)),
-        )?;
-        assert_eq!(AccountPatch::read_from_bytes(&account_patch.to_bytes())?, account_patch);
-        assert_eq!(account_patch.to_bytes().len(), account_patch.get_size_hint());
-
-        Ok(())
     }
 
     /// A `final_nonce` set to `Some(Felt::ZERO)` is rejected: the tx kernel guarantees the nonce of
@@ -651,8 +571,8 @@ mod tests {
         Ok(())
     }
 
-    /// A patch of a public account carries minimal code, also when it is deserialized from bytes
-    /// with full code. The patch of a private account keeps the full code.
+    /// A patch that creates or upgrades a public account carries minimal code. The patch of a
+    /// private account keeps the full code.
     #[rstest]
     #[case::new_public_account(ACCOUNT_ID_REGULAR_PUBLIC_ACCOUNT_IMMUTABLE_CODE, Felt::ONE, true)]
     #[case::new_private_account(ACCOUNT_ID_PRIVATE_SENDER, Felt::ONE, false)]

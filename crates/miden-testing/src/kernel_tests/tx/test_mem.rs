@@ -158,3 +158,53 @@ async fn pipe_strictly_sorted_key_value_pairs_rejects_unsorted_keys(
 
     Ok(())
 }
+
+/// Returns keys whose half keys are in ascending order while their two least significant elements
+/// are not, to show that only the half keys are compared.
+fn half_key_sorted_keys() -> Vec<Word> {
+    vec![
+        Word::from([9, 9, 0, 1u32]),
+        Word::from([1, 1, 1, 1u32]),
+        Word::from([5, 0, 0, 2u32]),
+    ]
+}
+
+/// Returns the (KEY, VALUE) pair words for the provided keys with empty values.
+fn key_value_words(keys: &[Word]) -> Vec<Word> {
+    keys.iter().flat_map(|key| [*key, Word::empty()]).collect()
+}
+
+#[rstest::rstest]
+#[case::empty(0)]
+#[case::one(1)]
+#[case::three(3)]
+#[tokio::test]
+async fn pipe_strictly_sorted_half_key_value_pairs_writes_and_commits(
+    #[case] num_entries: usize,
+) -> anyhow::Result<()> {
+    let words = key_value_words(&half_key_sorted_keys()[..num_entries]);
+    let code =
+        pipe_code("pipe_strictly_sorted_half_key_value_pairs_to_memory", num_entries, &words);
+
+    mock_tx_with_words(&words)?.execute_code(&code).await?;
+
+    Ok(())
+}
+
+#[rstest::rstest]
+// the full keys are sorted, but the half keys are equal
+#[case::duplicate_half_key(vec![Word::from([1, 0, 0, 1u32]), Word::from([2, 0, 0, 1u32])])]
+#[case::unsorted_half_keys(vec![Word::from([0, 0, 1, 1u32]), Word::from([0, 0, 0, 1u32])])]
+#[tokio::test]
+async fn pipe_strictly_sorted_half_key_value_pairs_rejects_unsorted_half_keys(
+    #[case] keys: Vec<Word>,
+) -> anyhow::Result<()> {
+    let words = key_value_words(&keys);
+    let code = pipe_code("pipe_strictly_sorted_half_key_value_pairs_to_memory", keys.len(), &words);
+
+    let result = mock_tx_with_words(&words)?.execute_code(&code).await;
+
+    assert_execution_error!(result, ERR_MEM_WORDS_NOT_STRICTLY_SORTED);
+
+    Ok(())
+}

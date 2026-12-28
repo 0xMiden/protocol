@@ -119,6 +119,7 @@ message TransactionArgs {
   repeated note.NoteRecipient output_note_recipients = 7;
   repeated BoundSignature signatures = 8;
   optional IesSealSeed ies_seal_seed = 9;
+  optional account.AccountStorageUpgrade account_storage_upgrade = 10;
 }
 
 message LogTopic {

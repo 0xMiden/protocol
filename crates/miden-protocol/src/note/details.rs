@@ -1,12 +1,5 @@
 use super::{NoteAssets, NoteDetailsCommitment, NoteRecipient, NoteScript, NoteStorage};
 use crate::Word;
-use crate::utils::serde::{
-    ByteReader,
-    ByteWriter,
-    Deserializable,
-    DeserializationError,
-    Serializable,
-};
 
 // NOTE DETAILS
 // ================================================================================================
@@ -84,29 +77,5 @@ impl NoteDetails {
 impl AsRef<NoteRecipient> for NoteDetails {
     fn as_ref(&self) -> &NoteRecipient {
         self.recipient()
-    }
-}
-
-// SERIALIZATION
-// ================================================================================================
-
-impl Serializable for NoteDetails {
-    fn write_into<W: ByteWriter>(&self, target: &mut W) {
-        let Self { assets, recipient } = self;
-
-        assets.write_into(target);
-        recipient.write_into(target);
-    }
-
-    fn get_size_hint(&self) -> usize {
-        self.assets.get_size_hint() + self.recipient.get_size_hint()
-    }
-}
-
-impl Deserializable for NoteDetails {
-    fn read_from<R: ByteReader>(source: &mut R) -> Result<Self, DeserializationError> {
-        let assets = NoteAssets::read_from(source)?;
-        let recipient = NoteRecipient::read_from(source)?;
-        Ok(Self::new(assets, recipient))
     }
 }

@@ -66,10 +66,8 @@ impl BatchAccountUpdate {
         Ok(update)
     }
 
-    /// Validates this account update's size and account-detail invariants.
+    /// Validates this account update's account-detail invariants.
     pub(crate) fn validate(&self) -> Result<(), BatchAccountUpdateError> {
-        self.details.validate_size(self.account_id)?;
-
         let Some(patch) = self.details.validate_for_account(self.account_id)? else {
             return Ok(());
         };
@@ -141,9 +139,11 @@ impl BatchAccountUpdate {
     ///   update.
     /// - The merging transaction's initial state commitment does not match the final state
     ///   commitment of the current update.
-    /// - The underlying [`AccountUpdateDetails::merge`] fails.
+    /// - The underlying [`AccountUpdateDetails::merge`] fails, e.g. because the merged patch
+    ///   exceeds [`AccountStoragePatch::MAX_NUM_UPDATES`](crate::account::AccountStoragePatch::MAX_NUM_UPDATES)
+    ///   or [`AccountVaultPatch::MAX_NUM_UPDATES`](crate::account::AccountVaultPatch::MAX_NUM_UPDATES).
     /// - The merged account update fails the validation performed by [`Self::new`], including the
-    ///   account update size limit and new-public-account commitment checks.
+    ///   new-public-account commitment check.
     pub fn merge_proven_tx(
         &mut self,
         tx: &ProvenTransaction,
@@ -211,7 +211,7 @@ mod tests {
         StorageSlotName,
     };
     use crate::block::BlockNumber;
-    use crate::errors::BatchAccountUpdateError;
+    use crate::errors::{AccountPatchError, BatchAccountUpdateError};
     use crate::testing::account_id::ACCOUNT_ID_REGULAR_PUBLIC_ACCOUNT_IMMUTABLE_CODE;
     use crate::testing::add_component::AddComponent;
     use crate::testing::dummy_execution_proof;
@@ -225,8 +225,7 @@ mod tests {
         TransactionLogs,
         TxAccountUpdate,
     };
-    use crate::utils::serde::Serializable;
-    use crate::{ACCOUNT_UPDATE_MAX_SIZE, Felt, Word};
+    use crate::{Felt, Word};
 
     fn map_update_patch(
         account_id: AccountId,
@@ -280,17 +279,15 @@ mod tests {
     }
 
     #[test]
-    fn merge_rejects_aggregate_update_exceeding_size_limit_atomically() {
-        let account_id =
-            AccountId::try_from(ACCOUNT_ID_REGULAR_PUBLIC_ACCOUNT_IMMUTABLE_CODE).unwrap();
+    fn merge_rejects_aggregate_update_exceeding_update_limit_atomically() -> anyhow::Result<()> {
+        let account_id = AccountId::try_from(ACCOUNT_ID_REGULAR_PUBLIC_ACCOUNT_IMMUTABLE_CODE)?;
         let initial_state_commitment = Word::from([1_u32, 2, 3, 4]);
         let intermediate_state_commitment = Word::from([5_u32, 6, 7, 8]);
         let final_state_commitment = Word::from([9_u32, 10, 11, 12]);
-        let total_entries_to_exceed_limit =
-            ACCOUNT_UPDATE_MAX_SIZE as usize / (StorageMapKey::SERIALIZED_SIZE * 2);
-        let entries_per_tx = total_entries_to_exceed_limit / 2;
-        let second_range_start = u32::try_from(entries_per_tx).unwrap();
-        let second_range_end = u32::try_from(total_entries_to_exceed_limit).unwrap();
+        // Each transaction stays within the limit, but their merged update exceeds it by one.
+        let num_merged_updates = AccountStoragePatch::MAX_NUM_UPDATES + 1;
+        let second_range_start = u32::try_from(num_merged_updates / 2)?;
+        let second_range_end = u32::try_from(num_merged_updates)?;
 
         let first_tx = proven_transaction(
             account_id,
@@ -304,14 +301,6 @@ mod tests {
             final_state_commitment,
             map_update_patch(account_id, second_range_start..second_range_end, 3),
         );
-        let merged_details = first_tx
-            .account_update()
-            .details()
-            .clone()
-            .merge(second_tx.account_update().details().clone())
-            .unwrap();
-        let expected_update_size = merged_details.get_size_hint();
-        assert!(expected_update_size > ACCOUNT_UPDATE_MAX_SIZE as usize);
         let mut update = BatchAccountUpdate::from_transaction(&first_tx);
         let original_update = update.clone();
 
@@ -319,12 +308,17 @@ mod tests {
 
         assert_matches!(
             error,
-            BatchAccountUpdateError::AccountUpdateSizeLimitExceeded {
-                account_id: actual_account_id,
-                update_size,
-            } if actual_account_id == account_id && update_size == expected_update_size
+            BatchAccountUpdateError::TransactionUpdateMergeError(tx_id, source)
+                if tx_id == second_tx.id()
+                    && matches!(
+                        *source,
+                        AccountPatchError::TooManyStorageUpdates(num_updates)
+                            if num_updates == num_merged_updates
+                    )
         );
         assert_eq!(update, original_update);
+
+        Ok(())
     }
 
     #[test]

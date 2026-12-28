@@ -2,18 +2,6 @@ use assert_matches::assert_matches;
 
 use super::*;
 
-#[rstest::rstest]
-#[case::attachment_word(NoteAttachment::with_word(NoteAttachmentScheme::new(1)?, Word::from([3, 4, 5, 6u32])))]
-#[case::attachment_words(NoteAttachment::with_words(
-        NoteAttachmentScheme::MAX,
-        vec![Word::from([1, 1, 1, 1u32]); 2],
-    )?)]
-#[test]
-fn note_attachment_serde(#[case] attachment: NoteAttachment) -> anyhow::Result<()> {
-    assert_eq!(attachment, NoteAttachment::read_from_bytes(&attachment.to_bytes())?);
-    Ok(())
-}
-
 #[test]
 fn note_attachment_content_fails_on_too_many_words() -> anyhow::Result<()> {
     let too_many_words = NoteAttachment::MAX_NUM_WORDS as usize + 1;
@@ -61,22 +49,6 @@ fn note_attachments_up_to_max() -> anyhow::Result<()> {
         ])
         .unwrap_err();
     assert_matches!(err, NoteError::TooManyAttachments(5));
-
-    Ok(())
-}
-
-#[test]
-fn note_attachments_serde() -> anyhow::Result<()> {
-    let attachments = NoteAttachments::new(vec![
-        NoteAttachment::with_word(NoteAttachmentScheme::new(1)?, Word::from([1, 2, 3, 4u32])),
-        NoteAttachment::with_words(
-            NoteAttachmentScheme::new(100)?,
-            vec![Word::from([1, 1, 1, 1u32]); 2],
-        )?,
-    ])?;
-
-    let deserialized = NoteAttachments::read_from_bytes(&attachments.to_bytes())?;
-    assert_eq!(attachments, deserialized);
 
     Ok(())
 }

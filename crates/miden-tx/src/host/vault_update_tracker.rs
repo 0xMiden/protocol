@@ -4,6 +4,7 @@ use alloc::vec::Vec;
 use miden_protocol::Word;
 use miden_protocol::account::{AccountVaultDelta, AccountVaultPatch, AssetDelta};
 use miden_protocol::asset::AssetId;
+use miden_protocol::errors::AccountPatchError;
 
 use crate::TransactionKernelError;
 use crate::host::tx_event::AssetPatch;
@@ -34,11 +35,22 @@ pub(crate) struct VaultUpdateTracker {
 
 impl VaultUpdateTracker {
     /// Inserts an asset patch.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the number of touched asset IDs exceeds
+    /// [`AccountVaultPatch::MAX_NUM_UPDATES`].
     pub fn update_patch(&mut self, patch: AssetPatch) -> Result<(), TransactionKernelError> {
         self.entries
             .entry(patch.asset_id)
             .and_modify(|(_, r#final)| *r#final = patch.final_vault_value)
             .or_insert((patch.initial_vault_value, patch.final_vault_value));
+
+        if self.entries.len() > AccountVaultPatch::MAX_NUM_UPDATES {
+            return Err(TransactionKernelError::InvalidAccountPatch(
+                AccountPatchError::TooManyVaultUpdates(self.entries.len()),
+            ));
+        }
 
         Ok(())
     }
@@ -89,17 +101,22 @@ impl VaultUpdateTracker {
             })
             .collect();
 
+        // Normalization only removes entries, so the patch stays within the limit that
+        // `Self::update_patch` enforces.
         AccountVaultPatch::new(normalized)
-            .expect("vault update events should only be tracked for valid assets")
+            .expect("vault update events should only be tracked for valid assets within the limit")
     }
 }
 
 #[cfg(test)]
 mod tests {
     use miden_protocol::Word;
+    use miden_protocol::account::AccountVaultPatch;
     use miden_protocol::asset::{FungibleAsset, NonFungibleAsset};
+    use miden_protocol::errors::AccountPatchError;
 
     use super::VaultUpdateTracker;
+    use crate::TransactionKernelError;
     use crate::host::tx_event::AssetPatch;
 
     #[test]
@@ -147,5 +164,39 @@ mod tests {
             assert!(tracker.asset_deltas.is_empty());
             assert_eq!(tracker.num_changed_assets(), expected_assets);
         }
+    }
+
+    /// The tracker accepts up to `MAX_NUM_UPDATES` touched asset IDs and rejects one more, so
+    /// that [`VaultUpdateTracker::into_patch`] cannot fail.
+    #[test]
+    fn update_patch_rejects_too_many_updates() -> anyhow::Result<()> {
+        let mut tracker = VaultUpdateTracker::default();
+        let asset_patch = |index: usize| -> anyhow::Result<AssetPatch> {
+            let asset = NonFungibleAsset::mock(&u16::try_from(index)?.to_le_bytes());
+            Ok(AssetPatch {
+                asset_id: asset.id(),
+                initial_vault_value: Word::empty(),
+                final_vault_value: asset.to_value_word(),
+            })
+        };
+
+        for index in 0..AccountVaultPatch::MAX_NUM_UPDATES {
+            tracker.update_patch(asset_patch(index)?)?;
+        }
+        // Updating an asset that is already tracked does not add an update.
+        tracker.update_patch(asset_patch(0)?)?;
+        assert_eq!(tracker.clone().into_patch().num_assets(), AccountVaultPatch::MAX_NUM_UPDATES);
+
+        let err = tracker
+            .update_patch(asset_patch(AccountVaultPatch::MAX_NUM_UPDATES)?)
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            TransactionKernelError::InvalidAccountPatch(AccountPatchError::TooManyVaultUpdates(
+                num_updates
+            )) if num_updates == AccountVaultPatch::MAX_NUM_UPDATES + 1
+        ));
+
+        Ok(())
     }
 }
