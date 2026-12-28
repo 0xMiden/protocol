@@ -154,26 +154,27 @@ impl AccountCodeUpgrade {
     /// Each list commitment is the sequential hash of its sorted roots, so the number of roots in a
     /// list is bound by its commitment.
     pub fn to_advice_map_entries(&self) -> [(Word, Vec<Felt>); 3] {
-        let removed_roots = roots_as_elements(&self.removed_procedures);
-        let added_roots = roots_as_elements(&self.added_procedures);
-        let removed_roots_commitment = Hasher::hash_elements(&removed_roots);
-        let added_roots_commitment = Hasher::hash_elements(&added_roots);
-        let new_auth_procedure = self.new_auth_procedure.map_or(Word::empty(), Word::from);
+        advice_map_entries(
+            roots_as_elements(&self.removed_procedures),
+            roots_as_elements(&self.added_procedures),
+            self.new_auth_procedure.map_or(Word::empty(), Word::from),
+        )
+    }
 
-        let commitments: Vec<Felt> =
-            [removed_roots_commitment, added_roots_commitment, new_auth_procedure]
-                .iter()
-                .flat_map(Word::as_elements)
-                .copied()
-                .collect();
-        let commitment =
-            Hasher::hash_elements_in_domain(&commitments, ACCOUNT_CODE_UPGRADE_COMMITMENT_DOMAIN);
-
-        [
-            (commitment, commitments),
-            (removed_roots_commitment, removed_roots),
-            (added_roots_commitment, added_roots),
-        ]
+    /// Returns the advice map entries in the layout of
+    /// [`AccountCodeUpgrade::to_advice_map_entries`] for the provided `removed_roots`,
+    /// `added_roots` and `new_auth_root`, with the entry under the code upgrade commitment
+    /// first.
+    ///
+    /// Unlike [`AccountCodeUpgrade::to_advice_map_entries`], this does not validate the roots, so
+    /// it is intended for tests of the validation of the transaction kernel and the host.
+    #[cfg(any(feature = "testing", test))]
+    pub fn advice_map_entries_unchecked(
+        removed_roots: Vec<Felt>,
+        added_roots: Vec<Felt>,
+        new_auth_root: Word,
+    ) -> [(Word, Vec<Felt>); 3] {
+        advice_map_entries(removed_roots, added_roots, new_auth_root)
     }
 
     /// Reads the [`AccountCodeUpgrade`] with the provided `commitment` from the entries of
@@ -230,6 +231,31 @@ fn split_auth_procedure(
     (*auth_procedure, procedures.iter().copied().collect())
 }
 
+/// Returns the advice map entries of a code upgrade with the provided roots, with the entry under
+/// the code upgrade commitment first (see [`AccountCodeUpgrade::to_advice_map_entries`]).
+fn advice_map_entries(
+    removed_roots: Vec<Felt>,
+    added_roots: Vec<Felt>,
+    new_auth_root: Word,
+) -> [(Word, Vec<Felt>); 3] {
+    let removed_roots_commitment = Hasher::hash_elements(&removed_roots);
+    let added_roots_commitment = Hasher::hash_elements(&added_roots);
+
+    let commitments: Vec<Felt> = [removed_roots_commitment, added_roots_commitment, new_auth_root]
+        .iter()
+        .flat_map(Word::as_elements)
+        .copied()
+        .collect();
+    let commitment =
+        Hasher::hash_elements_in_domain(&commitments, ACCOUNT_CODE_UPGRADE_COMMITMENT_DOMAIN);
+
+    [
+        (commitment, commitments),
+        (removed_roots_commitment, removed_roots),
+        (added_roots_commitment, added_roots),
+    ]
+}
+
 /// Returns the elements of the sorted `procedures`.
 fn roots_as_elements(procedures: &BTreeSet<AccountProcedureRoot>) -> Vec<Felt> {
     procedures_as_elements(&procedures.iter().copied().collect::<Vec<_>>())
@@ -273,7 +299,7 @@ mod tests {
     use crate::testing::assembler::assemble_test_package;
     use crate::testing::noop_auth_component::NoopAuthComponent;
     use crate::vm::AdviceMap;
-    use crate::{Felt, Hasher, Word};
+    use crate::{Felt, Word};
 
     /// Returns an auth component whose procedure differs from the one of [`NoopAuthComponent`].
     fn other_auth_component() -> AccountComponent {
@@ -343,29 +369,6 @@ mod tests {
         seeds.iter().flat_map(|seed| Word::from([*seed, 0, 0, 0])).collect()
     }
 
-    /// Returns an advice map that provides `removed_roots` and `added_roots` under their
-    /// commitments and the commitments under the returned upgrade commitment.
-    ///
-    /// Unlike [`AccountCodeUpgrade::to_advice_map_entries`], this does not validate the roots.
-    fn upgrade_advice_map(removed_roots: Vec<Felt>, added_roots: Vec<Felt>) -> (Word, AdviceMap) {
-        let removed_roots_commitment = Hasher::hash_elements(&removed_roots);
-        let added_roots_commitment = Hasher::hash_elements(&added_roots);
-        let commitments: Vec<Felt> =
-            [removed_roots_commitment, added_roots_commitment, Word::empty()]
-                .iter()
-                .flat_map(Word::as_elements)
-                .copied()
-                .collect();
-        let commitment = Hasher::hash_elements(&commitments);
-
-        let mut advice_map = AdviceMap::default();
-        advice_map.insert(commitment, commitments);
-        advice_map.insert(removed_roots_commitment, removed_roots);
-        advice_map.insert(added_roots_commitment, added_roots);
-
-        (commitment, advice_map)
-    }
-
     /// An upgrade is read back from its advice map entries.
     #[test]
     fn try_from_advice_map_reads_advice_map_entries() -> anyhow::Result<()> {
@@ -384,55 +387,74 @@ mod tests {
     }
 
     /// Advice map entries that do not provide an upgrade in the layout of
-    /// [`AccountCodeUpgrade::to_advice_map_entries`] are rejected.
+    /// [`AccountCodeUpgrade::to_advice_map_entries`] are rejected. The upgrade commitment is the
+    /// key of the first entry, or the empty word if there is none.
     #[rstest::rstest]
     #[case::missing_commitments(
-        (Word::empty(), AdviceMap::default()),
+        vec![],
         |err: &AccountCodeUpgradeError| {
             matches!(err, AccountCodeUpgradeError::AdviceMapEntryMissing(_))
         },
     )]
     #[case::missing_roots(
-        {
-            let (commitment, advice_map) = upgrade_advice_map(root_elements(&[1]), vec![]);
-            let commitments = advice_map.get(&commitment).unwrap().clone();
-            (commitment, AdviceMap::from_iter([(commitment, commitments)]))
-        },
+        AccountCodeUpgrade::advice_map_entries_unchecked(
+            root_elements(&[1]),
+            vec![],
+            Word::empty(),
+        )[..1]
+        .to_vec(),
         |err: &AccountCodeUpgradeError| {
             matches!(err, AccountCodeUpgradeError::AdviceMapEntryMissing(_))
         },
     )]
     #[case::short_commitments(
-        (Word::empty(), AdviceMap::from_iter([(Word::empty(), vec![Felt::ONE])])),
+        vec![(Word::empty(), vec![Felt::ONE])],
         |err: &AccountCodeUpgradeError| {
             matches!(err, AccountCodeUpgradeError::CommitmentsEntryLength(1))
         },
     )]
     #[case::roots_not_word_aligned(
-        upgrade_advice_map(vec![Felt::ONE], vec![]),
+        AccountCodeUpgrade::advice_map_entries_unchecked(vec![Felt::ONE], vec![], Word::empty())
+            .to_vec(),
         |err: &AccountCodeUpgradeError| {
             matches!(err, AccountCodeUpgradeError::RootsNotWordAligned)
         },
     )]
     #[case::unsorted_roots(
-        upgrade_advice_map(root_elements(&[2, 1]), vec![]),
+        AccountCodeUpgrade::advice_map_entries_unchecked(
+            root_elements(&[2, 1]),
+            vec![],
+            Word::empty(),
+        )
+        .to_vec(),
         |err: &AccountCodeUpgradeError| matches!(err, AccountCodeUpgradeError::RootsNotSorted),
     )]
     #[case::duplicate_roots(
-        upgrade_advice_map(vec![], root_elements(&[1, 1])),
+        AccountCodeUpgrade::advice_map_entries_unchecked(
+            vec![],
+            root_elements(&[1, 1]),
+            Word::empty(),
+        )
+        .to_vec(),
         |err: &AccountCodeUpgradeError| matches!(err, AccountCodeUpgradeError::RootsNotSorted),
     )]
     #[case::removed_and_added_root(
-        upgrade_advice_map(root_elements(&[1]), root_elements(&[1])),
+        AccountCodeUpgrade::advice_map_entries_unchecked(
+            root_elements(&[1]),
+            root_elements(&[1]),
+            Word::empty(),
+        )
+        .to_vec(),
         |err: &AccountCodeUpgradeError| {
             matches!(err, AccountCodeUpgradeError::ProcedureRemovedAndAdded(_))
         },
     )]
     fn try_from_advice_map_rejects_malformed_entries(
-        #[case] advice_map: (Word, AdviceMap),
+        #[case] entries: Vec<(Word, Vec<Felt>)>,
         #[case] is_expected_error: fn(&AccountCodeUpgradeError) -> bool,
     ) {
-        let (commitment, advice_map) = advice_map;
+        let commitment = entries.first().map_or(Word::empty(), |(key, _)| *key);
+        let advice_map = AdviceMap::from_iter(entries);
 
         let result = AccountCodeUpgrade::try_from_advice_map(&advice_map, commitment);
 
