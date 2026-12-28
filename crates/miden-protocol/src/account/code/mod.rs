@@ -126,18 +126,35 @@ impl AccountCode {
         })
     }
 
+    /// Returns a new minimal [`AccountCode`] that references each procedure through an external
+    /// node instead of carrying its MAST.
+    ///
+    /// To execute the minimal code, the MAST of its procedures must be available elsewhere, e.g.
+    /// in the code registry. The minimal code has no debug information.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if:
+    /// - The MAST forest of the procedure roots cannot be built, e.g. because a root is duplicated.
+    /// - [`AccountCode::from_parts`] fails on the procedure roots.
+    pub fn from_procedure_roots(
+        procedures: Vec<AccountProcedureRoot>,
+    ) -> Result<Self, AccountError> {
+        let mast =
+            create_external_node_forest(procedures.iter().map(AccountProcedureRoot::as_word))
+                .map_err(AccountError::AccountCodeMastForest)?;
+
+        Self::from_parts(Arc::new(mast), procedures)
+    }
+
     /// Returns a copy of this code that references each procedure through an external node
     /// instead of carrying its MAST.
     ///
-    /// The commitment does not change, because it binds only the procedure roots. To execute the
-    /// minimal code, the MAST of its procedures must be available elsewhere, e.g. in the code
-    /// registry. The minimal code has no debug information.
+    /// The commitment does not change, because it binds only the procedure roots. See
+    /// [`AccountCode::from_procedure_roots`] for the properties of minimal code.
     pub fn to_minimal(&self) -> Self {
-        let mast = create_external_node_forest(self.procedure_roots())
-            .expect("the forest of at most 256 external nodes should be valid");
-
-        Self::from_parts(Arc::new(mast), self.procedures.clone())
-            .expect("the procedures of valid account code should be valid for its minimal forest")
+        Self::from_procedure_roots(self.procedures.clone())
+            .expect("the procedures of valid account code should be valid for its minimal code")
     }
 
     /// Creates a new [`AccountCode`] from the provided components' packages.
@@ -565,8 +582,18 @@ mod tests {
         assert_eq!(minimal_code.commitment(), code.commitment());
         assert!(code.mast().local_procedure_digests().next().is_some());
         assert!(minimal_code.mast().local_procedure_digests().next().is_none());
+        assert_eq!(AccountCode::from_procedure_roots(code.procedures().to_vec())?, minimal_code);
 
         Ok(())
+    }
+
+    #[test]
+    fn minimal_account_code_rejects_duplicate_procedure_roots() {
+        let procedure = AccountProcedureRoot::from_raw(Word::from([1, 0, 0, 0u32]));
+
+        let err = AccountCode::from_procedure_roots(vec![procedure, procedure]).unwrap_err();
+
+        assert_matches!(err, AccountError::AccountCodeMastForest(_));
     }
 
     #[test]
