@@ -22,6 +22,7 @@ pub use summary::{TransactionSummary, TransactionSummaryV1};
 mod args;
 pub use args::{
     IesSealSeed,
+    IesSealSeedBytes,
     NoteArgument,
     TransactionArgs,
     TransactionArgsError,

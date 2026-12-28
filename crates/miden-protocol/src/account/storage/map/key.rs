@@ -3,13 +3,6 @@ use core::fmt::Display;
 use miden_crypto::merkle::smt::{LeafIndex, SMT_DEPTH};
 use miden_crypto_derive::WordWrapper;
 
-use crate::utils::serde::{
-    ByteReader,
-    ByteWriter,
-    Deserializable,
-    DeserializationError,
-    Serializable,
-};
 use crate::{Hasher, Word};
 
 // STORAGE MAP KEY
@@ -26,12 +19,6 @@ use crate::{Hasher, Word};
 pub struct StorageMapKey(Word);
 
 impl StorageMapKey {
-    // CONSTANTS
-    // --------------------------------------------------------------------------------------------
-
-    /// The serialized size of the map key in bytes.
-    pub const SERIALIZED_SIZE: usize = Word::SERIALIZED_SIZE;
-
     // CONSTRUCTORS
     // --------------------------------------------------------------------------------------------
 
@@ -74,23 +61,6 @@ impl From<StorageMapKey> for Word {
 impl Display for StorageMapKey {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "{}", self.as_word())
-    }
-}
-
-impl Serializable for StorageMapKey {
-    fn write_into<W: ByteWriter>(&self, target: &mut W) {
-        target.write_many(self.as_word());
-    }
-
-    fn get_size_hint(&self) -> usize {
-        Self::SERIALIZED_SIZE
-    }
-}
-
-impl Deserializable for StorageMapKey {
-    fn read_from<R: ByteReader>(source: &mut R) -> Result<Self, DeserializationError> {
-        let key = source.read()?;
-        Ok(StorageMapKey::from_raw(key))
     }
 }
 

@@ -8,13 +8,6 @@ use crate::account::{
     StorageValuePatch,
 };
 use crate::errors::AccountPatchError;
-use crate::utils::serde::{
-    ByteReader,
-    ByteWriter,
-    Deserializable,
-    DeserializationError,
-    Serializable,
-};
 
 // STORAGE SLOT PATCH
 // ================================================================================================
@@ -30,15 +23,6 @@ pub enum StorageSlotPatch {
 }
 
 impl StorageSlotPatch {
-    // CONSTANTS
-    // ----------------------------------------------------------------------------------------
-
-    /// The type byte for value slot patches.
-    const VALUE: u8 = 0;
-
-    /// The type byte for map slot patches.
-    const MAP: u8 = 1;
-
     // ACCESSORS
     // ----------------------------------------------------------------------------------------
 
@@ -109,41 +93,6 @@ impl From<StorageSlotContent> for StorageSlotPatch {
                     entries: StorageMapPatchEntries::from(storage_map),
                 })
             },
-        }
-    }
-}
-
-impl Serializable for StorageSlotPatch {
-    fn write_into<W: ByteWriter>(&self, target: &mut W) {
-        match self {
-            StorageSlotPatch::Value(value_patch) => {
-                target.write_u8(Self::VALUE);
-                target.write(value_patch);
-            },
-            StorageSlotPatch::Map(map_patch) => {
-                target.write_u8(Self::MAP);
-                target.write(map_patch);
-            },
-        }
-    }
-
-    fn get_size_hint(&self) -> usize {
-        let tag_size = 0u8.get_size_hint();
-        match self {
-            StorageSlotPatch::Value(value_patch) => tag_size + value_patch.get_size_hint(),
-            StorageSlotPatch::Map(map_patch) => tag_size + map_patch.get_size_hint(),
-        }
-    }
-}
-
-impl Deserializable for StorageSlotPatch {
-    fn read_from<R: ByteReader>(source: &mut R) -> Result<Self, DeserializationError> {
-        match source.read_u8()? {
-            Self::VALUE => Ok(Self::Value(source.read()?)),
-            Self::MAP => Ok(Self::Map(source.read()?)),
-            other => Err(DeserializationError::InvalidValue(format!(
-                "unknown storage slot patch variant {other}"
-            ))),
         }
     }
 }

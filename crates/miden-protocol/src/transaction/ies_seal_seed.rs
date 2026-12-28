@@ -6,13 +6,6 @@ use rand_chacha::rand_core::SeedableRng;
 
 use crate::crypto::ecdh::ecgfp5::{PublicKey, SecretKey};
 use crate::utils::bytes_to_packed_u32_elements;
-use crate::utils::serde::{
-    ByteReader,
-    ByteWriter,
-    Deserializable,
-    DeserializationError,
-    Serializable,
-};
 use crate::{Felt, Hasher, IES_SEAL_EPHEMERAL_SECRET_DOMAIN, Word};
 
 // IES SEAL SEED
@@ -49,6 +42,11 @@ impl IesSealSeed {
         Self(seed)
     }
 
+    /// Returns the bytes of the seed.
+    pub fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+
     /// Returns the ephemeral secret for the IES `seal` request with index `request_idx` in a
     /// transaction, which encrypts the plaintext with `plaintext_digest` under the context with
     /// `context_digest` to `recipient`.
@@ -79,17 +77,5 @@ impl IesSealSeed {
 impl fmt::Debug for IesSealSeed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("IesSealSeed").finish_non_exhaustive()
-    }
-}
-
-impl Serializable for IesSealSeed {
-    fn write_into<W: ByteWriter>(&self, target: &mut W) {
-        target.write_bytes(&self.0);
-    }
-}
-
-impl Deserializable for IesSealSeed {
-    fn read_from<R: ByteReader>(source: &mut R) -> Result<Self, DeserializationError> {
-        Ok(Self(source.read_array()?))
     }
 }

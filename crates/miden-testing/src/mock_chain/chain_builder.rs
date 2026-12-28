@@ -22,7 +22,6 @@ use itertools::Itertools;
 use miden_protocol::account::{
     Account,
     AccountBuilder,
-    AccountCode,
     AccountComponent,
     AccountId,
     AccountPatch,
@@ -219,12 +218,17 @@ impl MockChainBuilder {
 
     /// Consumes the builder, creates the genesis block of the chain and returns the [`MockChain`].
     pub fn build(self) -> anyhow::Result<MockChain> {
+        let public_account_forests = self
+            .accounts
+            .values()
+            .filter(|account| account.id().is_public())
+            .map(|account| account.code().mast());
+        let public_note_forests = self.notes.iter().filter_map(|note| match note {
+            RawOutputNote::Full(note) if note.metadata().is_public() => Some(note.script().mast()),
+            _ => None,
+        });
         let code_registry = genesis_code_registry(
-            self.accounts
-                .values()
-                .filter(|account| account.id().is_public())
-                .map(Account::code),
-            &self.registered_code,
+            public_account_forests.chain(public_note_forests).chain(self.registered_code),
         )?;
         let code_tree = code_registry.to_code_tree();
 
@@ -238,14 +242,16 @@ impl MockChainBuilder {
                 let update_details = if account_id.is_private() {
                     AccountUpdateDetails::Private
                 } else {
-                    let account_patch = AccountPatch::try_from(account)
-                        .expect("chain builder should only store existing accounts without seeds");
+                    let account_patch = AccountPatch::try_from(account).with_context(|| {
+                        format!("failed to convert genesis account {account_id} into a patch")
+                    })?;
                     AccountUpdateDetails::Public(account_patch)
                 };
 
                 BlockAccountUpdate::new(account_id, account_commitment, update_details)
+                    .context("failed to create genesis account update")
             })
-            .collect::<Result<_, _>>()?;
+            .collect::<anyhow::Result<_>>()?;
 
         let account_tree = AccountTree::with_entries(
             block_account_updates
@@ -1023,28 +1029,26 @@ static DEFAULT_CODE_REGISTRY: LazyLock<Result<CodeRegistry, MastForestError>> =
     });
 
 /// Returns the genesis code registry: the default libraries, the code of the public genesis
-/// accounts and `registered_code`.
+/// accounts and the scripts of the public genesis notes.
 ///
-/// The genesis block creates the public accounts, so it carries only their
-/// [minimal](AccountCode::to_minimal) code, and the registry is the only source of their code.
-fn genesis_code_registry<'code>(
-    public_account_codes: impl Iterator<Item = &'code AccountCode>,
-    registered_code: &[Arc<MastForest>],
+/// The genesis block carries only the [minimal](miden_protocol::account::AccountCode::to_minimal)
+/// code of the public accounts and the [minimal](Note::with_minimal_script) scripts of the public
+/// notes, so the registry is the only source of their code.
+fn genesis_code_registry(
+    public_forests: impl Iterator<Item = Arc<MastForest>>,
 ) -> anyhow::Result<CodeRegistry> {
     let default_registry = default_code_registry()?;
-    let forests: Vec<_> = public_account_codes
-        .map(AccountCode::mast)
-        .chain(registered_code.iter().cloned())
-        .collect();
+    let public_forests: Vec<_> = public_forests.collect();
     // Merging rebuilds the large forest of the default libraries, so skip it if possible.
-    if forests.is_empty() {
+    if public_forests.is_empty() {
         return Ok(default_registry);
     }
 
     let (mast, _) = MastForest::merge(
-        core::iter::once(default_registry.mast().as_ref()).chain(forests.iter().map(Arc::as_ref)),
+        core::iter::once(default_registry.mast().as_ref())
+            .chain(public_forests.iter().map(Arc::as_ref)),
     )
-    .context("failed to merge the genesis code into the code registry")?;
+    .context("failed to merge the code of the genesis accounts and notes into the code registry")?;
 
     Ok(CodeRegistry::new(Arc::new(mast)))
 }

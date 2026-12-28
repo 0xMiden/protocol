@@ -2,13 +2,6 @@ use alloc::vec::Vec;
 
 use crate::Felt;
 use crate::account::AccountCode;
-use crate::utils::serde::{
-    ByteReader,
-    ByteWriter,
-    Deserializable,
-    DeserializationError,
-    Serializable,
-};
 
 /// Describes the update to the [`AccountCode`] of an account.
 ///
@@ -58,21 +51,5 @@ impl AccountCodePatch {
             elements.extend_from_slice(&[Self::DOMAIN, Felt::ZERO, Felt::ZERO, Felt::ZERO]);
             elements.extend_from_slice(code.commitment().as_elements());
         }
-    }
-}
-
-impl Serializable for AccountCodePatch {
-    fn write_into<W: ByteWriter>(&self, target: &mut W) {
-        self.patch.write_into(target);
-    }
-
-    fn get_size_hint(&self) -> usize {
-        self.patch.get_size_hint()
-    }
-}
-
-impl Deserializable for AccountCodePatch {
-    fn read_from<R: ByteReader>(source: &mut R) -> Result<Self, DeserializationError> {
-        <Option<AccountCode>>::read_from(source).map(Self::new)
     }
 }

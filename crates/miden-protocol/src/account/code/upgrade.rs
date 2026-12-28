@@ -19,9 +19,10 @@ use crate::{ACCOUNT_CODE_UPGRADE_COMMITMENT_DOMAIN, Felt, Hasher, Word};
 ///
 /// # Warning
 ///
-/// An upgrade does not change the account's storage, so the upgraded code must use the same storage
-/// layout as the current code. Otherwise, the account can become unusable. The kernel does not
-/// enforce this, so the account authority must make sure that the layout stays the same.
+/// The upgraded code must use the storage layout that the transaction results in, i.e. the current
+/// layout plus the slots that an [`AccountStorageUpgrade`](crate::account::AccountStorageUpgrade)
+/// creates. Otherwise, the account can become unusable. The kernel does not enforce this, so the
+/// account authority must make sure that the layout matches.
 ///
 /// The kernel only learns the [commitment](AccountCodeUpgrade::commitment) of the upgrade, so the
 /// kernel and the host load the upgrade from the advice map entry under the commitment (see

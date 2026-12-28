@@ -90,6 +90,12 @@ impl TransactionAdviceInputs {
             inputs.add_map_entry(key, elements);
         }
 
+        // The host reads the names of the created slots from these entries when the kernel
+        // initializes the storage upgrade.
+        if let Some(storage_upgrade) = tx_inputs.tx_args().account_storage_upgrade() {
+            inputs.extend_map(storage_upgrade.to_advice_map_entries());
+        }
+
         // Extend with extra user-supplied advice.
         inputs.extend(tx_inputs.tx_args().advice_inputs().clone());
 

@@ -1,5 +1,4 @@
 use alloc::sync::Arc;
-use alloc::vec::Vec;
 use core::fmt::Display;
 
 use miden_core::mast::MastNodeExt;
@@ -7,20 +6,11 @@ use miden_crypto_derive::WordWrapper;
 use miden_mast_package::Package;
 use miden_processor::LoadedMastForest;
 
-use super::Felt;
 use crate::assembly::Path;
 use crate::assembly::mast::{MastForest, MastNodeId};
 use crate::code::ProcedureRoot;
-use crate::crypto::utils::{bytes_to_elements_with_padding, padded_elements_to_bytes};
 use crate::errors::NoteError;
 use crate::script::MastForestScript;
-use crate::utils::serde::{
-    ByteReader,
-    ByteWriter,
-    Deserializable,
-    DeserializationError,
-    Serializable,
-};
 use crate::vm::AdviceMap;
 use crate::{PrettyPrint, Word};
 
@@ -65,14 +55,6 @@ pub struct NoteScript(MastForestScript);
 impl NoteScript {
     // CONSTRUCTORS
     // --------------------------------------------------------------------------------------------
-
-    /// Returns a new [NoteScript] deserialized from the provided bytes.
-    ///
-    /// # Errors
-    /// Returns an error if note script deserialization fails.
-    pub fn from_bytes(bytes: &[u8]) -> Result<Self, NoteError> {
-        Self::read_from_bytes(bytes).map_err(NoteError::NoteScriptDeserializationError)
-    }
 
     /// Returns a new [NoteScript] instantiated from the provided components.
     ///
@@ -169,29 +151,6 @@ impl NoteScript {
     pub fn with_advice_map(self, advice_map: AdviceMap) -> Self {
         Self(self.0.with_advice_map(advice_map))
     }
-
-    // CONVERSIONS
-    // --------------------------------------------------------------------------------------------
-
-    /// Returns the encoding of this note script as field elements.
-    ///
-    /// The serialized script is packed into field elements, 7 bytes per element.
-    pub fn to_elements(&self) -> Vec<Felt> {
-        bytes_to_elements_with_padding(&self.to_bytes())
-    }
-
-    /// Decodes a [`NoteScript`] from the elements produced by [`NoteScript::to_elements`].
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if `elements` do not encode a valid note script.
-    pub fn try_from_elements(elements: &[Felt]) -> Result<Self, DeserializationError> {
-        let bytes = padded_elements_to_bytes(elements).ok_or_else(|| {
-            DeserializationError::InvalidValue("encoded note script is not padded".into())
-        })?;
-
-        Self::read_from_bytes(&bytes)
-    }
 }
 
 impl PartialEq for NoteScript {
@@ -205,25 +164,6 @@ impl Eq for NoteScript {}
 impl AsRef<NoteScript> for NoteScript {
     fn as_ref(&self) -> &NoteScript {
         self
-    }
-}
-
-// SERIALIZATION
-// ================================================================================================
-
-impl Serializable for NoteScript {
-    fn write_into<W: ByteWriter>(&self, target: &mut W) {
-        self.0.write_into(target);
-    }
-
-    fn get_size_hint(&self) -> usize {
-        self.0.get_size_hint()
-    }
-}
-
-impl Deserializable for NoteScript {
-    fn read_from<R: ByteReader>(source: &mut R) -> Result<Self, DeserializationError> {
-        Ok(Self(MastForestScript::read_from(source)?))
     }
 }
 
@@ -252,40 +192,10 @@ impl Display for NoteScript {
 #[cfg(test)]
 mod tests {
 
-    use super::{Felt, NoteScript};
+    use super::NoteScript;
+    use crate::Felt;
     use crate::testing::assembler::assemble_test_package;
     use crate::testing::note::DEFAULT_NOTE_SCRIPT;
-    use crate::utils::serde::Serializable;
-
-    #[test]
-    fn test_note_script_to_from_mast_elements() -> anyhow::Result<()> {
-        let package = assemble_test_package(
-            "test-note-script-roundtrip",
-            "test::note_roundtrip",
-            DEFAULT_NOTE_SCRIPT,
-        );
-        let note_script = NoteScript::from_package(&package)?;
-
-        let encoded = note_script.to_elements();
-        let decoded = NoteScript::try_from_elements(&encoded)?;
-        assert_eq!(note_script, decoded);
-
-        Ok(())
-    }
-
-    #[test]
-    fn test_note_script_size_hint() -> anyhow::Result<()> {
-        let package = assemble_test_package(
-            "test-note-script-size-hint",
-            "test::note_size_hint",
-            DEFAULT_NOTE_SCRIPT,
-        );
-        let note_script = NoteScript::from_package(&package)?;
-
-        assert_eq!(note_script.to_bytes().len(), note_script.get_size_hint());
-
-        Ok(())
-    }
 
     #[test]
     fn test_note_script_preserves_package_debug_info() {

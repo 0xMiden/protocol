@@ -7,8 +7,13 @@ use miden::tx_kernel_core::memory
 use miden::core::crypto::hashes::eidos
 use miden::core::word
 use {ASSET_SIZE, COMPOSITION_NONE} from miden::tx_kernel_core::asset
-use {DOUBLE_WORD_NUM_ELEMENTS, STORAGE_SLOT_TYPE_MAP, STORAGE_SLOT_TYPE_VALUE}
-    from miden::tx_kernel_core::constants
+use {
+    DOUBLE_WORD_NUM_ELEMENTS,
+    PATCH_OP_CREATE,
+    PATCH_OP_UPDATE,
+    STORAGE_SLOT_TYPE_MAP,
+    STORAGE_SLOT_TYPE_VALUE,
+} from miden::tx_kernel_core::constants
 use {
     ACCOUNT_UPDATE_BODY_BLOCK_BALANCE_PTR,
     ACCOUNT_UPDATE_ASSET_PTR,
@@ -114,12 +119,6 @@ const DELTA_OP_ADD = 1
 
 #! The delta operation indicating that an asset was removed.
 const DELTA_OP_REMOVE = 2
-
-#! The patch operation indicating the creation of a slot.
-const PATCH_OP_CREATE = 0
-
-#! The patch operation indicating an update to a slot.
-const PATCH_OP_UPDATE = 1
 
 #! Locals in commit_asset_delta. The last region is a buffer of removed assets that is hashed after
 #! the added-assets section.
@@ -379,12 +378,68 @@ end
 
 #! Updates the patch or delta chaining word with the storage slot patches.
 #!
-#! In the absence of storage upgrades, every slot of a new account is created and every slot of an
-#! existing account is updated.
+#! With a storage upgrade, the patch visits the slots of the patch slot list. Otherwise, every slot
+#! of a new account is created and every slot of an existing account is updated.
 #!
 #! Inputs:  [CHAINING_WORD]
 #! Outputs: [CHAINING_WORD]
 proc commit_storage_patch(chaining_word: eidos::ChainingValue) -> eidos::ChainingValue
+    exec.memory::has_storage_upgrade
+    # => [has_storage_upgrade, CHAINING_WORD]
+
+    if.true
+        exec.commit_patch_slot_list
+    else
+        exec.commit_active_slots
+    end
+    # => [CHAINING_WORD]
+end
+
+#! Updates the patch or delta chaining word with the storage slots of the patch slot list.
+#!
+#! Inputs:  [CHAINING_WORD]
+#! Outputs: [CHAINING_WORD]
+proc commit_patch_slot_list(chaining_word: eidos::ChainingValue) -> eidos::ChainingValue
+    exec.memory::get_patch_slot_list_num_entries movdn.4
+    # => [CHAINING_WORD, num_entries]
+
+    push.0 movdn.4
+    # => [CHAINING_WORD, entry_idx = 0, num_entries]
+
+    # loop if num_entries != 0
+    dup.5 neq.0
+    # => [should_loop, CHAINING_WORD, entry_idx, num_entries]
+
+    while.true
+        dup.4 exec.memory::get_patch_slot_list_entry
+        # => [slot_idx, patch_op, CHAINING_WORD, entry_idx, num_entries]
+
+        exec.commit_slot_patch
+        # => [CHAINING_WORD, entry_idx, num_entries]
+
+        movup.4 add.1
+        # => [next_entry_idx, CHAINING_WORD, num_entries]
+
+        dup movdn.5
+        # => [next_entry_idx, CHAINING_WORD, next_entry_idx, num_entries]
+
+        # continue if next_entry_idx != num_entries
+        dup.6 neq
+        # => [should_loop, CHAINING_WORD, next_entry_idx, num_entries]
+    end
+    # => [CHAINING_WORD, next_entry_idx, num_entries]
+
+    movup.4 drop movup.4 drop
+    # => [CHAINING_WORD]
+end
+
+#! Updates the patch or delta chaining word with the active storage slots in index order.
+#!
+#! Every slot of a new account is created and every slot of an existing account is updated.
+#!
+#! Inputs:  [CHAINING_WORD]
+#! Outputs: [CHAINING_WORD]
+proc commit_active_slots(chaining_word: eidos::ChainingValue) -> eidos::ChainingValue
     push.PATCH_OP_UPDATE push.PATCH_OP_CREATE exec.memory::is_new_account
     # => [is_new_account, patch_op_create, patch_op_update, CHAINING_WORD]
 

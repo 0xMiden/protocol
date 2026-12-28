@@ -47,6 +47,7 @@ fn transaction_args_decode_optional_script_without_verifying_it() {
         Word::empty(),
         None,
         None,
+        None,
     );
     let wire = proto::transaction::TransactionArgs::from(&input);
     let decoded = wire.clone().decode_fields().unwrap();
@@ -94,6 +95,7 @@ fn note_argument_decoding_normalizes_arbitrary_entry_order() {
         }),
         auth_args: Some(dummy_word(6).into()),
         account_code_upgrade: None,
+        account_storage_upgrade: None,
         output_note_recipients: vec![],
         signatures: vec![],
         ies_seal_seed: None,
@@ -136,6 +138,7 @@ fn transaction_args_reject_duplicate_note_ids() {
         }),
         auth_args: Some(dummy_word(5).into()),
         account_code_upgrade: None,
+        account_storage_upgrade: None,
         output_note_recipients: vec![],
         signatures: vec![],
         ies_seal_seed: None,
@@ -179,4 +182,27 @@ fn transaction_script_rejects_invalid_entrypoint_and_malformed_mast() {
         error.source().and_then(|source| source.downcast_ref::<DeserializationError>()),
         Some(DeserializationError::InvalidValue(message)) if message.contains("budget exhausted")
     );
+}
+
+/// The seed is secret, so its bytes must not appear in the `Debug` output of the decoded message.
+#[test]
+fn decoded_ies_seal_seed_debug_omits_seed() -> anyhow::Result<()> {
+    let seed = miden_protocol::transaction::IesSealSeed::new([171; 32]);
+    let decoded = proto::transaction::IesSealSeed::from(&seed).decode_fields()?;
+
+    assert!(!format!("{decoded:?}").contains("171"));
+    assert_eq!(decoded.verify()?, seed);
+
+    Ok(())
+}
+
+#[rstest::rstest]
+#[case::too_short(31)]
+#[case::too_long(33)]
+fn ies_seal_seed_rejects_invalid_length(#[case] num_bytes: usize) {
+    let error = proto::transaction::IesSealSeed { seed: vec![0; num_bytes] }
+        .decode_fields()
+        .unwrap_err();
+
+    assert!(error_source::<DeserializationError>(&error).is_some());
 }
