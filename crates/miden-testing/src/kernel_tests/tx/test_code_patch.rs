@@ -556,8 +556,8 @@ async fn upgrade_procedures_are_top_level_roots_if_public(
     Ok(())
 }
 
-/// The kernel does not check the procedures that a code upgrade of a private account adds, so the
-/// host rejects the upgrade if the data store does not provide their code.
+/// The upgraded code of a private account contains the code of the procedures that the upgrade
+/// adds, so the host rejects the upgrade if the data store does not provide their code.
 #[tokio::test]
 async fn private_upgrade_without_code_is_rejected() -> anyhow::Result<()> {
     let account = AccountBuilder::new([5; 32])
