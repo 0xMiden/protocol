@@ -30,6 +30,7 @@ const ERR_CLAIM_ALREADY_SPENT = "claim note has already been spent"
 const ERR_SOURCE_BRIDGE_NETWORK_OVERFLOW = "source bridge network overflowed u32"
 const ERR_INVALID_LEAF_TYPE = "invalid leaf type: only asset claims (leafType=0) are supported"
 const ERR_CLAIM_LEAF_DESTINATION_NETWORK_MISMATCH = "claim leaf destination network does not match Miden AggLayer network ID"
+const ERR_CLAIM_AMOUNT_IS_ZERO = "claim amount must be non-zero"
 
 # CONSTANTS
 # =================================================================================================
@@ -166,6 +167,7 @@ const CLAIM_DEST_ID_SUFFIX_LOCAL = 1
 #!
 #! Panics if:
 #! - the bridge is paused.
+#! - the faucet mint amount is zero.
 #! - the leaf type is not 0 (not an asset claim).
 #! - the leaf destination network does not match the bridge's configured network ID.
 #! - the Merkle proof validation fails.
@@ -181,8 +183,12 @@ pub proc claim(
 )
     exec.pausable::assert_not_paused
 
+    # Reject zero/dust claims before burning the nullifier or creating an output note
+    movup.8 dup neq.0 assert.err=ERR_CLAIM_AMOUNT_IS_ZERO
+    # => [faucet_mint_amount, PROOF_DATA_KEY, LEAF_DATA_KEY, pad(7)]
+
     # Write output note faucet amount to memory
-    movup.8 mem_store.CLAIM_OUTPUT_NOTE_FAUCET_AMOUNT
+    mem_store.CLAIM_OUTPUT_NOTE_FAUCET_AMOUNT
     # => [PROOF_DATA_KEY, LEAF_DATA_KEY, pad(8)]
 
     # Check AdviceMap values hash to keys & write CLAIM inputs & DATA_KEYs to global memory
