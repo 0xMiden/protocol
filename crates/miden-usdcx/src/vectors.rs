@@ -1,7 +1,9 @@
 //! Loader for the ONE canonical golden-vector artifact
-//! (`tests/vectors/xreserve-encoding-vectors.json`). Both the Rust unit tests and the
+//! (`test-vectors/xreserve-encoding-vectors.json`). Both the Rust unit tests and the
 //! MASM execution tests load the same file by reference through this module.
 
+use alloc::string::String;
+use alloc::vec::Vec;
 use std::sync::OnceLock;
 
 use miden_protocol::account::AccountId;
@@ -456,6 +458,8 @@ impl BnVector {
 
 #[cfg(test)]
 mod tests {
+    use alloc::collections::BTreeSet;
+
     use super::*;
 
     /// The artifact parses, every family has its pinned row count, every id is unique across the
@@ -492,7 +496,7 @@ mod tests {
             .chain(v.families.att.iter().map(|e| e.id.as_str()))
             .chain(v.families.bn.iter().map(|e| e.id.as_str()))
             .chain(v.families.mi.iter().map(|e| e.id.as_str()));
-        let mut seen = std::collections::BTreeSet::new();
+        let mut seen = BTreeSet::new();
         for id in ids {
             assert!(seen.insert(id), "{id}: duplicate vector id");
         }

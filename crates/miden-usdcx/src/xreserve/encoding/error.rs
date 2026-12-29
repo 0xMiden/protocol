@@ -3,6 +3,7 @@
 //! One enum covers the whole encoding surface so a caller handles failures from the amount reducer,
 //! the intent parser, and the codecs uniformly.
 
+use alloc::string::{String, ToString};
 use core::fmt;
 
 use miden_protocol::utils::serde::DeserializationError;

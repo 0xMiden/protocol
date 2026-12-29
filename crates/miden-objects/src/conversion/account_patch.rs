@@ -7,6 +7,7 @@ use miden_protocol::account::{
     AccountCodeUpgrade,
     AccountPatch,
     AccountStoragePatch,
+    AccountStorageUpgrade,
     AccountUpdateDetails,
     AccountVaultPatch,
     StorageMapPatch,
@@ -40,7 +41,31 @@ impl From<AccountCode> for proto::account::AccountCode {
 
 impl From<&AccountCodeUpgrade> for proto::account::AccountCodeUpgrade {
     fn from(upgrade: &AccountCodeUpgrade) -> Self {
-        Self { code: Some(upgrade.code().into()) }
+        Self {
+            removed_procedures: upgrade
+                .removed_procedures()
+                .iter()
+                .map(|root| Word::from(*root).into())
+                .collect(),
+            added_procedures: upgrade
+                .added_procedures()
+                .iter()
+                .map(|root| Word::from(*root).into())
+                .collect(),
+            new_auth_procedure: upgrade.new_auth_procedure().map(|root| Word::from(root).into()),
+        }
+    }
+}
+
+impl From<&AccountStorageUpgrade> for proto::account::AccountStorageUpgrade {
+    fn from(upgrade: &AccountStorageUpgrade) -> Self {
+        Self {
+            created_slots: upgrade
+                .created_slots()
+                .iter()
+                .map(|slot_name| slot_name.as_str().to_owned())
+                .collect(),
+        }
     }
 }
 

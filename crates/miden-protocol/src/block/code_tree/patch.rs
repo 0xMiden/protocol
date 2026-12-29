@@ -1,7 +1,6 @@
 use alloc::collections::BTreeSet;
 use alloc::sync::Arc;
 use alloc::vec;
-use alloc::vec::Vec;
 use core::marker::PhantomData;
 
 use miden_core::mast::MastNodeExt;
@@ -138,15 +137,9 @@ impl<Kind: CodePatchKind> CodePatch<Kind> {
             return Err(CodePatchError::AdviceMapNotEmpty);
         }
 
-        // TODO: replace the temporary serialization with a size-hint API on MastForest once it
-        // becomes available.
-        let mut serialized_mast = Vec::new();
-        mast.write_hashless(&mut serialized_mast);
-        if serialized_mast.len() > Kind::MAX_SIZE as usize {
-            return Err(CodePatchError::SizeLimitExceeded {
-                size: serialized_mast.len(),
-                max_size: Kind::MAX_SIZE,
-            });
+        let size = mast.hashless_size_hint();
+        if size > Kind::MAX_SIZE as usize {
+            return Err(CodePatchError::SizeLimitExceeded { size, max_size: Kind::MAX_SIZE });
         }
 
         Ok(Self::new_unchecked(mast, contained_dependencies))
@@ -332,6 +325,7 @@ fn find_unreachable_node(mast: &MastForest) -> Option<Word> {
 #[cfg(test)]
 mod tests {
     use alloc::vec;
+    use alloc::vec::Vec;
 
     use assert_matches::assert_matches;
     use miden_core::mast::{BasicBlockNodeBuilder, ExternalNodeBuilder, MastNode};
@@ -708,9 +702,9 @@ mod tests {
     }
 
     #[test]
-    fn new_rejects_external_procedure_root() {
+    fn new_rejects_external_procedure_root() -> anyhow::Result<()> {
         let external_digest = Word::from([5, 6, 7, 8u32]);
-        let (mast, _) = create_external_node_forest(external_digest);
+        let mast = create_external_node_forest([external_digest])?;
         let external_root = ProcedureRoot::from_raw(external_digest);
 
         let error = forest_patch(Arc::new(mast)).unwrap_err();
@@ -718,6 +712,8 @@ mod tests {
             error,
             CodePatchError::DependencyIsCreatedProcedure(root) if root == external_root
         );
+
+        Ok(())
     }
 
     /// A contained dependency must not be listed twice or also be an external node of the forest.

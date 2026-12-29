@@ -1,10 +1,11 @@
 use miden_protocol::account::component::AccountComponentMetadata;
 use miden_protocol::account::{Account, AccountBuilder, AccountComponent, AccountType};
-use miden_protocol::asset::{AssetCallbacks, FungibleAsset};
+use miden_protocol::asset::{AssetAmount, AssetCallbacks, FungibleAsset};
 use miden_protocol::note::NoteType;
 use miden_protocol::testing::account_id::ACCOUNT_ID_FEE_FAUCET;
-use miden_protocol::transaction::ExecutedTransaction;
-use miden_standards::account::auth::NoAuth;
+use miden_protocol::transaction::{ExecutedTransaction, TransactionLog, TransactionLogs};
+use miden_protocol::{Felt, Word, ZERO};
+use miden_standards::account::auth::{AuthMultisig, NoAuth};
 use miden_standards::code_builder::CodeBuilder;
 use miden_standards::note::TxFeeNote;
 
@@ -123,4 +124,20 @@ pub(super) fn assert_single_fee_note(
     );
 
     Ok(fee_asset)
+}
+
+/// Asserts the executed transaction emitted exactly one log: the one a multisig auth component
+/// emits under [`AuthMultisig::fee_paid_topic`], carrying the given total fee.
+pub(super) fn assert_fee_paid_log(
+    executed_transaction: &ExecutedTransaction,
+    total_fee: AssetAmount,
+) -> anyhow::Result<()> {
+    let expected_log = TransactionLog::new(
+        executed_transaction.account_id(),
+        AuthMultisig::fee_paid_topic(),
+        vec![Word::from([Felt::from(total_fee), ZERO, ZERO, ZERO])],
+    )?;
+    assert_eq!(executed_transaction.logs(), &TransactionLogs::new(vec![expected_log])?);
+
+    Ok(())
 }

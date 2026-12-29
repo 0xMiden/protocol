@@ -2,7 +2,7 @@ use alloc::vec::Vec;
 
 use miden_core::deferred::PrecompileWitness;
 
-use super::{InputNote, ToInputNoteCommitments, TransactionLogDetails};
+use super::{InputNote, ToInputNoteCommitments, TransactionLogs};
 use crate::Word;
 use crate::account::{AccountUpdateDetails, validate_new_public_account};
 use crate::block::BlockNumber;
@@ -15,6 +15,7 @@ use crate::transaction::{
     OutputNote,
     OutputNotes,
     TransactionCodePatch,
+    TransactionCommitments,
     TransactionId,
 };
 use crate::vm::{ExecutionProof, PrecompileStatus};
@@ -57,7 +58,9 @@ pub struct ProvenTransaction {
 
     /// A STARK proof that attests to the correct execution of the transaction.
     proof: ExecutionProof,
-    log_details: TransactionLogDetails,
+
+    /// The complete logs emitted by the transaction.
+    logs: TransactionLogs,
 
     /// The procedures the transaction adds to the code tree and the procedures it depends on.
     code_patch: TransactionCodePatch,
@@ -79,7 +82,6 @@ impl ProvenTransaction {
     ///   [`MAX_OUTPUT_NOTES_PER_TX`](crate::constants::MAX_OUTPUT_NOTES_PER_TX).
     /// - The vector of output notes contains duplicates.
     /// - The set of input and output notes contains the same note.
-    /// - Log visibility does not match the native account.
     /// - The transaction is empty, which is the case if the account state is unchanged and the
     ///   number of input notes is zero.
     /// - The commitment computed on the actual account delta contained in [`TxAccountUpdate`] does
@@ -93,7 +95,7 @@ impl ProvenTransaction {
         ref_block_commitment: Word,
         expiration_block_num: BlockNumber,
         proof: ExecutionProof,
-        log_details: TransactionLogDetails,
+        logs: TransactionLogs,
         code_patch: TransactionCodePatch,
     ) -> Result<Self, ProvenTransactionError> {
         let input_notes: Vec<InputNoteCommitment> =
@@ -113,7 +115,7 @@ impl ProvenTransaction {
             ref_block_commitment,
             expiration_block_num,
             proof,
-            log_details,
+            logs,
             code_patch,
         )
     }
@@ -121,10 +123,10 @@ impl ProvenTransaction {
     // PUBLIC ACCESSORS
     // --------------------------------------------------------------------------------------------
 
-    /// Returns complete public transaction logs or the private transaction logs commitment
-    /// included in the transaction proof.
-    pub fn log_details(&self) -> &TransactionLogDetails {
-        &self.log_details
+    /// Returns the complete logs emitted by the transaction, whose commitment is bound by the
+    /// transaction proof.
+    pub fn logs(&self) -> &TransactionLogs {
+        &self.logs
     }
 
     /// Returns unique identifier of this transaction.
@@ -212,7 +214,6 @@ impl ProvenTransaction {
     /// # Errors
     ///
     /// Returns an error if:
-    /// - Log visibility does not match the native account.
     /// - The transaction is empty (account state unchanged and no input notes).
     /// - The same note ID appears as both an unauthenticated input and an output (circular
     ///   dependency, see <https://github.com/0xMiden/protocol/issues/2796>).
@@ -227,13 +228,9 @@ impl ProvenTransaction {
         ref_block_commitment: Word,
         expiration_block_num: BlockNumber,
         proof: ExecutionProof,
-        log_details: TransactionLogDetails,
+        logs: TransactionLogs,
         code_patch: TransactionCodePatch,
     ) -> Result<Self, ProvenTransactionError> {
-        log_details
-            .validate_visibility(account_update.account_id())
-            .map_err(ProvenTransactionError::LogVisibilityMismatch)?;
-
         // Check that either the account state was changed or at least one note was consumed,
         // otherwise this transaction is considered empty.
         if account_update.initial_state_commitment() == account_update.final_state_commitment()
@@ -252,16 +249,17 @@ impl ProvenTransaction {
             }
         }
 
-        let id = TransactionId::new(
+        let id = TransactionId::new(TransactionCommitments::new(
             account_update.initial_state_commitment(),
             account_update.final_state_commitment(),
             input_notes.commitment(),
             output_notes.commitment(),
-            log_details.commitment(),
+            logs.commitment(),
             code_patch.commitment(),
-        );
+        ));
+
         Ok(Self {
-            log_details,
+            logs,
             id,
             account_update,
             input_notes,
@@ -311,7 +309,6 @@ impl TxAccountUpdate {
     /// Returns a new [TxAccountUpdate] instantiated from the specified components.
     ///
     /// Returns an error if:
-    /// - The size of the serialized account update exceeds [`crate::ACCOUNT_UPDATE_MAX_SIZE`].
     /// - The transaction was executed against an account with public state and its account ID does
     ///   not match the ID of the patch in the account update.
     /// - The transaction was executed against a _new_ account with public state and its commitment
@@ -336,8 +333,6 @@ impl TxAccountUpdate {
             account_patch_commitment,
             details,
         };
-
-        account_update.details.validate_size(account_id)?;
 
         let Some(patch) = account_update.details.validate_for_account(account_id)? else {
             return Ok(account_update);
@@ -483,27 +478,12 @@ impl ToInputNoteCommitments for InputNoteCommitment {
 
 #[cfg(test)]
 mod tests {
-    use alloc::collections::BTreeMap;
     use alloc::vec::Vec;
 
     use assert_matches::assert_matches;
-    use rand::random;
 
-    use super::{InputNoteCommitment, OutputNote, ProvenTransaction, TransactionLogDetails};
-    use crate::account::{
-        Account,
-        AccountCodePatch,
-        AccountId,
-        AccountPatch,
-        AccountStoragePatch,
-        AccountType,
-        AccountUpdateDetails,
-        AccountVaultPatch,
-        StorageMapKey,
-        StorageMapPatch,
-        StorageMapPatchEntries,
-        StorageSlotName,
-    };
+    use super::{InputNoteCommitment, OutputNote, ProvenTransaction, TransactionLogs};
+    use crate::account::{Account, AccountId, AccountPatch, AccountType, AccountUpdateDetails};
     use crate::block::BlockNumber;
     use crate::errors::ProvenTransactionError;
     use crate::testing::account_id::{
@@ -513,8 +493,7 @@ mod tests {
     use crate::testing::add_component::AddComponent;
     use crate::testing::noop_auth_component::NoopAuthComponent;
     use crate::transaction::{TransactionCodePatch, TxAccountUpdate};
-    use crate::utils::serde::Serializable;
-    use crate::{ACCOUNT_UPDATE_MAX_SIZE, EMPTY_WORD, Felt, Word};
+    use crate::{EMPTY_WORD, Word};
 
     fn check_if_sync<T: Sync>() {}
     fn check_if_send<T: Send>() {}
@@ -531,73 +510,6 @@ mod tests {
     #[test]
     fn test_proven_transaction_is_send() {
         check_if_send::<ProvenTransaction>();
-    }
-
-    #[test]
-    fn account_update_size_limit_not_exceeded() -> anyhow::Result<()> {
-        // A small account's delta does not exceed the limit.
-        let account = Account::builder([9; 32])
-            .account_type(AccountType::Public)
-            .with_component(NoopAuthComponent)
-            .with_component(AddComponent)
-            .build_existing()?;
-        let patch = AccountPatch::try_from(account.clone())?;
-        let patch_commitment = patch.to_commitment();
-
-        let details = AccountUpdateDetails::Public(patch);
-
-        TxAccountUpdate::new(
-            account.id(),
-            account.to_commitment(),
-            account.to_commitment(),
-            patch_commitment,
-            details,
-        )?;
-
-        Ok(())
-    }
-
-    #[test]
-    fn account_update_size_limit_exceeded() {
-        let account_id = AccountId::try_from(ACCOUNT_ID_PRIVATE_SENDER).unwrap();
-        let mut map = BTreeMap::new();
-        // The number of entries in the map required to exceed the limit.
-        // We divide by each entry's size which consists of a key (digest) and a value (word), both
-        // 32 bytes in size.
-        let required_entries = ACCOUNT_UPDATE_MAX_SIZE / (2 * 32);
-        for _ in 0..required_entries {
-            map.insert(StorageMapKey::from_raw(random()), random::<Word>());
-        }
-        let storage_patch = StorageMapPatch::Update {
-            entries: StorageMapPatchEntries::from_raw(map),
-        };
-
-        // A patch that exceeds the limit returns an error.
-        let storage_patch =
-            AccountStoragePatch::from_iters([], [], [(StorageSlotName::mock(4), storage_patch)]);
-        let patch = AccountPatch::new(
-            account_id,
-            storage_patch,
-            AccountVaultPatch::default(),
-            AccountCodePatch::default(),
-            Some(Felt::from(2u32)),
-        )
-        .unwrap();
-        let details = AccountUpdateDetails::Public(patch);
-        let details_size = details.get_size_hint();
-
-        let err = TxAccountUpdate::new(
-            AccountId::try_from(ACCOUNT_ID_REGULAR_PUBLIC_ACCOUNT_IMMUTABLE_CODE).unwrap(),
-            EMPTY_WORD,
-            EMPTY_WORD,
-            EMPTY_WORD,
-            details,
-        )
-        .unwrap_err();
-
-        assert!(
-            matches!(err, ProvenTransactionError::AccountUpdateSizeLimitExceeded { update_size, .. } if update_size == details_size)
-        );
     }
 
     /// Building a [`TxAccountUpdate`] for a public account fails if the account ID in the patch
@@ -689,7 +601,7 @@ mod tests {
             Word::from([9_u32, 10, 11, 12]),
             BlockNumber::from(2),
             crate::testing::dummy_execution_proof(),
-            TransactionLogDetails::Private(Word::empty()),
+            TransactionLogs::default(),
             TransactionCodePatch::default(),
         )
         .unwrap_err();

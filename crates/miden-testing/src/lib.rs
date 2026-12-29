@@ -41,4 +41,4 @@ mod kernel_tests;
 mod standards;
 
 #[cfg(test)]
-mod public_logs_tests;
+mod transaction_logs_tests;

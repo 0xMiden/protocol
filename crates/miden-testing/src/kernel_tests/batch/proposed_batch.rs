@@ -1,16 +1,16 @@
 use alloc::sync::Arc;
+use alloc::vec::Vec;
 use std::collections::BTreeMap;
 
 use anyhow::Context;
 use assert_matches::assert_matches;
 use miden_crypto::rand::EidosRandomCoin;
-use miden_protocol::Word;
 use miden_protocol::account::{Account, AccountId, AccountType};
 use miden_protocol::asset::NonFungibleAsset;
 use miden_protocol::batch::{BatchCodePatch, ProposedBatch};
 use miden_protocol::block::BlockNumber;
 use miden_protocol::crypto::merkle::MerkleError;
-use miden_protocol::errors::{BatchAccountUpdateError, ProposedBatchError};
+use miden_protocol::errors::{BatchAccountUpdateError, ProposedBatchError, ProvenBatchError};
 use miden_protocol::note::{
     Note,
     NoteAssets,
@@ -30,12 +30,13 @@ use miden_protocol::transaction::{
     RawOutputNote,
     TransactionCodePatch,
 };
+use miden_protocol::{MAX_INPUT_NOTES_PER_BATCH, MAX_OUTPUT_NOTES_PER_BATCH, Word};
 use miden_standards::note::P2idNoteStorage;
 use miden_standards::testing::account_component::MockAccountComponent;
 use miden_standards::testing::note::NoteBuilder;
 use miden_standards::tx_script::SendNotesTransactionScript;
 use miden_tx::LocalTransactionProver;
-use miden_tx_batch::LocalBatchProver;
+use miden_tx_batch::{BatchExecutor, LocalBatchProver};
 use rand::rngs::SmallRng;
 use rand::{RngExt, SeedableRng};
 
@@ -55,6 +56,19 @@ pub fn mock_note(num: u8) -> Note {
 
 pub fn mock_output_note(num: u8) -> OutputNote {
     RawOutputNote::Full(mock_note(num)).into_output_note().unwrap()
+}
+
+/// Returns `count` distinct mock notes that share the script of [`mock_note`].
+fn mock_notes(count: usize) -> Vec<Note> {
+    let script = mock_note(0).script().clone();
+    (0..count)
+        .map(|seed| {
+            NoteBuilder::new(mock_account_id(0), SmallRng::seed_from_u64(seed as u64))
+                .script(script.clone())
+                .build()
+                .unwrap()
+        })
+        .collect()
 }
 
 pub struct TestSetup {
@@ -166,6 +180,47 @@ fn empty_transaction_batch() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Tests that a batch with more than [`ProposedBatch::MAX_TRANSACTIONS`] transactions is rejected.
+#[test]
+fn too_many_transactions() -> anyhow::Result<()> {
+    let TestSetup { chain, account1, .. } = setup_chain();
+    let block1 = chain.block_header(1);
+
+    // Chain the transactions against a single account: each one picks up where the previous left
+    // off, so they merge into one account update and stay under `MAX_ACCOUNTS_PER_BATCH`.
+    let num_transactions = ProposedBatch::MAX_TRANSACTIONS + 1;
+    let mut transactions = Vec::with_capacity(num_transactions);
+    let mut state_commitment = Word::empty();
+    for i in 0..num_transactions {
+        let next_state_commitment = Word::from([i as u32 + 1, 0, 0, 0]);
+        transactions.push(Arc::new(
+            MockProvenTxBuilder::with_account(
+                account1.id(),
+                state_commitment,
+                next_state_commitment,
+            )
+            .reference_block(&block1)
+            .build()?,
+        ));
+        state_commitment = next_state_commitment;
+    }
+
+    let error = ProposedBatch::new_unverified(
+        transactions,
+        block1,
+        chain.latest_partial_blockchain(),
+        BTreeMap::default(),
+    )
+    .unwrap_err();
+
+    assert_matches!(
+        error,
+        ProposedBatchError::TooManyTransactions(count) if count == num_transactions
+    );
+
+    Ok(())
+}
+
 /// Tests that unauthenticated notes created and consumed in transactions in a batch are rejected
 /// when provided in an incorrect order.
 #[test]
@@ -233,6 +288,89 @@ fn note_created_and_consumed_in_same_batch() -> anyhow::Result<()> {
 
     assert_eq!(batch.input_notes().num_notes(), 0);
     assert_eq!(batch.output_notes().len(), 0);
+
+    Ok(())
+}
+
+/// Tests that input notes erased within the batch count towards [`MAX_INPUT_NOTES_PER_BATCH`].
+#[test]
+fn too_many_input_notes_before_erasure() -> anyhow::Result<()> {
+    let TestSetup { mut chain, account1, account2, .. } = setup_chain();
+    let block1 = chain.block_header(1);
+    let block2 = chain.prove_next_block()?;
+
+    // tx1 consumes the maximum number of notes and creates a note that tx2 consumes, so the batch
+    // has one input note too many before erasure, but not after.
+    let mut notes = mock_notes(MAX_INPUT_NOTES_PER_BATCH + 1);
+    let erased_note = notes.pop().unwrap();
+    let tx1 =
+        MockProvenTxBuilder::with_account(account1.id(), Word::empty(), account1.to_commitment())
+            .reference_block(&block1)
+            .unauthenticated_notes(notes)
+            .output_notes(vec![RawOutputNote::Full(erased_note.clone()).into_output_note()?])
+            .build()?;
+    let tx2 =
+        MockProvenTxBuilder::with_account(account2.id(), Word::empty(), account2.to_commitment())
+            .reference_block(&block1)
+            .unauthenticated_notes(vec![erased_note])
+            .build()?;
+
+    let error = ProposedBatch::new_unverified(
+        [tx1, tx2].into_iter().map(Arc::new).collect(),
+        block2.header().clone(),
+        chain.latest_partial_blockchain(),
+        BTreeMap::default(),
+    )
+    .unwrap_err();
+
+    assert_matches!(
+        error,
+        ProposedBatchError::TooManyInputNotes(count) if count == MAX_INPUT_NOTES_PER_BATCH + 1
+    );
+
+    Ok(())
+}
+
+/// Tests that output notes erased within the batch count towards [`MAX_OUTPUT_NOTES_PER_BATCH`].
+#[test]
+fn too_many_output_notes_before_erasure() -> anyhow::Result<()> {
+    let TestSetup { mut chain, account1, account2, .. } = setup_chain();
+    let block1 = chain.block_header(1);
+    let block2 = chain.prove_next_block()?;
+
+    // tx1 creates the maximum number of notes and tx2 consumes one of them and creates another, so
+    // the batch has one output note too many before erasure, but not after.
+    let notes = mock_notes(MAX_OUTPUT_NOTES_PER_BATCH + 1);
+    let erased_note = notes[0].clone();
+    let mut notes = notes
+        .into_iter()
+        .map(|note| RawOutputNote::Full(note).into_output_note())
+        .collect::<Result<Vec<_>, _>>()?;
+    let tx2_output_note = notes.pop().unwrap();
+    let tx1 =
+        MockProvenTxBuilder::with_account(account1.id(), Word::empty(), account1.to_commitment())
+            .reference_block(&block1)
+            .output_notes(notes)
+            .build()?;
+    let tx2 =
+        MockProvenTxBuilder::with_account(account2.id(), Word::empty(), account2.to_commitment())
+            .reference_block(&block1)
+            .unauthenticated_notes(vec![erased_note])
+            .output_notes(vec![tx2_output_note])
+            .build()?;
+
+    let error = ProposedBatch::new_unverified(
+        [tx1, tx2].into_iter().map(Arc::new).collect(),
+        block2.header().clone(),
+        chain.latest_partial_blockchain(),
+        BTreeMap::default(),
+    )
+    .unwrap_err();
+
+    assert_matches!(
+        error,
+        ProposedBatchError::TooManyOutputNotes(count) if count == MAX_OUTPUT_NOTES_PER_BATCH + 1
+    );
 
     Ok(())
 }
@@ -624,6 +762,67 @@ async fn unauthenticated_note_converted_to_authenticated() -> anyhow::Result<()>
             .any(|commitment| commitment == &InputNoteCommitment::from(&input_note2))
     );
     assert_eq!(batch.output_notes().len(), 0);
+
+    Ok(())
+}
+
+/// A note authenticated within the batch (an unauthenticated note converted to authenticated via a
+/// supplied inclusion proof) is not yet supported by the batch kernel: the kernel reconstructs the
+/// commitment from the per-transaction `(NULLIFIER, NOTE_ID)` tuple, while the batch commits
+/// `(NULLIFIER, EMPTY)`, so the kernel's input notes commitment does not match the batch's. Proper
+/// support is the note-authentication TODO in `asm/kernels/batch/src/main.masm`.
+#[tokio::test]
+async fn batch_kernel_rejects_in_batch_authenticated_note() -> anyhow::Result<()> {
+    let mut builder = MockChain::builder();
+    let account1 = generate_account(&mut builder);
+    let note1 = create_p2any_note(account1.id(), NoteType::Public, [], builder.rng_mut());
+    let note2 = create_p2any_note(account1.id(), NoteType::Public, [], builder.rng_mut());
+    let spawn_note = builder.add_spawn_note([&note1, &note2])?;
+    let mut chain = builder.build()?;
+
+    let tx = chain
+        .build_transaction(account1.clone())
+        .authenticated_input_note(spawn_note.id())
+        .expected_output_notes(vec![
+            RawOutputNote::Full(note1.clone()),
+            RawOutputNote::Full(note2.clone()),
+        ])
+        .build()?
+        .execute()
+        .await?;
+    chain.add_pending_executed_transaction(&tx)?;
+
+    // Note2 is created in block1 and therefore provable against it.
+    let _block1 = chain.prove_next_block()?;
+    let block2 = chain.prove_next_block()?;
+    let block3 = chain.prove_next_block()?;
+
+    // Consume the note as unauthenticated, then supply its inclusion proof so the batch
+    // authenticates it (rewriting `(NULLIFIER, NOTE_ID)` to `(NULLIFIER, EMPTY)`).
+    let tx1 =
+        MockProvenTxBuilder::with_account(account1.id(), Word::empty(), account1.to_commitment())
+            .reference_block(block2.header())
+            .unauthenticated_notes(vec![note2.clone()])
+            .build()?;
+
+    let input_note2 = chain.get_public_note(&note2.id()).expect("note not found");
+    let note_inclusion_proof2 = input_note2.proof().expect("note should be of type authenticated");
+
+    let batch = ProposedBatch::new_unverified(
+        [tx1].into_iter().map(Arc::new).collect(),
+        block3.header().clone(),
+        chain.latest_partial_blockchain(),
+        BTreeMap::from_iter([(input_note2.id(), note_inclusion_proof2.clone())]),
+    )?;
+    // The unauthenticated input note became authenticated at the batch level.
+    assert_eq!(batch.input_notes().num_notes(), 1);
+
+    let err = BatchExecutor::new()
+        .execute(batch)
+        .expect_err("expected the batch execution to reject the in-batch authenticated note");
+    assert_matches!(err, ProvenBatchError::BatchKernelOutputMismatch { expected, actual } => {
+        assert_ne!(expected.input_notes_commitment(), actual.input_notes_commitment());
+    });
 
     Ok(())
 }

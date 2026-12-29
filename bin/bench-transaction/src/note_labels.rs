@@ -12,8 +12,10 @@ use miden_agglayer::AgglayerNote;
 use miden_protocol::note::{NoteId, NoteScriptRoot};
 use miden_protocol::transaction::TransactionInputs;
 use miden_standards::note::StandardNote;
+use miden_usdcx::note::UsdcxNote;
 
-/// Label of an input note whose script root belongs to neither the standard nor the agglayer set.
+/// Label of an input note whose script root belongs to none of the standard, agglayer and usdcx
+/// sets.
 ///
 /// Reachable in the ordinary course: the fee-sponsorship scenarios consume a sponsored feature
 /// note whose script is assembled inline by the test fixtures. Distinct inline-script notes all
@@ -92,6 +94,13 @@ fn note_kind(root: NoteScriptRoot) -> &'static str {
     StandardNote::from_script_root(root)
         .map(|note| note.name())
         .or_else(|| AgglayerNote::from_script_root(root).map(|note| note.name()))
+        // The xUSDC MINT and BURN notes run the standard scripts and are labelled by them above.
+        .or_else(|| {
+            UsdcxNote::ALL
+                .iter()
+                .find(|note| note.script_root() == root)
+                .map(|note| note.name())
+        })
         .unwrap_or(UNKNOWN_NOTE_LABEL)
 }
 

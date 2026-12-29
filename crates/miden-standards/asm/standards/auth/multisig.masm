@@ -48,6 +48,9 @@ const DEFAULT_THRESHOLD_LOC=0
 const UNIQUE_OUTER_INDEX_LOC=0
 const UNIQUE_INNER_INDEX_LOC=1
 
+# emit_fee_paid_log locals: the content word of the log.
+const FEE_PAID_LOG_CONTENT_LOC = 0
+
 # CONSTANTS
 # =================================================================================================
 
@@ -103,11 +106,19 @@ pub const MAX_NUM_APPROVERS = 64
 const AUTH_ARGS_NUM_WORDS = 3
 
 # Estimated upper bound on the number of cycles a multisig authentication flow spends after
-# pay_fee returns: the max fee check, the replay-protection recording (a storage map write) and
-# the approval expiration update. The multisig components pass it as the num_extra_cycles of
-# fee::pay_bounded_fee and estimate_max_fee charges it. Overestimation is cheap: the fee grows
-# with ilog2 of the cycle count, so a <2x overshoot costs at most one verification_base_fee unit.
+# pay_fee returns: the max fee check, the fee log, the replay-protection recording (a storage map
+# write) and the approval expiration update, which together measure about 1900 cycles. The
+# multisig components pass it as the num_extra_cycles of fee::pay_bounded_fee and
+# estimate_max_fee charges it. Overestimation is cheap: the fee grows with ilog2 of the cycle
+# count, so a <2x overshoot costs at most one verification_base_fee unit.
 pub const MULTISIG_POST_FEE_CYCLES = 4096
+
+# Topic of the log emitted once the fee is paid, so a party that holds only the transaction
+# summary can learn the amount the account paid.
+const FEE_PAID_TOPIC = word("miden::standards::auth::multisig::fee_paid")
+
+# The number of content words of the fee log.
+const FEE_PAID_LOG_NUM_WORDS = 1
 
 # ERRORS
 # =================================================================================================
@@ -771,6 +782,39 @@ pub proc estimate_max_fee(num_extra_cycles: u32, num_of_signers: u8) -> AssetAmo
 
     exec.fungible_asset::saturating_add_amount
     # => [max_fee]
+end
+
+#! Emits a log under the `fee_paid` topic whose content is [total_fee_amount, 0, 0, 0].
+#!
+#! The approvers sign the max fee the transaction summary binds rather than the exact fee, so the
+#! summary does not determine the amount the account paid. The log publishes that amount, which
+#! lets a party that holds the summary but did not execute the transaction derive the new account
+#! state.
+#!
+#! Inputs:  [total_fee_amount]
+#! Outputs: []
+#!
+#! Where:
+#! - total_fee_amount is the paid fee plus the sponsored fees, in the native fee asset, see
+#!   `fee::pay_bounded_fee`.
+#!
+#! Panics if:
+#! - the transaction log count or content size exceeds its limit.
+#!
+#! Invocation: exec
+@locals(4)
+pub proc emit_fee_paid_log(total_fee_amount: AssetAmount)
+    push.0.0.0 movup.3
+    # => [[total_fee_amount, 0, 0, 0]]
+
+    loc_storew_le.FEE_PAID_LOG_CONTENT_LOC dropw
+    # => []
+
+    locaddr.FEE_PAID_LOG_CONTENT_LOC push.FEE_PAID_LOG_NUM_WORDS push.FEE_PAID_TOPIC[0..2]
+    # => [topic_suffix, topic_prefix, num_words, content_ptr]
+
+    exec.tx::add_log_from_memory
+    # => []
 end
 
 #! Authenticate a transaction using the signature scheme specified by scheme_id

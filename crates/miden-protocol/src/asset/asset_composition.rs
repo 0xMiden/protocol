@@ -1,13 +1,4 @@
-use alloc::string::ToString;
-
 use crate::errors::AssetError;
-use crate::utils::serde::{
-    ByteReader,
-    ByteWriter,
-    Deserializable,
-    DeserializationError,
-    Serializable,
-};
 
 /// Indicates how an asset is composed (i.e. how its merge/split semantics are defined).
 ///
@@ -34,9 +25,6 @@ impl AssetComposition {
     const NONE: u8 = 0;
     const FUNGIBLE: u8 = 1;
     const CUSTOM: u8 = 2;
-
-    /// The serialized size of an [`AssetComposition`] in bytes.
-    pub const SERIALIZED_SIZE: usize = core::mem::size_of::<AssetComposition>();
 
     /// Encodes the composition as a `u8`.
     pub const fn as_u8(&self) -> u8 {
@@ -86,22 +74,5 @@ impl core::fmt::Display for AssetComposition {
         };
 
         f.write_str(string)
-    }
-}
-
-impl Serializable for AssetComposition {
-    fn write_into<W: ByteWriter>(&self, target: &mut W) {
-        target.write_u8(self.as_u8());
-    }
-
-    fn get_size_hint(&self) -> usize {
-        AssetComposition::SERIALIZED_SIZE
-    }
-}
-
-impl Deserializable for AssetComposition {
-    fn read_from<R: ByteReader>(source: &mut R) -> Result<Self, DeserializationError> {
-        Self::try_from(source.read_u8()?)
-            .map_err(|err| DeserializationError::InvalidValue(err.to_string()))
     }
 }

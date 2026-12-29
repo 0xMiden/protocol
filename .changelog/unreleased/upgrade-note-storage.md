@@ -1,0 +1,1 @@
+[BREAKING] `UpgradeNote` now carries its code upgrade in the note storage and gets `add_procedure`, `remove_procedure` and `replace_auth` builder methods, and `AccountCodeUpgradeAttachment` was removed.

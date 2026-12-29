@@ -5,6 +5,7 @@ use std::sync::LazyLock;
 
 use anyhow::Context;
 use assert_matches::assert_matches;
+use miden_processor::ProcessorError;
 use miden_protocol::account::{
     Account,
     AccountBuilder,
@@ -30,6 +31,7 @@ use miden_protocol::account::{
     StorageValuePatch,
 };
 use miden_protocol::asset::{Asset, FungibleAsset, NonFungibleAsset, NonFungibleAssetDetails};
+use miden_protocol::errors::AccountPatchError;
 use miden_protocol::errors::tx_kernel::{
     ERR_ACCOUNT_DELTA_COMMITMENT_BODY_BLOCK_COUNT_MISMATCH,
     ERR_ACCOUNT_PATCH_COMMITMENT_BODY_BLOCK_COUNT_MISMATCH,
@@ -41,12 +43,18 @@ use miden_protocol::transaction::TransactionScript;
 use miden_protocol::{EMPTY_WORD, Felt, Word, ZERO};
 use miden_standards::code_builder::CodeBuilder;
 use miden_standards::testing::account_component::MockAccountComponent;
-use miden_tx::{LocalTransactionProver, TransactionExecutorError};
+use miden_tx::{LocalTransactionProver, TransactionExecutorError, TransactionKernelError};
 use rand::{RngExt, random};
 use rstest::rstest;
 
 use super::ExecutionOutputExt;
-use crate::{Auth, MockChain, TestTransactionBuilder, assert_execution_error};
+use crate::{
+    Auth,
+    MockChain,
+    TestTransactionBuilder,
+    assert_execution_error,
+    assert_transaction_executor_error,
+};
 
 // ACCOUNT DELTA TESTS
 //
@@ -373,10 +381,10 @@ async fn vault_delta_operation_trailers(
     };
     let mut expected_vault_patch = AccountVaultPatch::default();
     if add {
-        expected_vault_patch.insert_asset(added);
+        expected_vault_patch.insert_asset(added)?;
     }
     if remove {
-        expected_vault_patch.remove_asset(removed.id());
+        expected_vault_patch.remove_asset(removed.id())?;
     }
     AccountUpdateTest {
         initial_storage_slots: vec![],
@@ -658,6 +666,77 @@ async fn storage_patch_for_map_slots() -> anyhow::Result<()> {
     .await
 }
 
+/// Tests that a transaction whose patch exceeds the storage update limit fails with an error.
+#[tokio::test]
+async fn storage_patch_exceeding_update_limit_fails() -> anyhow::Result<()> {
+    let slot_name = StorageSlotName::mock(0);
+    let num_updates = AccountStoragePatch::MAX_NUM_UPDATES + 1;
+
+    // Sets one distinct map key per iteration, using the remaining count as the key.
+    let tx_script = parse_tx_script(format!(
+        r#"
+      const SLOT_NAME = word("{slot_name}")
+
+      @transaction_script
+      pub proc main
+          push.{num_updates}
+          # => [num_remaining]
+
+          dup neq.0
+          while.true
+              push.0.0.0.1 push.0.0.0 dup.7
+              # => [KEY, VALUE, num_remaining]
+
+              push.SLOT_NAME[0..2]
+              # => [slot_id_suffix, slot_id_prefix, KEY, VALUE, num_remaining]
+
+              exec.set_map_item
+              # => [num_remaining]
+
+              sub.1 dup neq.0
+              # => [should_continue, num_remaining]
+          end
+
+          drop
+          # => []
+      end
+      "#
+    ))?;
+
+    let mut builder = MockChain::builder();
+    let account = Account::builder(builder.rng_mut().random())
+        .account_type(AccountType::Public)
+        .with_component(delta_check_auth_component())
+        .with_component(MockAccountComponent::with_slots(vec![StorageSlot::with_map(
+            slot_name,
+            StorageMap::new(),
+        )]))
+        .build_existing()?;
+    builder.add_account(account.clone())?;
+    let mock_chain = builder.build()?;
+
+    let result = mock_chain
+        .build_transaction(account.id())
+        .auth_args(EMPTY_WORD)
+        .tx_script(tx_script)
+        .build()?
+        .execute()
+        .await;
+
+    assert_transaction_executor_error!(
+        result,
+        matches ProcessorError::Event { source: ref event_err, .. }
+            if matches!(
+                event_err.downcast_ref::<TransactionKernelError>(),
+                Some(TransactionKernelError::InvalidAccountPatch(
+                    AccountPatchError::TooManyStorageUpdates(actual)
+                )) if *actual == num_updates
+            )
+    );
+
+    Ok(())
+}
+
 /// Tests that increasing, decreasing the amount of a fungible asset results in the correct update.
 ///
 /// - Asset0 starts at 300, is increased by 100 and decreased by 200 -> Delta: -100, Patch: 200.
@@ -734,11 +813,11 @@ async fn fungible_asset_update() -> anyhow::Result<()> {
 
     let mut expected_vault_patch = AccountVaultPatch::default();
     expected_vault_patch
-        .insert_asset(original_asset0.add(added_asset0)?.sub(removed_asset0)?.into());
+        .insert_asset(original_asset0.add(added_asset0)?.sub(removed_asset0)?.into())?;
     expected_vault_patch
-        .insert_asset(original_asset2.add(added_asset2)?.sub(removed_asset2)?.into());
-    expected_vault_patch.remove_asset(removed_asset3.id());
-    expected_vault_patch.insert_asset(added_asset4.into());
+        .insert_asset(original_asset2.add(added_asset2)?.sub(removed_asset2)?.into())?;
+    expected_vault_patch.remove_asset(removed_asset3.id())?;
+    expected_vault_patch.insert_asset(added_asset4.into())?;
 
     AccountUpdateTest {
         initial_storage_slots: vec![],
@@ -840,8 +919,8 @@ async fn non_fungible_asset_delta() -> anyhow::Result<()> {
         AccountVaultDelta::from_iters([Asset::from(asset0)], [Asset::from(asset1)]);
 
     let mut expected_vault_patch = AccountVaultPatch::default();
-    expected_vault_patch.insert_asset(asset0.into());
-    expected_vault_patch.remove_asset(Asset::from(asset1).id());
+    expected_vault_patch.insert_asset(asset0.into())?;
+    expected_vault_patch.remove_asset(Asset::from(asset1).id())?;
 
     AccountUpdateTest {
         initial_storage_slots: vec![],
@@ -978,10 +1057,10 @@ async fn asset_and_storage_patch() -> anyhow::Result<()> {
     let expected_vault_delta = AccountVaultDelta::from_iters(added_assets, removed_assets);
 
     let mut expected_vault_patch = AccountVaultPatch::default();
-    expected_vault_patch.remove_asset(asset_0.id());
-    expected_vault_patch.remove_asset(asset_1.id());
-    expected_vault_patch.insert_asset(asset_2);
-    expected_vault_patch.insert_asset(asset_3);
+    expected_vault_patch.remove_asset(asset_0.id())?;
+    expected_vault_patch.remove_asset(asset_1.id())?;
+    expected_vault_patch.insert_asset(asset_2)?;
+    expected_vault_patch.insert_asset(asset_3)?;
 
     AccountUpdateTest {
         initial_storage_slots: AccountStorage::mock_storage_slots(),
@@ -1107,7 +1186,9 @@ async fn proven_tx_storage_maps_matches_executed_tx_for_new_account() -> anyhow:
 
     let exec_tx_delta_account = tx_summary.account_delta().try_to_new_account()?;
 
-    assert_eq!(exec_tx_delta_account, exec_tx_account);
+    // Compare the commitment instead of the full account since the patch of a public account
+    // carries minimal code.
+    assert_eq!(exec_tx_delta_account.to_commitment(), exec_tx_account.to_commitment());
     assert_eq!(proven_tx_account.storage(), exec_tx_account.storage());
 
     // Check the conversion back into a creation delta and patch works correctly.
@@ -1118,16 +1199,14 @@ async fn proven_tx_storage_maps_matches_executed_tx_for_new_account() -> anyhow:
     let exec_tx_delta_converted = AccountDelta::try_from(exec_tx_account)?;
     assert_eq!(proven_tx_delta_converted, exec_tx_delta_converted);
 
-    // Check that the deltas and patches from proven and executed tx, which were converted from
-    // accounts are identical. This is essentially a roundtrip test.
+    // Check that the patches from proven and executed tx, which were converted from accounts are
+    // identical. This is essentially a roundtrip test.
     assert_eq!(tx.account_patch(), proven_tx_patch);
     assert_eq!(&proven_tx_patch_converted, tx.account_patch());
     assert_eq!(&exec_tx_patch_converted, tx.account_patch());
 
-    assert_eq!(&exec_tx_delta_converted, tx_summary.account_delta());
-    assert_eq!(&proven_tx_delta_converted, tx_summary.account_delta());
-
-    // The commitments should match as well.
+    // The commitments should match as well. The deltas match only by commitment, because the
+    // converted deltas carry minimal code, but the delta of the transaction carries full code.
     assert_eq!(exec_tx_patch_converted.to_commitment(), tx.account_patch().to_commitment());
     assert_eq!(proven_tx_patch_converted.to_commitment(), tx.account_patch().to_commitment());
 
@@ -1182,9 +1261,9 @@ async fn patch_for_new_account_retains_empty_value_storage_slots() -> anyhow::Re
 
     let recreated_account = patch.try_to_new_account()?;
     // The recreated account should match the original account with the nonce incremented (and the
-    // seed removed).
+    // seed removed). It carries minimal code, so only the commitments are equal.
     account.increment_nonce(Felt::ONE)?;
-    assert_eq!(recreated_account, account);
+    assert_eq!(recreated_account.to_commitment(), account.to_commitment());
 
     Ok(())
 }
@@ -1268,9 +1347,9 @@ async fn patch_for_new_account_retains_empty_map_storage_slots() -> anyhow::Resu
 
     let recreated_account = patch.try_to_new_account()?;
     // The recreated account should match the original account with the nonce incremented (and the
-    // seed removed).
+    // seed removed). It carries minimal code, so only the commitments are equal.
     account.increment_nonce(Felt::ONE)?;
-    assert_eq!(recreated_account, account);
+    assert_eq!(recreated_account.to_commitment(), account.to_commitment());
 
     Ok(())
 }

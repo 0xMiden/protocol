@@ -91,7 +91,7 @@ impl TransactionOutputs {
     // PUBLIC ACCESSORS
     // --------------------------------------------------------------------------------------------
 
-    /// Returns all transaction logs, including private transaction logs retained locally.
+    /// Returns all transaction logs.
     pub fn logs(&self) -> &TransactionLogs {
         &self.logs
     }

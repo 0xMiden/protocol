@@ -11,9 +11,12 @@ use miden_protocol::note::NoteAttachment;
 use miden_standards::note::{NetworkAccountTarget, NoteExecutionHint};
 
 pub mod costs;
+mod usdcx_note;
 pub mod xreserve_admin;
 pub mod xreserve_burn;
 pub mod xreserve_mint;
+
+pub use usdcx_note::UsdcxNote;
 
 /// The scheme-2 `NetworkAccountTarget` routing bind to the faucet network account (routing-only),
 /// shared by every faucet-targeted note this module produces. Requires a PUBLIC faucet id.

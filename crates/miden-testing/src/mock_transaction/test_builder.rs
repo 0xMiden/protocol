@@ -7,14 +7,14 @@ use alloc::vec::Vec;
 use anyhow::Context;
 use miden_processor::advice::AdviceInputs;
 use miden_processor::{Felt, Word};
-use miden_protocol::EMPTY_WORD;
-use miden_protocol::account::{Account, AccountCodeUpgrade};
+use miden_protocol::account::{Account, AccountCodeUpgrade, AccountStorageUpgrade};
 use miden_protocol::assembly::DefaultSourceManager;
 use miden_protocol::assembly::debuginfo::SourceManagerSync;
 use miden_protocol::note::Note;
 use miden_protocol::testing::account_id::ACCOUNT_ID_REGULAR_PUBLIC_ACCOUNT_UPDATABLE_CODE;
 use miden_protocol::testing::noop_auth_component::NoopAuthComponent;
 use miden_protocol::transaction::{RawOutputNote, TransactionScript};
+use miden_protocol::{EMPTY_WORD, MastForest};
 use miden_standards::testing::account_component::IncrNonceAuthComponent;
 use miden_standards::testing::mock_account::MockAccountExt;
 
@@ -40,6 +40,8 @@ pub(crate) struct TestTransactionBuilder {
     tx_script_args: Word,
     auth_args: Word,
     account_code_upgrade: Option<AccountCodeUpgrade>,
+    account_storage_upgrade: Option<AccountStorageUpgrade>,
+    registered_code: Vec<Arc<MastForest>>,
 }
 
 impl TestTransactionBuilder {
@@ -54,6 +56,8 @@ impl TestTransactionBuilder {
             tx_script_args: EMPTY_WORD,
             auth_args: EMPTY_WORD,
             account_code_upgrade: None,
+            account_storage_upgrade: None,
+            registered_code: Vec::new(),
         }
     }
 
@@ -138,6 +142,22 @@ impl TestTransactionBuilder {
         self
     }
 
+    /// Set the storage upgrade of the native account.
+    pub(crate) fn account_storage_upgrade(
+        mut self,
+        account_storage_upgrade: AccountStorageUpgrade,
+    ) -> Self {
+        self.account_storage_upgrade = Some(account_storage_upgrade);
+        self
+    }
+
+    /// Adds `mast_forest` to the code that the chain registers, e.g. the code of the procedures
+    /// that an account code upgrade adds.
+    pub(crate) fn registered_code(mut self, mast_forest: Arc<MastForest>) -> Self {
+        self.registered_code.push(mast_forest);
+        self
+    }
+
     /// Adds a single expected output note that the transaction produces.
     pub(crate) fn expected_output_note(mut self, output_note: RawOutputNote) -> Self {
         self.expected_output_notes.push(output_note);
@@ -177,6 +197,9 @@ impl TestTransactionBuilder {
         for input_note in self.input_notes.iter().cloned() {
             chain_builder.add_output_note(RawOutputNote::Full(input_note));
         }
+        for mast_forest in self.registered_code {
+            chain_builder.add_registered_code(mast_forest);
+        }
 
         let mut mock_chain = chain_builder.build()?;
         mock_chain.prove_next_block().context("failed to prove first block")?;
@@ -198,6 +221,9 @@ impl TestTransactionBuilder {
         }
         if let Some(account_code_upgrade) = self.account_code_upgrade {
             builder = builder.account_code_upgrade(account_code_upgrade);
+        }
+        if let Some(account_storage_upgrade) = self.account_storage_upgrade {
+            builder = builder.account_storage_upgrade(account_storage_upgrade);
         }
 
         builder.build()

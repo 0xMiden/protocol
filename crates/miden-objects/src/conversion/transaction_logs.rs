@@ -1,10 +1,4 @@
-use miden_protocol::transaction::{
-    LogTopic,
-    PublicTransactionLogs,
-    TransactionLog,
-    TransactionLogDetails,
-    TransactionLogs,
-};
+use miden_protocol::transaction::{LogTopic, TransactionLog, TransactionLogs};
 
 use crate::proto;
 
@@ -13,21 +7,6 @@ impl From<LogTopic> for proto::transaction::LogTopic {
         Self {
             suffix: Some(value.suffix().into()),
             prefix: Some(value.prefix().into()),
-        }
-    }
-}
-
-impl From<&PublicTransactionLogs> for proto::transaction::PublicTransactionLogs {
-    fn from(value: &PublicTransactionLogs) -> Self {
-        Self {
-            entries: value
-                .entries()
-                .iter()
-                .map(|(id, logs)| proto::transaction::PublicTransactionLogEntry {
-                    transaction_id: Some((*id).into()),
-                    logs: Some(logs.into()),
-                })
-                .collect(),
         }
     }
 }
@@ -47,16 +26,5 @@ impl From<&TransactionLogs> for proto::transaction::TransactionLogs {
         Self {
             logs: value.iter().map(Into::into).collect(),
         }
-    }
-}
-
-impl From<&TransactionLogDetails> for proto::transaction::TransactionLogDetails {
-    fn from(value: &TransactionLogDetails) -> Self {
-        use proto::transaction::transaction_log_details::Visibility;
-        let visibility = match value {
-            TransactionLogDetails::Private(commitment) => Visibility::Private(commitment.into()),
-            TransactionLogDetails::Public(logs) => Visibility::Public(logs.into()),
-        };
-        Self { visibility: Some(visibility) }
     }
 }

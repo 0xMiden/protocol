@@ -1,26 +1,20 @@
-use alloc::string::ToString;
+use alloc::collections::BTreeSet;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
-use miden_core::mast::{MastForest, UntrustedMastForest};
+use miden_core::advice::AdviceMap;
+use miden_core::mast::{MastForest, MastForestMergeSource, SparseMastForest};
 use miden_core::prettier::PrettyPrint;
 use miden_mast_package::debug_info::PackageDebugInfo;
 use miden_processor::LoadedMastForest;
 
-use super::{
-    AccountError,
-    ByteReader,
-    ByteWriter,
-    Deserializable,
-    DeserializationError,
-    Felt,
-    Hasher,
-    Serializable,
-};
+use super::{AccountError, Felt, Hasher};
 use crate::Word;
 use crate::account::{AccountCodeInterface, AccountComponent, AccountId};
+use crate::errors::AccountCodeUpgradeError;
 use crate::package::{loaded_mast_forest, package_debug_info};
+use crate::utils::create_external_node_forest;
 
 pub mod procedure;
 use procedure::{AccountProcedureRoot, PrintableProcedure};
@@ -131,6 +125,37 @@ impl AccountCode {
             mast,
             package_debug_info: None,
         })
+    }
+
+    /// Returns a new minimal [`AccountCode`] that references each procedure through an external
+    /// node instead of carrying its MAST.
+    ///
+    /// To execute the minimal code, the MAST of its procedures must be available elsewhere, e.g.
+    /// in the code registry. The minimal code has no debug information.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if:
+    /// - The MAST forest of the procedure roots cannot be built, e.g. because a root is duplicated.
+    /// - [`AccountCode::from_parts`] fails on the procedure roots.
+    pub fn from_procedure_roots(
+        procedures: Vec<AccountProcedureRoot>,
+    ) -> Result<Self, AccountError> {
+        let mast =
+            create_external_node_forest(procedures.iter().map(AccountProcedureRoot::as_word))
+                .map_err(AccountError::AccountCodeMastForest)?;
+
+        Self::from_parts(Arc::new(mast), procedures)
+    }
+
+    /// Returns a copy of this code that references each procedure through an external node
+    /// instead of carrying its MAST.
+    ///
+    /// The commitment does not change, because it binds only the procedure roots. See
+    /// [`AccountCode::from_procedure_roots`] for the properties of minimal code.
+    pub fn to_minimal(&self) -> Self {
+        Self::from_procedure_roots(self.procedures.clone())
+            .expect("the procedures of valid account code should be valid for its minimal code")
     }
 
     /// Creates a new [`AccountCode`] from the provided components' packages.
@@ -247,6 +272,115 @@ impl AccountCode {
         procedures_as_elements(self.procedures())
     }
 
+    /// Returns the code that results from applying `upgrade` to this code.
+    ///
+    /// The upgraded code consists of the procedures of this code that `upgrade` does not remove and
+    /// the procedures it adds, with the new authentication procedure of `upgrade`, if any, at index
+    /// 0.
+    ///
+    /// `upgrade` carries only procedure roots, so the [`MastForest`] of the upgraded code contains
+    /// the code of an upgraded procedure only if this code or one of `procedure_forests` contains
+    /// it, taken from this code if possible. The other upgraded procedures are external nodes,
+    /// whose code must be available elsewhere to execute them, e.g. in the code registry.
+    ///
+    /// The code of an upgraded procedure is taken from the first forest that contains it as a
+    /// non-external node, as complete as that forest has it: procedures that the forest links
+    /// dynamically remain external nodes. The upgraded code of a private account is therefore only
+    /// as complete as the forests that provide its code.
+    ///
+    /// The advice map of the upgraded code combines the advice maps of the forests that provide its
+    /// code, where the entries of `procedure_forests` override the ones of this code.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if:
+    /// - a removed procedure is not a procedure of this code that follows the authentication
+    ///   procedure.
+    /// - an added procedure is already a procedure of this code that follows the authentication
+    ///   procedure.
+    /// - the code of the upgraded procedures cannot be extracted.
+    /// - the upgraded procedures are not valid account code, e.g. because their number is not
+    ///   within the bounds or the authentication procedure appears a second time.
+    pub fn apply_upgrade(
+        &self,
+        upgrade: &AccountCodeUpgrade,
+        procedure_forests: &[Arc<MastForest>],
+    ) -> Result<AccountCode, AccountCodeUpgradeError> {
+        let (auth_procedure, procedures) = self
+            .procedures
+            .split_first()
+            .expect("account code should contain at least two procedures");
+        let mut procedures: BTreeSet<AccountProcedureRoot> = procedures.iter().copied().collect();
+
+        for removed_procedure in upgrade.removed_procedures() {
+            if !procedures.remove(removed_procedure) {
+                return Err(AccountCodeUpgradeError::RemovedProcedureNotInCode(*removed_procedure));
+            }
+        }
+
+        // The removed and added procedures are disjoint, so an added procedure is only present if
+        // it is a procedure of this code.
+        for added_procedure in upgrade.added_procedures() {
+            if !procedures.insert(*added_procedure) {
+                return Err(AccountCodeUpgradeError::AddedProcedureAlreadyInCode(*added_procedure));
+            }
+        }
+
+        let auth_procedure = upgrade.new_auth_procedure().unwrap_or(*auth_procedure);
+        let procedures: Vec<AccountProcedureRoot> =
+            core::iter::once(auth_procedure).chain(procedures).collect();
+
+        // Extract the code of each upgraded procedure from the first forest that contains it, which
+        // drops the code of the removed procedures. The procedures without code become external.
+        let source_forests: Vec<&MastForest> = core::iter::once(self.mast.as_ref())
+            .chain(procedure_forests.iter().map(Arc::as_ref))
+            .collect();
+        let mut node_ids = vec![Vec::new(); source_forests.len()];
+        let mut external_procedures = Vec::new();
+        for procedure in &procedures {
+            let source_node = source_forests.iter().enumerate().find_map(|(forest_idx, forest)| {
+                forest
+                    .find_procedure_root(procedure.as_word())
+                    .filter(|node_id| !forest[*node_id].is_external())
+                    .map(|node_id| (forest_idx, node_id))
+            });
+            match source_node {
+                Some((forest_idx, node_id)) => node_ids[forest_idx].push(node_id),
+                None => external_procedures.push(procedure.as_word()),
+            }
+        }
+
+        // The advice map of a later forest overrides the entries of an earlier one, so that the
+        // entries of `procedure_forests` override the ones of this code.
+        let mut sparse_forests = Vec::new();
+        let mut advice_map = AdviceMap::default();
+        for (source_forest, node_ids) in source_forests.iter().zip(&node_ids) {
+            if node_ids.is_empty() {
+                continue;
+            }
+            sparse_forests.push(
+                SparseMastForest::from_procedure_roots(source_forest, node_ids)
+                    .map_err(AccountCodeUpgradeError::MastForest)?,
+            );
+            advice_map.extend(source_forest.advice_map().clone());
+        }
+        let external_forest = create_external_node_forest(external_procedures)
+            .map_err(AccountCodeUpgradeError::MastForest)?;
+        // The sparse forests are merged directly, without converting each of them to a dense one
+        // first. The external procedures remain procedure roots of the merged forest.
+        let (mast, _) = MastForest::merge(
+            sparse_forests
+                .iter()
+                .map(MastForestMergeSource::from)
+                .chain(core::iter::once(MastForestMergeSource::from(&external_forest))),
+        )
+        .map_err(AccountCodeUpgradeError::MastForest)?;
+        let mast = mast.with_advice_map(advice_map);
+
+        Self::from_parts(Arc::new(mast), procedures)
+            .map_err(AccountCodeUpgradeError::InvalidUpgradedCode)
+    }
+
     /// Returns the public interface of this account code: the given account ID and the set of
     /// procedure roots exposed by this code.
     pub fn interface(&self, account_id: AccountId) -> AccountCodeInterface {
@@ -291,7 +425,6 @@ impl AccountCode {
 
 impl PartialEq for AccountCode {
     fn eq(&self, other: &Self) -> bool {
-        // TODO: consider checking equality based only on the set of procedures
         self.mast == other.mast && self.procedures == other.procedures
     }
 }
@@ -309,53 +442,6 @@ impl PartialOrd for AccountCode {
 }
 
 impl Eq for AccountCode {}
-
-// SERIALIZATION
-// ================================================================================================
-
-impl Serializable for AccountCode {
-    fn write_into<W: ByteWriter>(&self, target: &mut W) {
-        self.mast.write_hashless(target);
-        // since the number of procedures is guaranteed to be between 2 and 256, we can store the
-        // number as a single byte - but we do have to subtract 1 to store 256 as 255.
-        target.write_u8((self.procedures.len() - 1) as u8);
-        target.write_many(self.procedures());
-    }
-
-    fn get_size_hint(&self) -> usize {
-        // TODO: Replace with proper calculation.
-        let mut mast_forest_target = Vec::new();
-        self.mast.write_hashless(&mut mast_forest_target);
-
-        // Size of the serialized procedures length.
-        let u8_size = 0u8.get_size_hint();
-        let mut size = u8_size + mast_forest_target.len();
-
-        for procedure in self.procedures() {
-            size += procedure.get_size_hint();
-        }
-
-        size
-    }
-}
-
-impl Deserializable for AccountCode {
-    fn read_from<R: ByteReader>(source: &mut R) -> Result<Self, DeserializationError> {
-        // The bytes may be untrusted, so node hashes are rebuilt from the forest's structure.
-        let mast = UntrustedMastForest::read_from_reader(source)?
-            .validate()
-            .map_err(|err| DeserializationError::InvalidValue(err.to_string()))?;
-        let mast = Arc::new(mast);
-        let num_procedures = (source.read_u8()? as usize) + 1;
-
-        let procedures = source
-            .read_many_iter(num_procedures)?
-            .collect::<Result<Vec<AccountProcedureRoot>, _>>()?;
-
-        Self::from_parts(mast, procedures)
-            .map_err(|err| DeserializationError::InvalidValue(err.to_string()))
-    }
-}
 
 // PRETTY PRINT
 // ================================================================================================
@@ -510,13 +596,11 @@ fn procedures_as_elements(procedures: &[AccountProcedureRoot]) -> Vec<Felt> {
 
 #[cfg(test)]
 mod tests {
-    use alloc::vec::Vec;
-
     use anyhow::Context;
     use assert_matches::assert_matches;
     use rstest::rstest;
 
-    use super::{AccountCode, ByteWriter, Deserializable, DeserializationError, Serializable};
+    use super::AccountCode;
     use crate::Word;
     use crate::account::code::build_procedure_commitment;
     use crate::account::component::AccountComponentMetadata;
@@ -526,14 +610,28 @@ mod tests {
     use crate::testing::assembler::assemble_test_package;
     use crate::testing::noop_auth_component::NoopAuthComponent;
 
+    /// Minimal code keeps the procedures and the commitment, but carries no MAST of its own.
     #[test]
-    fn test_serde_account_code() -> anyhow::Result<()> {
+    fn minimal_account_code_references_procedures_only() -> anyhow::Result<()> {
         let code = AccountCode::mock();
-        let serialized = code.to_bytes();
-        let deserialized = AccountCode::read_from_bytes(&serialized)?;
-        assert_eq!(deserialized, code);
+        let minimal_code = code.to_minimal();
+
+        assert_eq!(minimal_code.procedures(), code.procedures());
+        assert_eq!(minimal_code.commitment(), code.commitment());
+        assert!(code.mast().local_procedure_digests().next().is_some());
+        assert!(minimal_code.mast().local_procedure_digests().next().is_none());
+        assert_eq!(AccountCode::from_procedure_roots(code.procedures().to_vec())?, minimal_code);
 
         Ok(())
+    }
+
+    #[test]
+    fn minimal_account_code_rejects_duplicate_procedure_roots() {
+        let procedure = AccountProcedureRoot::from_raw(Word::from([1, 0, 0, 0u32]));
+
+        let err = AccountCode::from_procedure_roots(vec![procedure, procedure]).unwrap_err();
+
+        assert_matches!(err, AccountError::AccountCodeMastForest(_));
     }
 
     #[test]
@@ -698,26 +796,6 @@ mod tests {
         assert_matches!(
             err,
             AccountError::AccountCodeProcedureNotInMastForest(root) if root == non_existent_root
-        );
-    }
-
-    #[test]
-    fn test_account_code_deserialization_rejects_duplicate_roots() {
-        let code = AccountCode::mock();
-        let procedures = code.procedures();
-
-        let mut bytes = Vec::new();
-        code.mast().write_hashless(&mut bytes);
-        bytes.write_u8(3 - 1); // num_procedures is serialized as count - 1
-        procedures[0].write_into(&mut bytes);
-        procedures[1].write_into(&mut bytes);
-        procedures[1].write_into(&mut bytes);
-
-        let err = AccountCode::read_from_bytes(&bytes).unwrap_err();
-
-        assert_matches!(
-            err,
-            DeserializationError::InvalidValue(msg) if msg.contains("duplicate procedure with root")
         );
     }
 

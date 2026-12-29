@@ -1,6 +1,6 @@
 ---
 name: cheap-masm-equivalents
-description: Use when writing or reviewing MASM hot paths or loops — prefer the cheaper equivalent: loop counters and pointers on the operand stack instead of procedure locals, `neq.0` over `gt.0` for non-zero checks, `cdrop` over an `if/else` selecting between two values, `dup.N` over `loc_load` for a value still on the stack, `eqw` over element-wise word comparison, `u32gt`/`u32lt` over generic `gt`/`lt` on known-u32 operands.
+description: Use when writing or reviewing MASM hot paths or loops — prefer the cheaper equivalent: loop counters and pointers on the operand stack instead of procedure locals, `neq.0` over `gt.0` for non-zero checks, `cdrop` over an `if/else` selecting between two values, `dup.N` over `loc_load` for a value still on the stack, `movup.N`/`swap` over `dup.N` plus a later `drop` for the last use of a value, `eqw` over element-wise word comparison, `u32gt`/`u32lt` over generic `gt`/`lt` on known-u32 operands.
 ---
 
 # Prefer Cheap MASM Equivalents
@@ -13,6 +13,7 @@ Several MASM idioms have a cheap and an expensive form. Use the cheap one when b
 - Non-zero check: `neq.0` (3 cycles) over `gt.0` (16 cycles).
 - Selecting between two values on a flag: `cdrop` over an `if.true ... else ... end` branch with the same effect.
 - Re-fetch a recently-pushed value: `dup.N` over `loc_load.N` when the value is still on the stack.
+- Last use of a value: move it with `movup.N` or `swap` instead of duplicating it with `dup.N` and dropping the original later.
 - Whole-word equality: `eqw` over element-wise comparisons.
 - u32-known operands: `u32gt`/`u32lt` over generic `gt`/`lt`.
 
@@ -46,6 +47,20 @@ if.true
 else
     drop      # drop b, keep a
 end
+```
+
+```masm
+# Good: last use of ptr, so move it
+# => [value, ptr]
+swap mem_load
+# => [loaded_value, value]
+
+# Bad: the copy leaves a stale ptr that must be dropped later
+# => [value, ptr]
+dup.1 mem_load
+# => [loaded_value, value, ptr]
+movup.2 drop
+# => [loaded_value, value]
 ```
 
 ## Loop Variables Belong on the Stack

@@ -38,7 +38,7 @@ use miden_tx::auth::{BasicAuthenticator, SigningInputs, TransactionAuthenticator
 use rstest::rstest;
 
 use super::super::multisig::{MultisigAuthArgsExt, setup_keys_and_authenticators_with_scheme};
-use super::{VERIFICATION_BASE_FEE, assert_single_fee_note, sponsorship};
+use super::{VERIFICATION_BASE_FEE, assert_fee_paid_log, assert_single_fee_note, sponsorship};
 use crate::consume_note;
 
 // HELPER FUNCTIONS
@@ -171,7 +171,7 @@ async fn execute_signed_multisig_tx(
 // ================================================================================================
 
 /// The multisig auth procedure pays the transaction fee after verifying the signatures by
-/// creating a TX_FEE note funded with the native fee asset.
+/// creating a TX_FEE note funded with the native fee asset, and emits the paid amount as a log.
 #[rstest]
 #[case::falcon(AuthScheme::Falcon512Eidos)]
 #[case::ecdsa(AuthScheme::EcdsaK256Keccak)]
@@ -185,7 +185,8 @@ async fn multisig_pays_fee_note(#[case] auth_scheme: AuthScheme) -> anyhow::Resu
     )
     .await?;
 
-    assert_single_fee_note(&executed_transaction)?;
+    let paid_fee_asset = assert_single_fee_note(&executed_transaction)?;
+    assert_fee_paid_log(&executed_transaction, paid_fee_asset.amount())?;
 
     Ok(())
 }
@@ -297,6 +298,7 @@ async fn multisig_fee_note_is_stable_across_reference_blocks(
     assert_eq!(original_tx.output_notes().commitment(), later_tx.output_notes().commitment());
     if base_fee == 0 {
         assert_eq!(later_tx.output_notes().num_notes(), 0);
+        assert_fee_paid_log(&later_tx, AssetAmount::ZERO)?;
     } else {
         assert_eq!(assert_single_fee_note(&original_tx)?, assert_single_fee_note(&later_tx)?);
         let expected_serial =
@@ -524,6 +526,9 @@ async fn multisig_max_fee_covers_sponsored_fees(
         .unwrap_fungible()
         .amount();
     assert_eq!(sponsored_fee.as_u64(), sponsorship::FEE_AMOUNT);
+
+    // the fee log carries the fee and the sponsorship together
+    assert_fee_paid_log(&executed, AssetAmount::new(paid_fee.as_u64() + sponsored_fee.as_u64())?)?;
 
     // a cap one unit short of the fee and the sponsorship together still covers the transaction
     // fee alone, yet the transaction is rejected

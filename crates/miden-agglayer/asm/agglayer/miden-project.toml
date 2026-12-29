@@ -1,6 +1,6 @@
 [package]
 name    = "miden-agglayer"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 
 [lib]
 namespace = "agglayer"
@@ -8,5 +8,5 @@ path      = "mod.masm"
 
 [dependencies]
 miden-core      = { linkage = "dynamic", version = "1.0.0-rc.2" }
-miden-protocol  = { linkage = "dynamic", version = "1.0.0-rc.1" }
-miden-standards = { linkage = "dynamic", version = "1.0.0-rc.1" }
+miden-protocol  = { linkage = "dynamic", version = "1.0.0-rc.2" }
+miden-standards = { linkage = "dynamic", version = "1.0.0-rc.2" }

@@ -29,18 +29,21 @@ use crate::account::component::{SchemaTypeError, StorageValueName, StorageValueN
 use crate::account::delta::AssetDeltaOperation;
 use crate::account::{
     AccountCode,
+    AccountCodeUpgrade,
     AccountHeader,
     AccountIdPrefix,
     AccountProcedureRoot,
     AccountStorage,
+    AccountStoragePatch,
     AccountVaultDelta,
+    AccountVaultPatch,
     StorageMapKey,
     StorageSlotId,
     StorageSlotName,
 };
 use crate::address::AddressType;
 use crate::asset::AssetClass;
-use crate::batch::BatchId;
+use crate::batch::{BatchId, BatchOutputs, ProposedBatch};
 use crate::block::code_tree::CodeTreeRoot;
 use crate::block::{BlockNumber, ValidatorConfig};
 use crate::code::ProcedureRoot;
@@ -59,14 +62,12 @@ use crate::transaction::{TransactionCodePatchCommitment, TransactionId, Transact
 use crate::utils::serde::DeserializationError;
 use crate::vm::EventId;
 use crate::{
-    ACCOUNT_UPDATE_MAX_SIZE,
     Felt,
     MAX_ACCOUNTS_PER_BATCH,
     MAX_INPUT_NOTES_PER_BATCH,
     MAX_INPUT_NOTES_PER_TX,
     MAX_NOTE_STORAGE_ITEMS,
     MAX_OUTPUT_NOTES_PER_TX,
-    NOTE_MAX_SIZE,
 };
 
 mod masm_error;
@@ -82,6 +83,12 @@ pub mod tx_kernel {
 #[cfg(any(feature = "testing", test))]
 pub mod protocol {
     include!(concat!(env!("OUT_DIR"), "/protocol_errors.rs"));
+}
+
+/// The errors from the MASM code of the batch kernel.
+#[cfg(any(feature = "testing", test))]
+pub mod batch_kernel {
+    include!(concat!(env!("OUT_DIR"), "/batch_kernel_errors.rs"));
 }
 
 // ACCOUNT COMPONENT TEMPLATE ERROR
@@ -138,6 +145,8 @@ pub enum AccountError {
         "account code procedures following the authentication procedure are not sorted in ascending order"
     )]
     AccountCodeProceduresUnsorted,
+    #[error("failed to build account code mast forest from procedure roots")]
+    AccountCodeMastForest(#[source] MastForestError),
     #[error("failed to assemble account component:\n{}", PrintDiagnostic::new(.0))]
     AccountComponentAssemblyError(Report),
     #[error("failed to merge components into one account code mast forest")]
@@ -176,10 +185,14 @@ pub enum AccountError {
         "an account with a seed cannot be converted into a delta since it represents an unregistered account"
     )]
     DeltaFromAccountWithSeed,
+    #[error("failed to convert the account into a delta")]
+    DeltaFromAccount(#[source] AccountPatchError),
     #[error(
         "an account with a seed cannot be converted into a patch since it represents an unregistered account"
     )]
     PatchFromAccountWithSeed,
+    #[error("failed to convert the account into a patch")]
+    PatchFromAccount(#[source] AccountPatchError),
     #[error("seed converts to an invalid account ID")]
     SeedConvertsToInvalidAccountId(#[source] AccountIdError),
     #[error("storage map root {0} not found in the account storage")]
@@ -259,13 +272,6 @@ pub(crate) enum AccountUpdateDetailsValidationError {
     },
 }
 
-/// Error returned when serialized account update details exceed the size limit.
-#[derive(Debug)]
-pub(crate) struct AccountUpdateSizeValidationError {
-    pub(crate) account_id: AccountId,
-    pub(crate) update_size: usize,
-}
-
 /// Error returned when a new public account cannot be reconstructed from its update details.
 #[derive(Debug)]
 pub(crate) enum NewPublicAccountValidationError {
@@ -337,6 +343,49 @@ pub enum AccountCodeInterfaceError {
         AccountCode::MAX_NUM_PROCEDURES
     )]
     TooManyProcedures { actual: usize },
+}
+
+// ACCOUNT CODE UPGRADE ERROR
+// ================================================================================================
+
+#[derive(Debug, Error)]
+pub enum AccountCodeUpgradeError {
+    #[error(
+        "account code upgrade removes {0} procedures but it may remove at most {max}",
+        max = AccountCodeUpgrade::MAX_NUM_PROCEDURE_ROOTS
+    )]
+    TooManyRemovedProcedures(usize),
+    #[error(
+        "account code upgrade adds {0} procedures but it may add at most {max}",
+        max = AccountCodeUpgrade::MAX_NUM_PROCEDURE_ROOTS
+    )]
+    TooManyAddedProcedures(usize),
+    #[error("procedure {0} is both removed and added by the account code upgrade")]
+    ProcedureRemovedAndAdded(AccountProcedureRoot),
+    #[error(
+        "new auth procedure {0} is also added as a regular procedure by the account code upgrade"
+    )]
+    NewAuthProcedureAdded(AccountProcedureRoot),
+    #[error("new auth procedure of the account code upgrade is the empty word")]
+    EmptyNewAuthProcedure,
+    #[error("procedure {0} removed by the account code upgrade is not part of the account code")]
+    RemovedProcedureNotInCode(AccountProcedureRoot),
+    #[error("procedure {0} added by the account code upgrade is already part of the account code")]
+    AddedProcedureAlreadyInCode(AccountProcedureRoot),
+    #[error("failed to build the code of the procedures of the upgraded account code")]
+    MastForest(#[source] MastForestError),
+    #[error("account code upgrade results in invalid account code")]
+    InvalidUpgradedCode(#[source] AccountError),
+    #[error("encoded account code upgrade is shorter than its header")]
+    EncodedHeaderMissing,
+    #[error("padding of the encoded account code upgrade header must be zero")]
+    EncodedHeaderPaddingNotZero,
+    #[error("encoded account code upgrade must consist of whole words")]
+    EncodingNotWordAligned,
+    #[error("number of roots of the encoded account code upgrade does not match its header")]
+    EncodedRootCountMismatch,
+    #[error("procedure roots of the encoded account code upgrade must be sorted and unique")]
+    EncodedRootsNotSorted,
 }
 
 // ACCOUNT COMPONENT NAME ERROR
@@ -520,6 +569,15 @@ pub enum AccountPatchError {
     #[error("number of storage slot patches is {0} but max possible number is {max}", max = AccountStorage::MAX_NUM_STORAGE_SLOTS)]
     TooManyStorageSlotPatches(usize),
 
+    #[error("number of storage updates is {0} but max possible number is {max}", max = AccountStoragePatch::MAX_NUM_UPDATES)]
+    TooManyStorageUpdates(usize),
+
+    #[error("number of vault updates is {0} but max possible number is {max}", max = AccountVaultPatch::MAX_NUM_UPDATES)]
+    TooManyVaultUpdates(usize),
+
+    #[error("vault patch contains an invalid asset")]
+    InvalidVaultAsset(#[source] AssetError),
+
     #[error("failed to merge storage patch for slot {0}: cannot create a slot twice")]
     StoragePatchMergeDoubleCreate(StorageSlotName),
 
@@ -575,13 +633,6 @@ pub enum StorageMapError {
 
 #[derive(Debug, Error)]
 pub enum BatchAccountUpdateError {
-    #[error(
-        "account update of size {update_size} for account {account_id} exceeds maximum update size of {ACCOUNT_UPDATE_MAX_SIZE}"
-    )]
-    AccountUpdateSizeLimitExceeded {
-        account_id: AccountId,
-        update_size: usize,
-    },
     #[error("private account {0} should not have account details")]
     PrivateAccountWithDetails(AccountId),
     #[error("account {0} with public state is missing its account details")]
@@ -650,8 +701,8 @@ pub enum BlockAccountUpdateError {
 
 #[derive(Debug, Error)]
 pub enum BlockBodyError {
-    /// Public log contents or aggregate limits are invalid.
-    #[error("invalid public transaction logs")]
+    /// Transaction logs do not match the block's transaction headers.
+    #[error("invalid transaction logs")]
     TransactionLogs(#[from] TransactionLogError),
     #[error("block has {0} account updates but at most {MAX_ACCOUNTS_PER_BLOCK} are allowed")]
     TooManyAccountUpdates(usize),
@@ -897,8 +948,6 @@ pub enum NoteError {
     NetworkExecutionRequiresPublicNote(NoteType),
     #[error("failed to assemble note script:\n{}", PrintDiagnostic::new(.0))]
     NoteScriptAssemblyError(Report),
-    #[error("failed to deserialize note script")]
-    NoteScriptDeserializationError(#[source] DeserializationError),
     #[error("note contains {0} assets which exceeds the maximum of {max}", max = NoteAssets::MAX_NUM_ASSETS)]
     TooManyAssets(usize),
     #[error("note contains {0} storage items which exceeds the maximum of {max}", max = MAX_NOTE_STORAGE_ITEMS)]
@@ -1115,10 +1164,6 @@ pub enum OutputNoteError {
     NoteIsPrivate(NoteId),
     #[error("note with id {0} is public but expected a private note")]
     NoteIsPublic(NoteId),
-    #[error(
-        "public note with id {note_id} has size {note_size} bytes which exceeds maximum note size of {NOTE_MAX_SIZE}"
-    )]
-    NoteSizeLimitExceeded { note_id: NoteId, note_size: usize },
 }
 
 // TRANSACTION SUMMARY ERROR
@@ -1165,8 +1210,6 @@ pub enum TransactionTraceParsingError {
 
 #[derive(Debug, Error)]
 pub enum ProvenTransactionError {
-    #[error("transaction log visibility does not match the native account")]
-    LogVisibilityMismatch(#[source] TransactionLogError),
     #[error(
         "proven transaction's final account commitment {tx_final_commitment} and account details commitment {details_commitment} must match"
     )]
@@ -1195,13 +1238,6 @@ pub enum ProvenTransactionError {
     ExistingPublicStateAccountRequiresDeltaDetails(AccountId),
     #[error("failed to construct output notes for proven transaction")]
     OutputNotesError(#[source] TransactionOutputError),
-    #[error(
-        "account update of size {update_size} for account {account_id} exceeds maximum update size of {ACCOUNT_UPDATE_MAX_SIZE}"
-    )]
-    AccountUpdateSizeLimitExceeded {
-        account_id: AccountId,
-        update_size: usize,
-    },
     #[error("proven transaction neither changed the account state, nor consumed any notes")]
     EmptyTransaction,
     #[error(
@@ -1246,24 +1282,6 @@ impl From<AccountUpdateDetailsValidationError> for ProvenTransactionError {
                 tx_account_id: account_id,
                 details_account_id: patch_account_id,
             },
-        }
-    }
-}
-
-impl From<AccountUpdateSizeValidationError> for ProvenTransactionError {
-    fn from(error: AccountUpdateSizeValidationError) -> Self {
-        Self::AccountUpdateSizeLimitExceeded {
-            account_id: error.account_id,
-            update_size: error.update_size,
-        }
-    }
-}
-
-impl From<AccountUpdateSizeValidationError> for BatchAccountUpdateError {
-    fn from(error: AccountUpdateSizeValidationError) -> Self {
-        Self::AccountUpdateSizeLimitExceeded {
-            account_id: error.account_id,
-            update_size: error.update_size,
         }
     }
 }
@@ -1358,8 +1376,8 @@ impl From<NewPublicAccountValidationError> for BlockAccountUpdateError {
 
 #[derive(Debug, Error)]
 pub enum ProposedBatchError {
-    /// Public log contents or aggregate limits are invalid.
-    #[error("invalid public transaction logs")]
+    /// Transaction logs exceed the aggregate content word limit.
+    #[error("invalid transaction logs")]
     TransactionLogs(#[from] TransactionLogError),
     #[error("failed to merge the code patches of the transactions")]
     CodePatchMerge(#[source] CodePatchError),
@@ -1383,6 +1401,12 @@ pub enum ProposedBatchError {
         "transaction batch has {0} account updates but at most {MAX_ACCOUNTS_PER_BATCH} are allowed"
     )]
     TooManyAccountUpdates(usize),
+
+    #[error(
+        "transaction batch has {0} transactions but at most {max} are allowed",
+        max = ProposedBatch::MAX_TRANSACTIONS
+    )]
+    TooManyTransactions(usize),
 
     #[error(
         "transaction {transaction_id} expires at block number {transaction_expiration_num} which is not greater than the number of the batch's reference block {reference_block_num}"
@@ -1484,7 +1508,7 @@ pub enum ProposedBatchError {
 
 #[derive(Debug, Error)]
 pub enum ProvenBatchError {
-    #[error("invalid public transaction logs")]
+    #[error("invalid transaction logs")]
     TransactionLogs(#[from] TransactionLogError),
     #[error("transaction batch must contain at least one transaction")]
     EmptyTransactionBatch,
@@ -1556,6 +1580,13 @@ pub enum ProvenBatchError {
     BatchProofContainsPrecompiles,
     #[error("batch kernel produced an invalid output stack")]
     BatchKernelOutputInvalid(#[source] BatchOutputError),
+    #[error(
+        "batch kernel outputs do not match the outputs expected for the proposed batch (expected {expected:?}, actual {actual:?})"
+    )]
+    BatchKernelOutputMismatch {
+        expected: Box<BatchOutputs>,
+        actual: Box<BatchOutputs>,
+    },
 }
 
 // BATCH OUTPUT ERROR
@@ -1585,7 +1616,7 @@ pub enum BlockOutputError {
 
 #[derive(Debug, Error)]
 pub enum ProposedBlockError {
-    #[error("invalid public transaction logs")]
+    #[error("invalid transaction logs")]
     TransactionLogs(#[from] TransactionLogError),
     #[error("block must contain at least one transaction batch")]
     EmptyBlock,

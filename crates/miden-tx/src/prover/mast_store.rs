@@ -11,6 +11,7 @@ use miden_protocol::utils::sync::RwLock;
 use miden_protocol::vm::Package;
 use miden_protocol::{CoreLibrary, ProtocolLib, Word};
 use miden_standards::StandardsLib;
+use miden_usdcx::UsdcxLibrary;
 
 // TRANSACTION MAST STORE
 // ================================================================================================
@@ -22,6 +23,12 @@ use miden_standards::StandardsLib;
 /// a procedure which it doesn't have the code for. Thus, to execute a program which makes
 /// references to external procedures, the store must be loaded with [MastForest]s containing these
 /// procedures.
+///
+/// The store keeps the debug info of its packages, so a data store should resolve code from it
+/// before the code registry (see
+/// [`DataStore::get_mast_forest`](crate::DataStore::get_mast_forest)). Users can load their own
+/// packages with [`Self::insert_package`], including packages that are already registered, so that
+/// their code also executes with debug info.
 pub struct TransactionMastStore {
     mast_forests: RwLock<BTreeMap<Word, LoadedMastForest>>,
 }
@@ -34,6 +41,8 @@ impl TransactionMastStore {
     /// - Miden core library [`CoreLibrary`].
     /// - Miden protocol library [`ProtocolLib`].
     /// - Miden standards library [`StandardsLib`].
+    /// - AggLayer package [`agglayer_package`].
+    /// - USDCx library [`UsdcxLibrary`].
     /// - Transaction kernel [`TransactionKernel::package`].
     pub fn new() -> Self {
         let mast_forests = RwLock::new(BTreeMap::new());
@@ -56,6 +65,9 @@ impl TransactionMastStore {
 
         // load agglayer lib MAST forest
         store.insert_package(&agglayer_package());
+
+        // load usdcx lib MAST forest
+        store.insert_package(UsdcxLibrary::default().as_ref());
 
         store
     }

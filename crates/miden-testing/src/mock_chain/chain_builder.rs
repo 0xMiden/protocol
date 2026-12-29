@@ -32,7 +32,6 @@ use miden_protocol::account::{
 use miden_protocol::assembly::mast::MastForestError;
 use miden_protocol::asset::{Asset, AssetAmount, AssetId, FungibleAsset, TokenSymbol};
 use miden_protocol::block::account_tree::AccountTree;
-use miden_protocol::block::code_tree::CodeTree;
 use miden_protocol::block::nullifier_tree::NullifierTree;
 use miden_protocol::block::{
     BlockAccountUpdate,
@@ -132,6 +131,7 @@ pub struct MockChainBuilder {
     notes: Vec<RawOutputNote>,
     rng: EidosRandomCoin,
     validator_signing_keys: Option<Vec<SigningKey>>,
+    registered_code: Vec<Arc<MastForest>>,
     // Fee parameters.
     fee_faucet_id: AccountId,
     verification_base_fee: u32,
@@ -159,6 +159,7 @@ impl MockChainBuilder {
             notes: Vec::new(),
             rng: EidosRandomCoin::new(Default::default()),
             validator_signing_keys: None,
+            registered_code: Vec::new(),
             fee_faucet_id,
             verification_base_fee: 0,
         }
@@ -217,6 +218,20 @@ impl MockChainBuilder {
 
     /// Consumes the builder, creates the genesis block of the chain and returns the [`MockChain`].
     pub fn build(self) -> anyhow::Result<MockChain> {
+        let public_account_forests = self
+            .accounts
+            .values()
+            .filter(|account| account.id().is_public())
+            .map(|account| account.code().mast());
+        let public_note_forests = self.notes.iter().filter_map(|note| match note {
+            RawOutputNote::Full(note) if note.metadata().is_public() => Some(note.script().mast()),
+            _ => None,
+        });
+        let code_registry = genesis_code_registry(
+            public_account_forests.chain(public_note_forests).chain(self.registered_code),
+        )?;
+        let code_tree = code_registry.to_code_tree();
+
         // Create the genesis block, consisting of the provided accounts and notes.
         let block_account_updates: Vec<BlockAccountUpdate> = self
             .accounts
@@ -227,14 +242,16 @@ impl MockChainBuilder {
                 let update_details = if account_id.is_private() {
                     AccountUpdateDetails::Private
                 } else {
-                    let account_patch = AccountPatch::try_from(account)
-                        .expect("chain builder should only store existing accounts without seeds");
+                    let account_patch = AccountPatch::try_from(account).with_context(|| {
+                        format!("failed to convert genesis account {account_id} into a patch")
+                    })?;
                     AccountUpdateDetails::Public(account_patch)
                 };
 
                 BlockAccountUpdate::new(account_id, account_commitment, update_details)
+                    .context("failed to create genesis account update")
             })
-            .collect::<Result<_, _>>()?;
+            .collect::<anyhow::Result<_>>()?;
 
         let account_tree = AccountTree::with_entries(
             block_account_updates
@@ -271,9 +288,6 @@ impl MockChainBuilder {
         let chain_commitment = Blockchain::new().commitment();
         let account_root = account_tree.root();
         let nullifier_root = NullifierTree::<Smt>::default().root();
-        let code_registry = default_code_registry()?;
-        let code_tree = CodeTree::with_entries(code_registry.procedure_roots())
-            .context("failed to create genesis code tree")?;
         let note_root = note_tree.root();
         let tx_commitment = body.compute_transactions_commitment();
         let timestamp = MockChain::TIMESTAMP_START_SECS;
@@ -791,6 +805,15 @@ impl MockChainBuilder {
         Ok(())
     }
 
+    // CODE ADD METHODS
+    // ----------------------------------------------------------------------------------------
+
+    /// Adds `mast_forest` to the code that the initial chain state registers, in addition to the
+    /// default libraries.
+    pub fn add_registered_code(&mut self, mast_forest: Arc<MastForest>) {
+        self.registered_code.push(mast_forest);
+    }
+
     // NOTE ADD METHODS
     // ----------------------------------------------------------------------------------------
 
@@ -990,8 +1013,8 @@ impl Default for MockChainBuilder {
 // HELPERS
 // ================================================================================================
 
-/// The genesis code registry, cached because merging the default libraries is expensive.
-static GENESIS_CODE_REGISTRY: LazyLock<Result<CodeRegistry, MastForestError>> =
+/// The code registry of the default libraries, cached because merging them is expensive.
+static DEFAULT_CODE_REGISTRY: LazyLock<Result<CodeRegistry, MastForestError>> =
     LazyLock::new(|| {
         let libraries = [
             TransactionKernel::package(),
@@ -1005,13 +1028,38 @@ static GENESIS_CODE_REGISTRY: LazyLock<Result<CodeRegistry, MastForestError>> =
         Ok(CodeRegistry::new(Arc::new(mast)))
     });
 
+/// Returns the genesis code registry: the default libraries, the code of the public genesis
+/// accounts and the scripts of the public genesis notes.
+///
+/// The genesis block carries only the [minimal](miden_protocol::account::AccountCode::to_minimal)
+/// code of the public accounts and the [minimal](Note::with_minimal_script) scripts of the public
+/// notes, so the registry is the only source of their code.
+fn genesis_code_registry(
+    public_forests: impl Iterator<Item = Arc<MastForest>>,
+) -> anyhow::Result<CodeRegistry> {
+    let default_registry = default_code_registry()?;
+    let public_forests: Vec<_> = public_forests.collect();
+    // Merging rebuilds the large forest of the default libraries, so skip it if possible.
+    if public_forests.is_empty() {
+        return Ok(default_registry);
+    }
+
+    let (mast, _) = MastForest::merge(
+        core::iter::once(default_registry.mast().as_ref())
+            .chain(public_forests.iter().map(Arc::as_ref)),
+    )
+    .context("failed to merge the code of the genesis accounts and notes into the code registry")?;
+
+    Ok(CodeRegistry::new(Arc::new(mast)))
+}
+
 /// Returns the code registry with the default libraries that other code can reference.
 ///
 /// It contains all procedures of the transaction kernel, because code references
 /// `exec_kernel_proc` for each `syscall`. The genesis code tree is derived from its procedure
 /// roots, so the tree also contains all kernel procedures.
 fn default_code_registry() -> anyhow::Result<CodeRegistry> {
-    GENESIS_CODE_REGISTRY
+    DEFAULT_CODE_REGISTRY
         .as_ref()
         .cloned()
         .map_err(|error| anyhow::anyhow!("failed to merge the default libraries: {error}"))

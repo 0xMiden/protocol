@@ -4,13 +4,6 @@ use miden_crypto::SequentialCommit;
 
 use crate::asset::{Asset, FungibleAsset};
 use crate::errors::NoteError;
-use crate::utils::serde::{
-    ByteReader,
-    ByteWriter,
-    Deserializable,
-    DeserializationError,
-    Serializable,
-};
 use crate::{Felt, Hasher, MAX_ASSETS_PER_NOTE, WORD_SIZE, Word};
 
 // NOTE ASSETS
@@ -150,35 +143,6 @@ fn to_elements(assets: &[Asset]) -> Vec<Felt> {
 
 fn to_commitment(assets: &[Asset]) -> Word {
     Hasher::hash_elements(&to_elements(assets))
-}
-
-// SERIALIZATION
-// ================================================================================================
-
-impl Serializable for NoteAssets {
-    fn write_into<W: ByteWriter>(&self, target: &mut W) {
-        const _: () = assert!(NoteAssets::MAX_NUM_ASSETS <= u8::MAX as usize);
-        debug_assert!(self.assets.len() <= NoteAssets::MAX_NUM_ASSETS);
-        target.write_u8(self.assets.len().try_into().expect("Asset number must fit into `u8`"));
-        target.write_many(&self.assets);
-    }
-
-    fn get_size_hint(&self) -> usize {
-        // Size of the serialized asset count prefix.
-        let u8_size = 0u8.get_size_hint();
-
-        let assets_size: usize = self.assets.iter().map(|asset| asset.get_size_hint()).sum();
-
-        u8_size + assets_size
-    }
-}
-
-impl Deserializable for NoteAssets {
-    fn read_from<R: ByteReader>(source: &mut R) -> Result<Self, DeserializationError> {
-        let count = source.read_u8()?;
-        let assets = source.read_many_iter::<Asset>(count.into())?.collect::<Result<_, _>>()?;
-        Self::new(assets).map_err(|e| DeserializationError::InvalidValue(format!("{e:?}")))
-    }
 }
 
 // TESTS

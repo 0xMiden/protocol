@@ -32,6 +32,8 @@
 //! WARNING: Do not deposit with more than 3,840 bytes of `hookData`. The deposit cannot be claimed
 //! on Miden, and the USDC remains locked on the source chain.
 
+use alloc::vec::Vec;
+
 use miden_protocol::account::{AccountId, StorageMapKey};
 use miden_protocol::asset::AssetAmount;
 use miden_protocol::utils::bytes_to_packed_u32_elements;
@@ -568,6 +570,8 @@ fn write_bytes32(
 
 #[cfg(test)]
 mod tests {
+    use alloc::string::ToString;
+
     use assert_matches::assert_matches;
     use rstest::rstest;
 

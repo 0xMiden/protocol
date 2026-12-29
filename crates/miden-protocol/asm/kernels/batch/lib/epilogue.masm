@@ -1,0 +1,239 @@
+use {BatchNoteTreeRoot, InputNotesCommitment} from miden::batch_kernel::types
+use miden::core::crypto::hashes::eidos
+
+use miden::batch_kernel::memory
+use {NOTE_ENTRY_FELT_LEN, UNERASED} from miden::batch_kernel::memory
+
+# ERRORS
+# =================================================================================================
+
+const ERR_BATCH_INPUT_NOTE_NOT_CONSUMED =
+    "an input-note list entry was not consumed by any transaction"
+
+const ERR_BATCH_OUTPUT_NOTE_NOT_CREATED =
+    "an output-note list entry was not created by any transaction"
+
+# ASSERTIONS
+# =================================================================================================
+
+#! Asserts every output-note list entry was created by exactly one transaction (with the per-tx
+#! binding, this proves the list is exactly the union of the per-transaction output notes, so a host
+#! cannot fabricate an erasure with a note no transaction creates).
+#!
+#! The matching input-note check (every entry consumed exactly once) is done by
+#! [`assert_all_input_notes_consumed`].
+#!
+#! Inputs:  []
+#! Outputs: []
+#!
+#! Panics if:
+#! - an output-note list entry was not created by any transaction.
+proc assert_all_output_notes_created()
+    exec.memory::get_num_output_notes
+    # => [num_output_notes]
+
+    # Iterate from num_output_notes - 1 down to 0.
+    dup neq.0
+    while.true
+        sub.1
+        # => [output_note_idx]
+
+        dup exec.memory::get_output_note_is_created
+        # => [is_created, output_note_idx]
+
+        assert.err=ERR_BATCH_OUTPUT_NOTE_NOT_CREATED
+        # => [output_note_idx]
+
+        dup neq.0
+        # => [should_loop, output_note_idx]
+    end
+    # => [output_note_idx]
+
+    drop
+    # => []
+end
+
+# INPUT NOTES COMMITMENT
+# =================================================================================================
+
+#! Asserts every input-note list entry was consumed by exactly one transaction and returns the
+#! number of entries that are not erased.
+#!
+#! Inputs:  []
+#! Outputs: [num_unerased_input_notes]
+#!
+#! Panics if:
+#! - an input-note list entry was not consumed by any transaction.
+proc assert_all_input_notes_consumed() -> u32
+    push.0 exec.memory::get_num_input_notes
+    # => [num_input_notes, num_unerased_input_notes]
+
+    # Iterate from num_input_notes - 1 down to 0.
+    dup neq.0
+    while.true
+        sub.1
+        # => [input_note_idx, num_unerased_input_notes]
+
+        dup exec.memory::get_input_note_is_consumed
+        # => [is_consumed, input_note_idx, num_unerased_input_notes]
+
+        assert.err=ERR_BATCH_INPUT_NOTE_NOT_CONSUMED
+        # => [input_note_idx, num_unerased_input_notes]
+
+        dup exec.memory::get_input_note_erasure_state eq.UNERASED
+        # => [is_unerased, input_note_idx, num_unerased_input_notes]
+
+        movup.2 add swap
+        # => [input_note_idx, num_unerased_input_notes']
+
+        dup neq.0
+        # => [should_loop, input_note_idx, num_unerased_input_notes']
+    end
+    drop
+    # => [num_unerased_input_notes]
+end
+
+#! Absorbs input note `input_note_idx`'s 8-felt `(NULLIFIER, NOTE_ID_OR_EMPTY)` tuple into the
+#! hasher state (one Eidos compression, matching `Hasher::hash_elements`).
+#!
+#! Inputs:
+#!   Operand stack: [BLOCK_LO, BLOCK_HI, CV, input_note_idx]
+#!   Memory:
+#!     input-note list entry `input_note_idx` |-> [NULLIFIER, NOTE_ID_OR_EMPTY]
+#! Outputs:
+#!   Operand stack: [BLOCK_LO', BLOCK_HI', CV', input_note_idx]
+proc absorb_input_entry(state: eidos::State, input_note_idx: u32) -> (eidos::State, u32)
+    dup.12 exec.memory::get_input_note_entry_ptr movdn.12
+    # => [BLOCK_LO, BLOCK_HI, CV, entry_ptr, input_note_idx]
+
+    # Overwrite the block words with the entry and compress.
+    mem_stream exec.eidos::compress
+    # => [BLOCK_LO', BLOCK_HI', CV', entry_ptr + 8, input_note_idx]
+
+    movup.12 drop
+    # => [BLOCK_LO', BLOCK_HI', CV', input_note_idx]
+end
+
+#! Absorbs input-note list entry `input_note_idx` into the batch hasher unless it was erased.
+#!
+#! Inputs:
+#!   Operand stack: [BLOCK_LO, BLOCK_HI, CV, input_note_idx]
+#!   Memory:
+#!     input-note list entry `input_note_idx` |-> [NULLIFIER, NOTE_ID_OR_EMPTY]
+#!     its flag word                          |-> [erasure_state, is_consumed, 0, 0]
+#! Outputs:
+#!   Operand stack: [BLOCK_LO', BLOCK_HI', CV', input_note_idx + 1]
+proc process_input_entry(state: eidos::State, input_note_idx: u32) -> (eidos::State, u32)
+    # Absorb the entry unless it was erased (created-and-consumed in this batch). The entry cannot be
+    # in the ERASURE_EXPECTED state here: it was consumed (asserted by
+    # `assert_all_input_notes_consumed`), consuming an entry asserts it is not ERASURE_EXPECTED, and
+    # no entry enters that state after setup.
+    dup.12 exec.memory::get_input_note_erasure_state
+    # => [erasure_state, BLOCK_LO, BLOCK_HI, CV, input_note_idx]
+
+    eq.UNERASED
+    # => [is_unerased, BLOCK_LO, BLOCK_HI, CV, input_note_idx]
+
+    if.true
+        exec.absorb_input_entry
+        # => [BLOCK_LO', BLOCK_HI', CV', input_note_idx]
+    end
+
+    movup.12 add.1 movdn.12
+    # => [BLOCK_LO', BLOCK_HI', CV', input_note_idx + 1]
+end
+
+#! Computes INPUT_NOTES_COMMITMENT as the sequential Eidos hash of the non-erased
+#! `(NULLIFIER, NOTE_ID_OR_EMPTY)` entries of the nullifier-sorted input-note list (erased entries
+#! are skipped), matching `build_input_note_commitment`.
+#!
+#! Eidos binds the message length into its initial chaining word, so the non-erased entries are
+#! counted first, by [`assert_all_input_notes_consumed`], which also enforces the epilogue invariant
+#! that every entry was consumed exactly once. With no non-erased entries this is the digest of the
+#! empty felt sequence.
+#!
+#! The entries are read from memory; only the commitment is returned on the operand stack.
+#!
+#! Inputs:
+#!   Operand stack: []
+#!   Memory:
+#!     the nullifier-sorted input-note list and its parallel flag array
+#! Outputs:
+#!   Operand stack: [INPUT_NOTES_COMMITMENT]
+#!
+#! Panics if:
+#! - [`assert_all_input_notes_consumed`] fails to verify.
+proc compute_input_notes_commitment() -> InputNotesCommitment
+    exec.assert_all_input_notes_consumed
+    # => [num_unerased_input_notes]
+
+    dup eq.0
+    if.true
+        drop exec.eidos::empty_felt_sequence_digest
+        # => [INPUT_NOTES_COMMITMENT]
+    else
+        exec.memory::get_num_input_notes push.0
+        # => [input_note_idx, num_input_notes, num_unerased_input_notes]
+
+        movup.2 mul.NOTE_ENTRY_FELT_LEN exec.eidos::init
+        # => [BLOCK_LO, BLOCK_HI, CV, input_note_idx, num_input_notes]
+
+        dup.13 dup.13 neq
+        # => [should_loop, BLOCK_LO, BLOCK_HI, CV, input_note_idx, num_input_notes]
+
+        while.true
+            exec.process_input_entry
+            # => [BLOCK_LO, BLOCK_HI, CV, input_note_idx + 1, num_input_notes]
+
+            dup.13 dup.13 neq
+            # => [should_loop, BLOCK_LO, BLOCK_HI, CV, input_note_idx + 1, num_input_notes]
+        end
+        # => [BLOCK_LO, BLOCK_HI, CV, num_input_notes, num_input_notes]
+
+        exec.eidos::digest
+        # => [INPUT_NOTES_COMMITMENT, num_input_notes, num_input_notes]
+
+        movup.4 drop movup.4 drop
+        # => [INPUT_NOTES_COMMITMENT]
+    end
+end
+
+# BATCH NOTE TREE ROOT
+# =================================================================================================
+
+#! Computes the batch note tree root.
+#!
+#! Placeholder: returns the empty word until the batch note tree is wired up.
+#!
+#! Inputs:  []
+#! Outputs: [BATCH_NOTE_TREE_ROOT]
+#!
+#! TODO: hash the batch's output notes into the batch note tree (SMT) root.
+proc compute_batch_note_tree_root() -> BatchNoteTreeRoot
+    padw
+end
+
+# EPILOGUE
+# =================================================================================================
+
+#! Verifies the note-tracking results and computes the batch's note commitments.
+#!
+#! Asserts every output-note list entry was created, then computes the input-notes commitment and
+#! the batch note tree root. The per-input-entry invariant (consumed exactly once) is enforced
+#! while computing the input-notes commitment.
+#!
+#! Inputs:  []
+#! Outputs: [INPUT_NOTES_COMMITMENT, BATCH_NOTE_TREE_ROOT]
+#!
+#! Panics if:
+#! - [`assert_all_output_notes_created`] or [`compute_input_notes_commitment`] fails to verify.
+#!
+#! TODO: authenticate unauthenticated, non-erased input notes against BLOCK_COMMITMENT's chain MMR.
+pub proc finalize() -> (InputNotesCommitment, BatchNoteTreeRoot)
+    exec.assert_all_output_notes_created
+    exec.compute_batch_note_tree_root
+    # => [BATCH_NOTE_TREE_ROOT]
+
+    exec.compute_input_notes_commitment
+    # => [INPUT_NOTES_COMMITMENT, BATCH_NOTE_TREE_ROOT]
+end

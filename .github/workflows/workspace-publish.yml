@@ -61,11 +61,10 @@ jobs:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
         run: cargo publish --workspace --no-verify
 
-  # Upload the pre-compiled artifacts (miden-protocol.masp) on the
-  # GitHub release page.
-  # Used by midenup to speed up installs.
+  # Upload the pre-compiled `.masp` packages to the GitHub release page.
+  # Used by midenup to speed up installs, and by users who need the packages with debug info.
   upload-artifacts:
-    name: upload pre-built miden-protocol library artifacts
+    name: upload pre-built packages
     if: ${{ github.repository_owner == '0xMiden' }}
     runs-on: ubuntu-latest
     permissions:
@@ -94,7 +93,7 @@ jobs:
           # The build scripts write the `.masp` packages under their own `OUT_DIR`, whose
           # location cargo reports in the JSON build log.
           build_log=$(cargo build --release --locked -p miden-protocol -p miden-standards \
-            --message-format=json-render-diagnostics)
+            -p miden-agglayer -p miden-usdcx --message-format=json-render-diagnostics)
           # `miden-protocol` has two build script units (it is also a build dependency of
           # `miden-standards`), but both write identical packages, so the first match will do.
           out_dir() {
@@ -104,21 +103,22 @@ jobs:
           }
           protocol=$(out_dir miden-protocol)
           standards=$(out_dir miden-standards)
-          cp "$protocol/assets/kernels/miden-tx-kernel.masp" miden-tx-kernel.masp
-          cp "$protocol/assets/miden-protocol.masp" miden-protocol.masp
-          cp "$standards/assets/miden-standards.masp" miden-standards.masp
-          target_dir=$(pwd)
+          agglayer=$(out_dir miden-agglayer)
+          usdcx=$(out_dir miden-usdcx)
+          # The attest and upload steps take every file in this directory.
+          target_dir=$(pwd)/release-packages
+          mkdir "$target_dir"
+          cp "$protocol/assets/kernels/miden-tx-kernel.masp" "$target_dir"
+          cp "$protocol/assets/miden-protocol.masp" "$target_dir"
+          cp "$standards/assets/miden-standards.masp" "$target_dir"
+          cp "$agglayer/assets/miden-agglayer.masp" "$target_dir"
+          cp "$usdcx/assets/miden-usdcx.masp" "$target_dir"
           cd "$standards/assets/components"
           tar -czf "$target_dir/miden-standards-components.tar.gz" *.masp
-          cd "$target_dir"
       - name: Attest packages
         uses: actions/attest-build-provenance@96278af6caaf10aea03fd8d33a09a777ca52d62f # v3.2.0
         with:
-          subject-path: |
-            miden-tx-kernel.masp
-            miden-protocol.masp
-            miden-standards.masp
-            miden-standards-components.tar.gz
+          subject-path: release-packages/*
 
       - name: Upload packages
         env:
@@ -126,7 +126,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -e
-          gh release upload ${RELEASE_TAG} miden-tx-kernel.masp miden-protocol.masp miden-standards.masp miden-standards-components.tar.gz --clobber
+          gh release upload "${RELEASE_TAG}" release-packages/* --clobber
 
   # Fill the GitHub release page with the `.changelog/<tag>/` entries.
   release-notes:

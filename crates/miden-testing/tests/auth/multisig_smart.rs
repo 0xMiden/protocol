@@ -924,8 +924,9 @@ use miden_protocol::testing::note::DEFAULT_NOTE_SCRIPT;
 use miden_protocol::transaction::{ExecutedTransaction, RawOutputNote};
 use miden_standards::errors::standards::{
     ERR_CANCEL_INSUFFICIENT_SIGNATURES,
-    ERR_CANCEL_THRESHOLD_EXCEEDS_NUM_APPROVERS,
+    ERR_CANCEL_THRESHOLD_EXCEEDS_MAX,
     ERR_DELAYED_EXECUTION_REQUIRES_EXPIRATION,
+    ERR_MIN_DELAY_BELOW_FLOOR,
     ERR_PROC_POLICY_INVALID_MODE,
     ERR_TX_ALREADY_PROPOSED,
     ERR_TX_NOT_PROPOSED,
@@ -2008,10 +2009,17 @@ async fn test_multisig_smart_cancel_requires_configured_threshold() -> anyhow::R
     Ok(())
 }
 
-/// `update_delayed_execution_policy` rejects a cancel threshold the current approvers cannot reach.
+/// `update_delayed_execution_policy` passes its own bounds to the shared delay config validation: a
+/// non-zero `min_delay` and a cancel threshold the current approvers can reach.
+#[rstest]
+#[case::zero_min_delay(0, 1, ERR_MIN_DELAY_BELOW_FLOOR)]
+#[case::cancel_threshold_above_approvers(40, 3, ERR_CANCEL_THRESHOLD_EXCEEDS_MAX)]
 #[tokio::test]
-async fn test_multisig_smart_update_policy_rejects_cancel_threshold_above_approvers()
--> anyhow::Result<()> {
+async fn test_multisig_smart_update_policy_enforces_component_bounds(
+    #[case] min_delay: u32,
+    #[case] cancel_threshold: u32,
+    #[case] expected_error: MasmError,
+) -> anyhow::Result<()> {
     let auth_scheme = AuthScheme::EcdsaK256Keccak;
     let (_secret_keys, _auth_schemes, public_keys, _authenticators) =
         setup_keys_and_authenticators_with_scheme(2, 2, auth_scheme)?;
@@ -2019,19 +2027,18 @@ async fn test_multisig_smart_update_policy_rejects_cancel_threshold_above_approv
     let account_id = multisig_account.id();
     let mock_chain = MockChainBuilder::with_accounts([multisig_account]).unwrap().build()?;
 
-    // A cancel threshold of 3 on a two-approver account.
-    let script = compile_multisig_smart_tx_script(
+    let script = compile_multisig_smart_tx_script(format!(
         "
         @transaction_script
         pub proc main
-            push.3
+            push.{cancel_threshold}
             push.2
-            push.40
+            push.{min_delay}
             call.::miden::standards::components::auth::multisig_smart::update_delayed_execution_policy
             drop drop drop
         end
         ",
-    )?;
+    ))?;
     let result = mock_chain
         .build_transaction(account_id)
         .tx_script(script)
@@ -2042,7 +2049,7 @@ async fn test_multisig_smart_update_policy_rejects_cancel_threshold_above_approv
         .build()?
         .execute()
         .await;
-    assert_transaction_executor_error!(result, ERR_CANCEL_THRESHOLD_EXCEEDS_NUM_APPROVERS);
+    assert_transaction_executor_error!(result, expected_error);
 
     Ok(())
 }

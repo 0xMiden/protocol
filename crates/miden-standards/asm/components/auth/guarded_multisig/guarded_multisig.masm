@@ -46,6 +46,7 @@ pub use {update_guardian_public_key} from miden::standards::auth::guardian
 #!   `multisig::assert_approval_not_expired`.
 #! - the configured guardian public key is one of the approver public keys.
 #! - the transaction fee and the sponsored fees exceed the max fee, see `fee::pay_bounded_fee`.
+#! - the transaction log count or content size exceeds its limit.
 #!
 #! Invocation: call
 @auth_script
@@ -137,6 +138,10 @@ pub proc auth_tx_guarded_multisig(auth_args: word)
     # => [num_extra_cycles, CONVERSION_INFO, bound_block_num, initial_nonce, max_fee, approval_expiration_delta, TX_SUMMARY_COMMITMENT]
 
     exec.fee::pay_bounded_fee
+    # => [total_fee_amount, approval_expiration_delta, TX_SUMMARY_COMMITMENT]
+
+    # publish the total fee, which the transaction summary does not bind
+    exec.multisig::emit_fee_paid_log
     # => [approval_expiration_delta, TX_SUMMARY_COMMITMENT]
 
     # Record the transaction for replay protection.

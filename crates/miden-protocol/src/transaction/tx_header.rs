@@ -12,6 +12,7 @@ use crate::transaction::{
     ProvenTransaction,
     RawOutputNotes,
     TransactionCodePatchCommitment,
+    TransactionCommitments,
     TransactionId,
 };
 
@@ -89,14 +90,14 @@ impl TransactionHeader {
         let input_notes_commitment = input_notes.commitment();
         let output_notes_commitment = RawOutputNotes::compute_commitment(output_notes.iter());
 
-        let id = TransactionId::new(
+        let id = TransactionId::new(TransactionCommitments::new(
             initial_state_commitment,
             final_state_commitment,
             input_notes_commitment,
             output_notes_commitment,
             logs_commitment,
             code_patch_commitment,
-        );
+        ));
 
         Ok(Self {
             id,
@@ -141,7 +142,7 @@ impl TransactionHeader {
     // PUBLIC ACCESSORS
     // --------------------------------------------------------------------------------------------
 
-    /// Returns the commitment to public or private transaction logs.
+    /// Returns the commitment to the transaction logs.
     pub fn logs_commitment(&self) -> Word {
         self.logs_commitment
     }
@@ -208,7 +209,7 @@ impl From<&ProvenTransaction> for TransactionHeader {
             tx.account_update().final_state_commitment(),
             tx.input_notes().clone(),
             tx.output_notes().iter().map(|note| *note.header()).collect(),
-            tx.log_details().commitment(),
+            tx.logs().commitment(),
             tx.code_patch().commitment(),
         )
     }

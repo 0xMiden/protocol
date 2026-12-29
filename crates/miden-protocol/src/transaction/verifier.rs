@@ -65,7 +65,7 @@ impl TransactionVerifier {
             transaction.output_notes().commitment(),
             transaction.code_patch().commitment(),
             transaction.expiration_block_num(),
-            transaction.log_details().commitment(),
+            transaction.logs().commitment(),
         );
 
         // verify transaction proof

@@ -36,6 +36,7 @@ use miden_standards::account::upgrade::UpgradeManager;
 use miden_standards::account::wallets::BasicWallet;
 use miden_standards::code_builder::CodeBuilder;
 use miden_standards::errors::standards::{
+    ERR_CANCEL_THRESHOLD_EXCEEDS_MAX,
     ERR_COLD_KEY_IS_GUARDIAN_KEY,
     ERR_COLD_REQUIRED_NEEDS_SINGLE_CATEGORY,
     ERR_GUARDIAN_KEY_IS_USER_KEY,
@@ -58,7 +59,7 @@ use rand::SeedableRng;
 use rand_chacha::ChaCha20Rng;
 use rstest::rstest;
 
-use super::fee_payment::{VERIFICATION_BASE_FEE, assert_single_fee_note};
+use super::fee_payment::{VERIFICATION_BASE_FEE, assert_fee_paid_log, assert_single_fee_note};
 use super::multisig::MultisigAuthArgsExt;
 
 // ================================================================================================
@@ -624,6 +625,10 @@ async fn test_hot_cold_guardian_set_procedure_policy_and_delay_config() -> anyho
     let result = tx.build()?.execute().await;
     assert_transaction_executor_error!(result, ERR_MIN_DELAY_BELOW_FLOOR);
 
+    let tx = update_delay_config_tx(&mock_chain, &account, MIN_DELAY_FLOOR_BLOCKS, 20, 3, 50)?;
+    let result = tx.build()?.execute().await;
+    assert_transaction_executor_error!(result, ERR_CANCEL_THRESHOLD_EXCEEDS_MAX);
+
     let tx = update_delay_config_tx(&mock_chain, &account, MIN_DELAY_FLOOR_BLOCKS, 40, 2, 6)?;
     let result = sign_and_execute(tx, &[&hot[0], &guardian]).await?;
     assert!(matches!(result, Err(TransactionExecutorError::Unauthorized(_))));
@@ -669,7 +674,10 @@ async fn test_hot_cold_guardian_code_upgrade_requires_both_categories() -> anyho
         .build_existing()?;
     let upgraded_code =
         AccountCode::from_components(&components(vec![MockProceduresComponent::new(1).into()])?)?;
-    let mock_chain = MockChainBuilder::with_accounts([account.clone()])?.build()?;
+    let code_upgrade = AccountCodeUpgrade::from_code_diff(account.code(), &upgraded_code);
+    let mut builder = MockChainBuilder::with_accounts([account.clone()])?;
+    builder.add_registered_code(upgraded_code.mast());
+    let mock_chain = builder.build()?;
 
     let script = CodeBuilder::default()
         .with_dynamically_linked_package(UpgradeManager::code())?
@@ -677,18 +685,18 @@ async fn test_hot_cold_guardian_code_upgrade_requires_both_categories() -> anyho
             "
             @transaction_script
             pub proc main
-                padw push.{new_code_commitment}
+                padw push.{code_upgrade_commitment}
                 call.::miden::standards::components::upgrade::manager::upgrade
                 dropw dropw
             end
             ",
-            new_code_commitment = upgraded_code.commitment(),
+            code_upgrade_commitment = code_upgrade.commitment(),
         ))?;
     let upgrade_tx = || {
         mock_chain
             .build_transaction(account.id())
             .tx_script(script.clone())
-            .account_code_upgrade(AccountCodeUpgrade::new(upgraded_code.clone()))
+            .account_code_upgrade(code_upgrade.clone())
             .multisig_auth_args(MultisigAuthArgs::new(
                 mock_chain.latest_block_header().block_num(),
                 salt(1),
@@ -761,6 +769,7 @@ async fn test_hot_cold_guardian_pays_fee_note() -> anyhow::Result<()> {
     let executed = signed_builder.build()?.execute().await?;
 
     let paid_fee_asset = assert_single_fee_note(&executed)?;
+    assert_fee_paid_log(&executed, paid_fee_asset.amount())?;
     account.apply_patch(executed.account_patch())?;
     assert_eq!(
         account.vault().get_balance(initial_fee_asset.id())?.as_u64(),

@@ -1,16 +1,18 @@
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec;
 use alloc::vec::Vec;
 
 use miden_protocol::account::{
-    AccountCode,
     AccountCodeUpgrade,
     AccountId,
     AccountIdVersion,
     AccountPatch,
+    AccountProcedureRoot,
+    AccountStorageUpgrade,
     AccountType,
     AccountUpdateDetails,
     AssetCallbackFlag,
+    StorageSlotName,
 };
 use miden_protocol::batch::BatchAccountUpdate;
 use miden_protocol::note::{Note, NoteType, PartialNote, PartialNoteMetadata};
@@ -28,7 +30,6 @@ use miden_protocol::transaction::{
     TransactionCodePatch,
     TransactionHeader,
     TransactionLog,
-    TransactionLogDetails,
     TransactionLogs,
     TxAccountUpdate,
 };
@@ -88,11 +89,24 @@ fn account_update_roundtrips_through_protobuf_bytes() {
 }
 
 #[rstest]
-#[case::without_code_upgrade(None)]
-#[case::with_code_upgrade(Some(AccountCodeUpgrade::new(AccountCode::mock())))]
+#[case::without_upgrade(None, None)]
+#[case::with_code_upgrade(Some(
+    AccountCodeUpgrade::new(
+        BTreeSet::from([AccountProcedureRoot::from_raw(dummy_word(11))]),
+        BTreeSet::from([AccountProcedureRoot::from_raw(dummy_word(12))]),
+        Some(AccountProcedureRoot::from_raw(dummy_word(13))),
+    )
+    .unwrap()
+), None)]
+#[case::with_storage_upgrade(None, Some("miden::test::created_slot"))]
 fn transaction_args_roundtrip_normalizes_note_args_order(
     #[case] account_code_upgrade: Option<AccountCodeUpgrade>,
+    #[case] created_slot: Option<&str>,
 ) -> anyhow::Result<()> {
+    let account_storage_upgrade = created_slot
+        .map(StorageSlotName::new)
+        .transpose()?
+        .map(|slot_name| AccountStorageUpgrade::new([slot_name]));
     let first = note_id(1);
     let second = note_id(2);
     let args = TransactionArgs::from_parts(
@@ -104,6 +118,7 @@ fn transaction_args_roundtrip_normalizes_note_args_order(
         AdviceInputs::default().with_map([(dummy_word(6), vec![Felt::from(7_u32)])]),
         dummy_word(8),
         account_code_upgrade,
+        account_storage_upgrade,
         Some(IesSealSeed::new([10; 32])),
     );
 
@@ -151,11 +166,6 @@ fn submitted_transaction_logs_and_headers_roundtrip(#[case] account_type: Accoun
         .unwrap(),
     ])
     .unwrap();
-    let data = if account_type.is_public() {
-        TransactionLogDetails::Public(logs.clone())
-    } else {
-        TransactionLogDetails::Private(logs.commitment())
-    };
     let update =
         TxAccountUpdate::new(account, dummy_word(1), dummy_word(2), patch_commitment, details)
             .unwrap();
@@ -167,12 +177,16 @@ fn submitted_transaction_logs_and_headers_roundtrip(#[case] account_type: Accoun
         dummy_word(3),
         3u32.into(),
         dummy_execution_proof(),
-        data,
+        logs,
         TransactionCodePatch::default(),
     )
     .unwrap();
     let bytes = proto::transaction::ProvenTransaction::from(&tx).encode_to_vec();
     let message = proto::transaction::ProvenTransaction::decode(bytes.as_slice()).unwrap();
+    // The logs are required for every account type and cannot be omitted.
+    let mut without_logs = message.clone();
+    without_logs.logs = None;
+    assert!(without_logs.decode_fields().is_err());
     assert_eq!(message.decode_fields().unwrap().build_unchecked().unwrap(), tx);
     let header = TransactionHeader::from(&tx);
     let header_bytes = proto::transaction::TransactionHeader::from(&header).encode_to_vec();

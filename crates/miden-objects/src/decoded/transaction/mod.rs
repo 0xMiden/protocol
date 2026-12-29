@@ -22,6 +22,7 @@ pub use summary::{TransactionSummary, TransactionSummaryV1};
 mod args;
 pub use args::{
     IesSealSeed,
+    IesSealSeedBytes,
     NoteArgument,
     TransactionArgs,
     TransactionArgsError,
@@ -65,7 +66,4 @@ pub use batch::{
 };
 
 mod logs;
-pub use logs::{LogTopic, TransactionLog, TransactionLogDetails, TransactionLogs};
-
-mod public_logs;
-pub use public_logs::PublicTransactionLogs;
+pub use logs::{LogTopic, TransactionLog, TransactionLogs};

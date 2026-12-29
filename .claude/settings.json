@@ -7,18 +7,18 @@
           {
             "type": "command",
             "if": "Bash(*git *)",
-            "command": ".claude/hooks/pre_push_lint_test.py",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/pre_push_lint_test.py",
             "timeout": 3600
           },
           {
             "type": "command",
             "if": "Bash(*gh *)",
-            "command": ".claude/hooks/pre_pr_draft.py"
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/pre_pr_draft.py"
           },
           {
             "type": "command",
             "if": "Bash(*gh *)",
-            "command": ".claude/hooks/pre_pr_review.py",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/pre_pr_review.py",
             "timeout": 1800
           }
         ]
@@ -31,12 +31,12 @@
           {
             "type": "command",
             "if": "Bash(*git *)",
-            "command": ".claude/hooks/post_commit_review.py"
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/post_commit_review.py"
           },
           {
             "type": "command",
             "if": "Bash(*gh *)",
-            "command": ".claude/hooks/post_pr_create_changelog.py"
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/post_pr_create_changelog.py"
           }
         ]
       }

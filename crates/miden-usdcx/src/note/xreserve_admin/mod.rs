@@ -27,6 +27,8 @@
 //! There is no ownership note either: the faucet installs no two-step ownership component, so
 //! rotation is a grant and a revoke of the `ADMIN` role through the standard role-action note.
 
+use alloc::vec::Vec;
+
 use miden_protocol::Felt;
 use miden_protocol::account::AccountId;
 use miden_protocol::errors::NoteError;

@@ -1,6 +1,6 @@
 ---
 name: masm-inline-comments
-description: Enforce inline commenting conventions for Miden Assembly (.masm) files. Use when editing, reviewing, or creating .masm files.
+description: Enforce inline commenting and one-step-per-line conventions for Miden Assembly (.masm) files. Use when editing, reviewing, or creating .masm files.
 ---
 
 # MASM Inline Commenting Conventions
@@ -134,6 +134,30 @@ When accessing individual elements of a word, show the word destructured into el
 
 dup
 # => [asset_class_suffix, ASSET_ID, ASSET_VALUE]
+```
+
+### 8. One logical step per line
+
+Put one logical step on each line instead of chaining several operations. A line may hold a short idiom that forms one step, such as `padw mem_loadw_le.PTR` or `dup.1 dup.1 add`, but a load and a comparison, or an address computation and a load, go on separate lines. Follow a step that meaningfully changes the stack with a `# => [...]` tracker, so the reader sees what was loaded from where without tracing `dup.N` indices.
+
+**Avoid:**
+
+```masm
+# => [CURRENT_ROOT, current_ptr, removed_ptr, removed_roots_end_ptr, out_ptr]
+padw dup.9 mem_loadw_le dupw.1 exec.word::eq
+```
+
+**Good:**
+
+```masm
+# => [CURRENT_ROOT, current_ptr, removed_ptr, removed_roots_end_ptr, out_ptr]
+
+# load the next removed root from removed_ptr
+padw dup.9 mem_loadw_le
+# => [REMOVED_ROOT, CURRENT_ROOT, current_ptr, removed_ptr, removed_roots_end_ptr, out_ptr]
+
+dupw.1 exec.word::eq
+# => [is_removed, CURRENT_ROOT, current_ptr, removed_ptr, removed_roots_end_ptr, out_ptr]
 ```
 
 ## Examples

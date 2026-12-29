@@ -40,6 +40,7 @@ use miden_protocol::errors::protocol::{
     ERR_ATTACHMENT_LIST_TOO_MANY_ATTACHMENTS,
 };
 use miden_protocol::errors::tx_kernel::{
+    ERR_ACCOUNT_CALLBACK_SLOT_REQUIRES_ENABLED_ASSET_CALLBACK_FLAG,
     ERR_KERNEL_STATE_MUTATION_IN_ASSET_CALLBACK,
     ERR_OUTPUT_NOTE_ATTACHMENT_SCHEME_CANNOT_BE_ZERO,
     ERR_OUTPUT_NOTE_ATTACHMENT_SCHEME_MAX_EXCEEDED,
@@ -48,7 +49,6 @@ use miden_protocol::errors::tx_kernel::{
     ERR_OUTPUT_NOTE_CALLBACK_ATTACHMENT_LIST_LENGTH_MISMATCH,
     ERR_OUTPUT_NOTE_IS_SEALED,
     ERR_OUTPUT_NOTE_TOO_MANY_ATTACHMENTS,
-    ERR_PROLOGUE_CALLBACK_SLOT_REQUIRES_ENABLED_ASSET_CALLBACK_FLAG,
 };
 use miden_protocol::note::{
     Note,
@@ -1308,7 +1308,7 @@ async fn test_new_account_with_callback_slot_and_disabled_flag_fails() -> anyhow
 
     assert_transaction_executor_error!(
         result,
-        ERR_PROLOGUE_CALLBACK_SLOT_REQUIRES_ENABLED_ASSET_CALLBACK_FLAG
+        ERR_ACCOUNT_CALLBACK_SLOT_REQUIRES_ENABLED_ASSET_CALLBACK_FLAG
     );
 
     Ok(())

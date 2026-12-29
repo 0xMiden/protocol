@@ -1,5 +1,5 @@
 //! Committed generator of the ONE canonical golden-vector artifact
-//! (`tests/vectors/xreserve-encoding-vectors.json`).
+//! (`test-vectors/xreserve-encoding-vectors.json`).
 //!
 //! Arithmetic and layout expectations are derived here with exact integer math (the formula is
 //! recorded per entry); hash- and protocol-derived expectations (Eidos Words, AccountIds) come

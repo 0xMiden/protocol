@@ -12,7 +12,7 @@ use miden_protocol::transaction::{
     OutputNote,
     ProvenTransaction,
     TransactionCodePatch,
-    TransactionLogDetails,
+    TransactionLogs,
     TxAccountUpdate,
 };
 use miden_protocol::vm::ExecutionProof;
@@ -145,7 +145,7 @@ impl MockProvenTxBuilder {
             ref_block_commitment,
             self.expiration_block_num,
             self.proof,
-            TransactionLogDetails::Private(Word::empty()),
+            TransactionLogs::default(),
             self.code_patch,
         )
         .context("failed to build proven transaction")
