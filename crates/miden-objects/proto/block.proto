@@ -73,6 +73,8 @@ message BlockBody {
 // The merged code patch of the batches of a block.
 message BlockCodePatch {
   primitives.MastForest mast = 1;
+  // The dependencies whose code the forest contains.
+  repeated primitives.Word contained_dependencies = 2;
 }
 
 // A validator's signature over a block header and the public key of the validator that produced

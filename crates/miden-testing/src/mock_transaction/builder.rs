@@ -7,17 +7,19 @@ use alloc::vec::Vec;
 
 use anyhow::Context;
 use miden_processor::advice::AdviceInputs;
-use miden_processor::{Felt, Word};
+use miden_processor::{Felt, LoadedMastForest, Word};
 use miden_protocol::EMPTY_WORD;
 use miden_protocol::account::auth::{BoundSignature, PublicKeyCommitment, Signature, SignatureKey};
-use miden_protocol::account::{Account, AccountCodeUpgrade, AccountId, AccountStorageUpgrade};
+use miden_protocol::account::{Account, AccountId, AccountUpgrade};
 use miden_protocol::assembly::DefaultSourceManager;
 use miden_protocol::assembly::debuginfo::SourceManagerSync;
 use miden_protocol::assembly::mast::MastForest;
 use miden_protocol::block::BlockNumber;
 use miden_protocol::block::account_tree::AccountWitness;
 use miden_protocol::note::{Note, NoteId};
+use miden_protocol::package::loaded_mast_forest_from_package;
 use miden_protocol::transaction::{IesSealSeed, RawOutputNote, TransactionArgs, TransactionScript};
+use miden_protocol::vm::Package;
 use miden_standards::account::auth::{FeeConversionInfo, commit_fee_conversion_info};
 use miden_standards::tx_script::SendNotesTransactionScript;
 use miden_tx::TransactionMastStore;
@@ -26,7 +28,7 @@ use rand::RngExt;
 
 use super::MockTransaction;
 use crate::MockChain;
-use crate::mock_chain::{MockTransactionInput, MockTransactionNoteInput};
+use crate::mock_chain::{MockTransactionInput, MockTransactionNoteInput, load_default_packages};
 
 // MOCK TRANSACTION BUILDER
 // ================================================================================================
@@ -38,6 +40,15 @@ use crate::mock_chain::{MockTransactionInput, MockTransactionNoteInput};
 /// [`Self::authenticated_input_note`] and [`Self::unauthenticated_input_note`]. The transaction
 /// inputs are only resolved against the chain in [`Self::build`], once all input notes are known,
 /// by calling [`MockChain::get_transaction_inputs`].
+///
+/// # Error Messages
+///
+/// Errors raised in the code of the default packages, i.e. the transaction kernel, the libraries
+/// and the standard account components, carry only an error code by default, because loading the
+/// debug info that contains the messages slows down each test. To get the messages, set the
+/// environment variable `MIDEN_TESTING_DEBUG=1`, which requires the `std` feature, or call
+/// [`MockTransactionBuilder::load_default_packages`]. To get the messages of other packages, load
+/// them with [`Self::load_package`].
 ///
 /// # Examples
 ///
@@ -84,13 +95,14 @@ pub struct MockTransactionBuilder<'chain> {
     tx_script: Option<TransactionScript>,
     tx_script_args: Word,
     auth_args: Word,
-    account_code_upgrade: Option<AccountCodeUpgrade>,
-    account_storage_upgrade: Option<AccountStorageUpgrade>,
+    account_upgrade: AccountUpgrade,
     required_blocks: BTreeSet<BlockNumber>,
     note_args: BTreeMap<NoteId, Word>,
     signatures: Vec<(PublicKeyCommitment, Word, Signature)>,
     ies_seal_seed: Option<IesSealSeed>,
     code_to_register: Vec<Arc<MastForest>>,
+    loaded_packages: Vec<LoadedMastForest>,
+    load_default_packages: bool,
     source_manager: Option<Arc<dyn SourceManagerSync>>,
 }
 
@@ -118,13 +130,14 @@ impl<'chain> MockTransactionBuilder<'chain> {
             tx_script: None,
             tx_script_args: EMPTY_WORD,
             auth_args: EMPTY_WORD,
-            account_code_upgrade: None,
-            account_storage_upgrade: None,
+            account_upgrade: AccountUpgrade::default(),
             required_blocks: BTreeSet::new(),
             note_args: BTreeMap::new(),
             signatures: Vec::new(),
             ies_seal_seed: Some(IesSealSeed::new([0; 32])),
             code_to_register: Vec::new(),
+            loaded_packages: Vec::new(),
+            load_default_packages: false,
             source_manager: None,
         }
     }
@@ -251,20 +264,10 @@ impl<'chain> MockTransactionBuilder<'chain> {
         self.auth_args(auth_args).add_advice_map_entry(auth_args, conversion_info)
     }
 
-    /// Sets the code upgrade of the native account, which the transaction must provide if it
-    /// upgrades the account's code.
-    pub fn account_code_upgrade(mut self, account_code_upgrade: AccountCodeUpgrade) -> Self {
-        self.account_code_upgrade = Some(account_code_upgrade);
-        self
-    }
-
-    /// Sets the storage upgrade of the native account, which the transaction must provide if it
-    /// upgrades the account's storage.
-    pub fn account_storage_upgrade(
-        mut self,
-        account_storage_upgrade: AccountStorageUpgrade,
-    ) -> Self {
-        self.account_storage_upgrade = Some(account_storage_upgrade);
+    /// Sets the upgrade of the native account, which the transaction must provide if it upgrades
+    /// the account.
+    pub fn account_upgrade(mut self, account_upgrade: AccountUpgrade) -> Self {
+        self.account_upgrade = account_upgrade;
         self
     }
 
@@ -335,6 +338,22 @@ impl<'chain> MockTransactionBuilder<'chain> {
         self
     }
 
+    /// Loads a package for execution, so that errors raised in its code carry messages.
+    ///
+    /// This is meant for custom packages. See the [type-level docs](Self#error-messages) for how to
+    /// load the default packages. Contrary to [`Self::register_code`], the transaction cannot
+    /// register the code of the package.
+    pub fn load_package(mut self, package: &Package) -> Self {
+        self.loaded_packages.push(loaded_mast_forest_from_package(package));
+        self
+    }
+
+    /// Loads the default packages, so that errors raised in their code carry messages.
+    pub fn load_default_packages(mut self) -> Self {
+        self.load_default_packages = true;
+        self
+    }
+
     /// Sets the [`SourceManagerSync`] on the [`MockTransaction`] that will be built.
     ///
     /// This source manager should contain the sources of all involved scripts and account code in
@@ -377,13 +396,9 @@ impl<'chain> MockTransactionBuilder<'chain> {
         if let Some(tx_script) = self.tx_script {
             tx_args = tx_args.with_tx_script_and_args(tx_script, self.tx_script_args);
         }
-        tx_args = tx_args.with_auth_args(self.auth_args);
-        if let Some(account_code_upgrade) = self.account_code_upgrade {
-            tx_args = tx_args.with_account_code_upgrade(account_code_upgrade);
-        }
-        if let Some(account_storage_upgrade) = self.account_storage_upgrade {
-            tx_args = tx_args.with_account_storage_upgrade(account_storage_upgrade);
-        }
+        tx_args = tx_args
+            .with_auth_args(self.auth_args)
+            .with_account_upgrade(self.account_upgrade);
         if let Some(ies_seal_seed) = self.ies_seal_seed {
             tx_args = tx_args.with_ies_seal_seed(ies_seal_seed);
         }
@@ -400,12 +415,19 @@ impl<'chain> MockTransactionBuilder<'chain> {
         tx_inputs.set_tx_args(tx_args);
 
         let mast_store = TransactionMastStore::new();
+        if self.load_default_packages || is_debug_enabled() {
+            load_default_packages(&mast_store);
+        }
         mast_store.load_account_code(tx_inputs.account().code());
         for (account, _) in self.foreign_account_inputs.values() {
             mast_store.load_account_code(account.code());
         }
         for mast_forest in &self.code_to_register {
             mast_store.insert(Arc::clone(mast_forest));
+        }
+        // Load these last, so that their debug info is not replaced by forests without it.
+        for loaded_package in self.loaded_packages {
+            mast_store.insert_loaded(loaded_package);
         }
 
         let source_manager =
@@ -424,4 +446,19 @@ impl<'chain> MockTransactionBuilder<'chain> {
             code_to_register: self.code_to_register,
         })
     }
+}
+
+// HELPERS
+// ================================================================================================
+
+/// Returns `true` if [error messages](MockTransactionBuilder#error-messages) are enabled.
+///
+/// This is an environment variable rather than a feature, so that switching does not recompile the
+/// tests.
+fn is_debug_enabled() -> bool {
+    #[cfg(any(feature = "std", test))]
+    return std::env::var_os("MIDEN_TESTING_DEBUG").is_some_and(|value| value == "1");
+
+    #[cfg(not(any(feature = "std", test)))]
+    false
 }

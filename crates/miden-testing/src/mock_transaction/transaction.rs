@@ -493,7 +493,7 @@ impl DataStore for MockTransaction {
         async move { Ok(self.code_to_register.clone()) }
     }
 
-    /// Returns the forest from the MAST store, which keeps the debug info of the default libraries,
+    /// Returns the forest from the MAST store, which keeps the debug info of the loaded packages,
     /// or otherwise from the code registry.
     fn get_mast_forest(
         &self,
@@ -517,6 +517,7 @@ mod tests {
     use std::string::ToString;
 
     use miden_protocol::errors::tx_kernel::ERR_TX_COMPUTE_FEE_EXTRA_CYCLES_NOT_U32;
+    use miden_standards::code_builder::CodeBuilder;
 
     use crate::{Auth, MockChain};
 
@@ -529,7 +530,7 @@ mod tests {
         let account = builder.add_existing_mock_account(Auth::IncrNonce)?;
         let mock_chain = builder.build()?;
 
-        let mock_tx = mock_chain.build_transaction(account).build()?;
+        let mock_tx = mock_chain.build_transaction(account).load_default_packages().build()?;
 
         // A value that exceeds u32::MAX triggers the `u32assert` inside `compute_fee`.
         let code = format!(
@@ -557,6 +558,42 @@ mod tests {
             rendered.contains(expected_error.message()),
             "rendered error should contain the masm error message",
         );
+
+        Ok(())
+    }
+
+    /// The code of a custom package that the chain does not register executes with debug info if
+    /// the package is loaded.
+    #[tokio::test]
+    async fn loaded_package_renders_masm_error_message() -> anyhow::Result<()> {
+        const ERROR_MESSAGE: &str = "custom package error message";
+
+        let library = CodeBuilder::default().compile_component_code(
+            "custom::library",
+            format!(r#"pub proc fail push.0 assert.err="{ERROR_MESSAGE}" end"#),
+        )?;
+        let tx_script = CodeBuilder::default()
+            .with_dynamically_linked_package(&library)?
+            .compile_tx_script(
+                "use custom::library @transaction_script pub proc main exec.library::fail end",
+            )?;
+
+        let mut builder = MockChain::builder();
+        let account = builder.add_existing_mock_account(Auth::IncrNonce)?;
+        let mock_chain = builder.build()?;
+
+        let Err(error) = mock_chain
+            .build_transaction(account)
+            .tx_script(tx_script)
+            .load_package(library.as_package())
+            .build()?
+            .execute()
+            .await
+        else {
+            anyhow::bail!("execution should fail in the custom package");
+        };
+
+        assert!(error.to_string().contains(ERROR_MESSAGE), "unexpected error: {error}");
 
         Ok(())
     }

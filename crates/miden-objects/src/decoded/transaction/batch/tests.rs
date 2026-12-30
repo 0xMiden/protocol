@@ -165,3 +165,16 @@ fn embedded_logs_roundtrip_requires_logs_of_each_transaction() {
         "{error}"
     );
 }
+
+#[test]
+fn batch_code_patch_roundtrips_contained_dependencies() {
+    let transaction_patch = TransactionCodePatch::mock();
+    let created_procedure = transaction_patch.created_procedures().pop_first().unwrap();
+    let code_patch =
+        BatchCodePatch::new(transaction_patch.mast().clone(), [created_procedure]).unwrap();
+
+    let wire = proto::transaction::BatchCodePatch::from(&code_patch);
+    let wire = proto::transaction::BatchCodePatch::decode(wire.encode_to_vec().as_slice()).unwrap();
+
+    assert_eq!(wire.decode_and_verify().unwrap(), code_patch);
+}

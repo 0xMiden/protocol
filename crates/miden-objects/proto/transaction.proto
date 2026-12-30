@@ -2,6 +2,7 @@ syntax = "proto3";
 package transaction;
 
 import "account.proto";
+import "account_state.proto";
 import "block_number.proto";
 import "note.proto";
 import "primitives.proto";
@@ -115,11 +116,10 @@ message TransactionArgs {
   repeated NoteArgument note_args = 3;
   primitives.AdviceInputs advice_inputs = 4;
   primitives.Word auth_args = 5;
-  optional account.AccountCodeUpgrade account_code_upgrade = 6;
+  account.AccountUpgrade account_upgrade = 6;
   repeated note.NoteRecipient output_note_recipients = 7;
   repeated BoundSignature signatures = 8;
   optional IesSealSeed ies_seal_seed = 9;
-  optional account.AccountStorageUpgrade account_storage_upgrade = 10;
 }
 
 message LogTopic {

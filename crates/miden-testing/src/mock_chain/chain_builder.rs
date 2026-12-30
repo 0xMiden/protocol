@@ -19,6 +19,8 @@ const DEFAULT_VALIDATOR_COUNT: usize = 3;
 // ================================================================================================
 
 use itertools::Itertools;
+use miden_agglayer::agglayer_package;
+use miden_processor::LoadedMastForest;
 use miden_protocol::account::{
     Account,
     AccountBuilder,
@@ -53,15 +55,18 @@ use miden_protocol::crypto::merkle::smt::Smt;
 use miden_protocol::crypto::rand::EidosRandomCoin;
 use miden_protocol::errors::NoteError;
 use miden_protocol::note::{Note, NoteDetails, NoteScriptRoot, NoteType};
+use miden_protocol::package::loaded_mast_forest_from_package;
 use miden_protocol::protocol_config::ProtocolConfig;
 use miden_protocol::testing::account_id::ACCOUNT_ID_FEE_FAUCET;
 use miden_protocol::testing::random_secret_key::random_secret_key;
 use miden_protocol::transaction::{RawOutputNote, TransactionKernel};
 use miden_protocol::utils::sync::LazyLock;
+use miden_protocol::vm::Package;
 use miden_protocol::{CoreLibrary, MAX_OUTPUT_NOTES_PER_BATCH, MastForest, ProtocolLib, Word};
 use miden_standards::StandardsLib;
 use miden_standards::account::access::{AccessControl, Authority, Pausable, PausableManager};
 use miden_standards::account::auth::{AuthNetworkAccount, SponsorshipPolicy};
+use miden_standards::account::components::StandardAccountComponent;
 use miden_standards::account::faucets::{FungibleFaucet, NonFungibleFaucet, TokenName};
 use miden_standards::account::fees::{BasicConstantFeePolicy, FeePolicyManager};
 use miden_standards::account::note_creator::NoteCreator;
@@ -75,6 +80,8 @@ use miden_standards::account::policies::{
 use miden_standards::account::wallets::BasicWallet;
 use miden_standards::note::{BurnNote, MintNote, P2idNote, P2ideNote, SwapNote, TxFeeNote};
 use miden_standards::testing::account_component::MockAccountComponent;
+use miden_tx::TransactionMastStore;
+use miden_usdcx::UsdcxLibrary;
 use rand::RngExt;
 
 use crate::mock_chain::chain::AccountAuthenticator;
@@ -809,7 +816,7 @@ impl MockChainBuilder {
     // ----------------------------------------------------------------------------------------
 
     /// Adds `mast_forest` to the code that the initial chain state registers, in addition to the
-    /// default libraries.
+    /// default packages.
     pub fn add_registered_code(&mut self, mast_forest: Arc<MastForest>) {
         self.registered_code.push(mast_forest);
     }
@@ -1013,22 +1020,53 @@ impl Default for MockChainBuilder {
 // HELPERS
 // ================================================================================================
 
-/// The code registry of the default libraries, cached because merging them is expensive.
+/// The default packages with their debug info, cached because decoding it is expensive.
+static LOADED_DEFAULT_PACKAGES: LazyLock<Vec<LoadedMastForest>> = LazyLock::new(|| {
+    default_packages()
+        .iter()
+        .map(|package| loaded_mast_forest_from_package(package))
+        .collect()
+});
+
+/// The code registry of the default packages, cached because merging them is expensive.
 static DEFAULT_CODE_REGISTRY: LazyLock<Result<CodeRegistry, MastForestError>> =
     LazyLock::new(|| {
-        let libraries = [
-            TransactionKernel::package(),
-            CoreLibrary::default().package(),
-            ProtocolLib::default().package(),
-            StandardsLib::default().package(),
-        ];
-        let (mast, _) =
-            MastForest::merge(libraries.iter().map(|library| library.mast_forest().as_ref()))?;
+        let (mast, _) = MastForest::merge(
+            default_packages().iter().map(|package| package.mast_forest().as_ref()),
+        )?;
 
         Ok(CodeRegistry::new(Arc::new(mast)))
     });
 
-/// Returns the genesis code registry: the default libraries, the code of the public genesis
+/// Returns the transaction kernel, all libraries of this workspace and the standard account
+/// components.
+///
+/// Some components contain code that is not part of the libraries, e.g. auth procedures.
+fn default_packages() -> Vec<Arc<Package>> {
+    let libraries = [
+        TransactionKernel::package(),
+        CoreLibrary::default().package(),
+        ProtocolLib::default().package(),
+        StandardsLib::default().package(),
+        Arc::new(agglayer_package()),
+        UsdcxLibrary::default().package(),
+    ];
+    let components = StandardAccountComponent::all_codes()
+        .iter()
+        .map(|code| Arc::new(code.as_package().clone()));
+
+    libraries.into_iter().chain(components).collect()
+}
+
+/// Loads the [`default_packages`] into `mast_store`, so that errors raised in their code carry
+/// messages.
+pub(crate) fn load_default_packages(mast_store: &TransactionMastStore) {
+    for loaded_package in LOADED_DEFAULT_PACKAGES.iter() {
+        mast_store.insert_loaded(loaded_package.clone());
+    }
+}
+
+/// Returns the genesis code registry: the default code, the code of the public genesis
 /// accounts and the scripts of the public genesis notes.
 ///
 /// The genesis block carries only the [minimal](miden_protocol::account::AccountCode::to_minimal)
@@ -1039,7 +1077,7 @@ fn genesis_code_registry(
 ) -> anyhow::Result<CodeRegistry> {
     let default_registry = default_code_registry()?;
     let public_forests: Vec<_> = public_forests.collect();
-    // Merging rebuilds the large forest of the default libraries, so skip it if possible.
+    // Merging rebuilds the large forest of the default code, so skip it if possible.
     if public_forests.is_empty() {
         return Ok(default_registry);
     }
@@ -1053,7 +1091,7 @@ fn genesis_code_registry(
     Ok(CodeRegistry::new(Arc::new(mast)))
 }
 
-/// Returns the code registry with the default libraries that other code can reference.
+/// Returns the code registry with the default code that other code can reference.
 ///
 /// It contains all procedures of the transaction kernel, because code references
 /// `exec_kernel_proc` for each `syscall`. The genesis code tree is derived from its procedure
@@ -1062,5 +1100,5 @@ fn default_code_registry() -> anyhow::Result<CodeRegistry> {
     DEFAULT_CODE_REGISTRY
         .as_ref()
         .cloned()
-        .map_err(|error| anyhow::anyhow!("failed to merge the default libraries: {error}"))
+        .map_err(|error| anyhow::anyhow!("failed to merge the default code: {error}"))
 }

@@ -13,6 +13,7 @@ pub use core::{
     AccountId,
     AccountIdV1,
     AccountStorageUpgrade,
+    AccountUpgrade,
     AccountVersionError,
     AccountWitness,
 };
