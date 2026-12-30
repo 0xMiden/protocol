@@ -3,7 +3,6 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
-use miden_core::advice::AdviceMap;
 use miden_core::mast::{MastForest, MastForestMergeSource, SparseMastForest};
 use miden_core::prettier::PrettyPrint;
 use miden_mast_package::debug_info::PackageDebugInfo;
@@ -288,9 +287,6 @@ impl AccountCode {
     /// dynamically remain external nodes. The upgraded code of a private account is therefore only
     /// as complete as the forests that provide its code.
     ///
-    /// The advice map of the upgraded code combines the advice maps of the forests that provide its
-    /// code, where the entries of `procedure_forests` override the ones of this code.
-    ///
     /// # Errors
     ///
     /// Returns an error if:
@@ -350,10 +346,7 @@ impl AccountCode {
             }
         }
 
-        // The advice map of a later forest overrides the entries of an earlier one, so that the
-        // entries of `procedure_forests` override the ones of this code.
         let mut sparse_forests = Vec::new();
-        let mut advice_map = AdviceMap::default();
         for (source_forest, node_ids) in source_forests.iter().zip(&node_ids) {
             if node_ids.is_empty() {
                 continue;
@@ -362,7 +355,6 @@ impl AccountCode {
                 SparseMastForest::from_procedure_roots(source_forest, node_ids)
                     .map_err(AccountCodeUpgradeError::MastForest)?,
             );
-            advice_map.extend(source_forest.advice_map().clone());
         }
         let external_forest = create_external_node_forest(external_procedures)
             .map_err(AccountCodeUpgradeError::MastForest)?;
@@ -375,7 +367,6 @@ impl AccountCode {
                 .chain(core::iter::once(MastForestMergeSource::from(&external_forest))),
         )
         .map_err(AccountCodeUpgradeError::MastForest)?;
-        let mast = mast.with_advice_map(advice_map);
 
         Self::from_parts(Arc::new(mast), procedures)
             .map_err(AccountCodeUpgradeError::InvalidUpgradedCode)

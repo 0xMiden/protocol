@@ -9,7 +9,6 @@ use crate::Word;
 use crate::assembly::Path;
 use crate::assembly::mast::{MastForest, MastNodeId};
 use crate::script::{MastForestScript, MastForestScriptError};
-use crate::vm::AdviceMap;
 
 // TRANSACTION SCRIPT ROOT
 // ================================================================================================
@@ -123,15 +122,6 @@ impl TransactionScript {
     pub fn entrypoint(&self) -> MastNodeId {
         self.0.entrypoint()
     }
-
-    /// Returns a new [TransactionScript] with the provided advice map entries merged into the
-    /// underlying [MastForest].
-    ///
-    /// This allows adding advice map entries to an already-compiled transaction script,
-    /// which is useful when the entries are determined after script compilation.
-    pub fn with_advice_map(self, advice_map: AdviceMap) -> Self {
-        Self(self.0.with_advice_map(advice_map))
-    }
 }
 
 impl PartialEq for TransactionScript {
@@ -171,8 +161,6 @@ impl Eq for TransactionScript {}
 
 #[cfg(test)]
 mod tests {
-    use miden_core::advice::AdviceMap;
-
     use super::TransactionScript;
 
     /// A minimal transaction script source with a single `@transaction_script` procedure.
@@ -195,38 +183,6 @@ mod tests {
         let script = TransactionScript::from_package(&package).unwrap();
 
         assert!(script.loaded_mast_forest().package_debug_info().unwrap().is_some());
-    }
-
-    #[test]
-    fn test_transaction_script_with_advice_map() {
-        use miden_core::{Felt, Word};
-
-        use crate::testing::assembler::assemble_test_package;
-
-        let package = assemble_test_package(
-            "test-tx-script-with-advice-map",
-            "test::tx_script_with_advice_map",
-            TX_SCRIPT_SOURCE,
-        );
-        let script = TransactionScript::from_package(&package).unwrap();
-        assert!(script.mast().advice_map().is_empty());
-
-        // Empty advice map should be a no-op
-        let original_root = script.root();
-        let script = script.with_advice_map(AdviceMap::default());
-        assert_eq!(original_root, script.root());
-
-        // Non-empty advice map should add entries
-        let key = Word::from([1u32, 2, 3, 4]);
-        let value = vec![Felt::new_unchecked(42), Felt::new_unchecked(43)];
-        let mut advice_map = AdviceMap::default();
-        advice_map.insert(key, value.clone());
-
-        let script = script.with_advice_map(advice_map);
-
-        let mast = script.mast();
-        let stored = mast.advice_map().get(&key).expect("entry should be present");
-        assert_eq!(stored.as_ref(), value.as_slice());
     }
 
     #[test]

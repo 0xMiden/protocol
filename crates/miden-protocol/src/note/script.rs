@@ -11,7 +11,6 @@ use crate::assembly::mast::{MastForest, MastNodeId};
 use crate::code::ProcedureRoot;
 use crate::errors::NoteError;
 use crate::script::MastForestScript;
-use crate::vm::AdviceMap;
 use crate::{PrettyPrint, Word};
 
 /// The attribute name used to mark the entrypoint procedure in a note script package.
@@ -142,15 +141,6 @@ impl NoteScript {
     pub fn clear_debug_info(&mut self) {
         self.0.clear_debug_info();
     }
-
-    /// Returns a new [NoteScript] with the provided advice map entries merged into the
-    /// underlying [MastForest].
-    ///
-    /// This allows adding advice map entries to an already-compiled note script,
-    /// which is useful when the entries are determined after script compilation.
-    pub fn with_advice_map(self, advice_map: AdviceMap) -> Self {
-        Self(self.0.with_advice_map(advice_map))
-    }
 }
 
 impl PartialEq for NoteScript {
@@ -193,7 +183,6 @@ impl Display for NoteScript {
 mod tests {
 
     use super::NoteScript;
-    use crate::Felt;
     use crate::testing::assembler::assemble_test_package;
     use crate::testing::note::DEFAULT_NOTE_SCRIPT;
 
@@ -207,39 +196,6 @@ mod tests {
         let note_script = NoteScript::from_package(&package).unwrap();
 
         assert!(note_script.loaded_mast_forest().package_debug_info().unwrap().is_some());
-    }
-
-    #[test]
-    fn test_note_script_with_advice_map() {
-        use miden_core::advice::AdviceMap;
-
-        use crate::Word;
-
-        let package = assemble_test_package(
-            "test-note-script-with-advice-map",
-            "test::note_with_advice_map",
-            DEFAULT_NOTE_SCRIPT,
-        );
-        let script = NoteScript::from_package(&package).unwrap();
-
-        assert!(script.mast().advice_map().is_empty());
-
-        // Empty advice map should be a no-op
-        let original_root = script.root();
-        let script = script.with_advice_map(AdviceMap::default());
-        assert_eq!(original_root, script.root());
-
-        // Non-empty advice map should add entries
-        let key = Word::from([5u32, 6, 7, 8]);
-        let value = vec![Felt::new_unchecked(100)];
-        let mut advice_map = AdviceMap::default();
-        advice_map.insert(key, value.clone());
-
-        let script = script.with_advice_map(advice_map);
-
-        let mast = script.mast();
-        let stored = mast.advice_map().get(&key).expect("entry should be present");
-        assert_eq!(stored.as_ref(), value.as_slice());
     }
 
     #[test]

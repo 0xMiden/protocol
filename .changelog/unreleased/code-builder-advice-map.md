@@ -1,0 +1,1 @@
+[BREAKING] Removed the advice map methods of `CodeBuilder` and `with_advice_map` from `NoteScript`, `TransactionScript` and `AccountComponentCode`, and `AccountCode::apply_upgrade` no longer keeps advice map entries; provide the data through `TransactionArgs` instead.

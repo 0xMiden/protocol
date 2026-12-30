@@ -11,7 +11,6 @@ use thiserror::Error;
 use crate::assembly::Path;
 use crate::package::{loaded_mast_forest, package_debug_info};
 use crate::utils::create_external_node_forest;
-use crate::vm::AdviceMap;
 use crate::{MastForest, MastNodeId, Word};
 
 // MAST FOREST SCRIPT ERROR
@@ -184,21 +183,6 @@ impl MastForestScript {
     /// package attached.
     pub fn with_package_debug_info(mut self, package: &Package) -> Self {
         self.package_debug_info = package_debug_info(package);
-        self
-    }
-
-    /// Returns a new [MastForestScript] with the provided advice map entries merged into the
-    /// underlying [MastForest].
-    ///
-    /// This allows adding advice map entries to an already-compiled program, which is useful when
-    /// the entries are determined after compilation.
-    pub fn with_advice_map(mut self, advice_map: AdviceMap) -> Self {
-        if advice_map.is_empty() {
-            return self;
-        }
-
-        let mast = (*self.mast).clone().with_advice_map(advice_map);
-        self.mast = Arc::new(mast);
         self
     }
 }

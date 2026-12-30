@@ -1,11 +1,11 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use miden_protocol::WORD_SIZE;
 use miden_protocol::account::AccountId;
 use miden_protocol::asset::Asset;
 use miden_protocol::crypto::rand::EidosRandomCoin;
 use miden_protocol::note::{Note, NoteType};
-use miden_protocol::vm::AdviceMap;
 use miden_standards::code_builder::CodeBuilder;
 use miden_standards::testing::note::NoteBuilder;
 use rand::rngs::SmallRng;
@@ -17,6 +17,9 @@ use rand::{RngExt, SeedableRng};
 /// The default expiration delta of `miden::standards::expiration`, which standard procedures that
 /// read mutable account state through FPI apply to the transaction.
 pub const DEFAULT_EXPIRATION_BLOCK_DELTA: u32 = 20;
+
+/// The memory address to which the script of a `SPAWN` note writes the words of an attachment.
+const ATTACHMENT_PTR: usize = 0;
 
 // HELPER MACROS
 // ================================================================================================
@@ -241,24 +244,21 @@ where
         .metadata()
         .sender();
 
-    let (note_code, advice_map) = note_script_that_creates_notes(sender_id, output_notes)?;
+    let note_code = note_script_that_creates_notes(sender_id, output_notes)?;
 
     let note = NoteBuilder::new(sender_id, SmallRng::from_rng(&mut rand::rng()))
         .code(note_code)
-        .advice_map(advice_map)
         .dynamically_linked_packages(CodeBuilder::mock_packages())
         .build()?;
 
     Ok(note)
 }
 
-/// Returns the code for a note that creates all notes in `output_notes`, along with an
-/// advice map containing the elements for any attachments keyed by their commitment.
+/// Returns the code for a note that creates all notes in `output_notes`.
 fn note_script_that_creates_notes<'note>(
     sender_id: AccountId,
     output_notes: impl Iterator<Item = &'note Note>,
-) -> anyhow::Result<(String, AdviceMap)> {
-    let mut advice_map = AdviceMap::default();
+) -> anyhow::Result<String> {
     let mut out = String::from("use miden::protocol::output_note\n\n@note_script\npub proc main\n");
 
     for (idx, note) in output_notes.into_iter().enumerate() {
@@ -302,21 +302,30 @@ fn note_script_that_creates_notes<'note>(
 
         for attachment in note.attachments().iter() {
             let attachment_scheme = attachment.attachment_scheme().as_u16();
-            let commitment = attachment.content().to_commitment();
+
+            for (word_idx, word) in attachment.content().as_words().iter().enumerate() {
+                out.push_str(&format!(
+                    "
+                      push.{word}
+                      push.{word_ptr} mem_storew_le dropw
+                      # => [note_idx]
+                    ",
+                    word_ptr = ATTACHMENT_PTR + word_idx * WORD_SIZE,
+                ));
+            }
 
             out.push_str(&format!(
                 "
                       dup
-                      push.{commitment}
+                      push.{ATTACHMENT_PTR}
+                      push.{num_words}
                       push.{attachment_scheme}
-                      # => [attachment_scheme, ATTACHMENT_COMMITMENT, note_idx, note_idx]
-                      exec.output_note::add_attachment
+                      # => [attachment_scheme, num_words, attachment_ptr, note_idx, note_idx]
+                      exec.output_note::add_attachment_from_memory
                       # => [note_idx]
                     ",
+                num_words = attachment.num_words(),
             ));
-
-            // Add the elements to the advice map keyed by the commitment.
-            advice_map.insert(commitment, attachment.content().to_elements());
         }
 
         for asset in note.assets().iter() {
@@ -342,5 +351,5 @@ fn note_script_that_creates_notes<'note>(
 
     out.push_str("repeat.5 dropw end\nend");
 
-    Ok((out, advice_map))
+    Ok(out)
 }
