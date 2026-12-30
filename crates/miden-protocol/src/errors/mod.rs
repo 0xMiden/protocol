@@ -146,6 +146,8 @@ pub enum AccountError {
         "account code procedures following the authentication procedure are not sorted in ascending order"
     )]
     AccountCodeProceduresUnsorted,
+    #[error("failed to build account code mast forest from procedure roots")]
+    AccountCodeMastForest(#[source] MastForestError),
     #[error("failed to assemble account component:\n{}", PrintDiagnostic::new(.0))]
     AccountComponentAssemblyError(Report),
     #[error("failed to merge components into one account code mast forest")]
