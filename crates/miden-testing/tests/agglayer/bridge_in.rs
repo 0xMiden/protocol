@@ -5,6 +5,7 @@ use alloc::string::String;
 use anyhow::Context;
 use miden_agglayer::errors::{
     ERR_CLAIM_ALREADY_SPENT,
+    ERR_CLAIM_AMOUNT_IS_ZERO,
     ERR_CLAIM_LEAF_DESTINATION_NETWORK_MISMATCH,
     ERR_GER_NOT_FOUND,
     ERR_TOKEN_NOT_REGISTERED,
@@ -23,6 +24,7 @@ use miden_agglayer::{
     UpdateGerNote,
     agglayer_package,
 };
+use miden_crypto::hash::keccak::{Keccak256, Keccak256Digest};
 use miden_protocol::Felt;
 use miden_protocol::account::auth::AuthScheme;
 use miden_protocol::account::{Account, AccountId, AccountType};
@@ -34,7 +36,7 @@ use miden_standards::account::policies::MintPolicy;
 use miden_standards::account::wallets::BasicWallet;
 use miden_standards::code_builder::CodeBuilder;
 use miden_standards::errors::standards::ERR_MINT_NOTE_ASSET_NOT_FROM_THIS_FAUCET;
-use miden_standards::interop::eth::{EthAddress, EthEmbeddedAccountId};
+use miden_standards::interop::eth::{EthAddress, EthAmount, EthEmbeddedAccountId};
 use miden_standards::note::{FeeSponsorshipNote, P2idNote, StandardNote};
 use miden_standards::testing::account_component::IncrNonceAuthComponent;
 use miden_standards::testing::mock_account::MockAccountExt;
@@ -55,6 +57,7 @@ use super::test_utils::{
     create_existing_priced_bridge,
     find_output_note,
     priced_faucet_builder,
+    setup_bridge,
 };
 
 // CONSTANTS
@@ -2036,5 +2039,99 @@ async fn test_reregister_clears_prior_token_key() -> anyhow::Result<()> {
     let result = claim_tx.execute().await;
     assert_transaction_executor_error!(result, ERR_TOKEN_NOT_REGISTERED);
 
+    Ok(())
+}
+
+/// Regression test for #4397: rejects dust claims (`0 < x < 10^scale`, `y == 0`) before burning
+/// the nullifier or emitting an unconsumable zero-amount MINT note.
+#[tokio::test]
+async fn test_claim_rejects_dust_zero_amount() -> anyhow::Result<()> {
+    let mut builder = MockChain::builder();
+    let setup = setup_bridge(&mut builder)?;
+    let (mut proof, mut leaf, ..) = ClaimDataSource::L1ToMiden.get_data();
+
+    // Replace the leaf amount with dust (0 < x < 10^scale) and recompute the Merkle root and GER.
+    leaf.amount = EthAmount::from_uint_str("9999999999").unwrap();
+    let dust_scaled = leaf.amount.scale_to_asset_amount(10)?;
+    assert_eq!(dust_scaled, Felt::ZERO);
+    let (on, dn) = (leaf.origin_network.to_be_bytes(), leaf.destination_network.to_be_bytes());
+    let packed = [
+        &[0u8][..],
+        &on,
+        leaf.origin_token_address.as_bytes(),
+        &dn,
+        leaf.destination_address.as_bytes(),
+        leaf.amount.as_bytes(),
+        leaf.metadata_hash.as_bytes(),
+    ]
+    .concat();
+    let mut root = Keccak256::hash(&packed);
+    for s in &proof.smt_proof_local_exit_root {
+        root = Keccak256::merge(&[root, Keccak256Digest::from(*s.as_bytes())]);
+    }
+    proof.mainnet_exit_root = ExitRoot::new(<[u8; 32]>::from(root));
+    let rollup = Keccak256Digest::from(*proof.rollup_exit_root.as_bytes());
+    let ger = ExitRoot::new(<[u8; 32]>::from(Keccak256::merge(&[root, rollup])));
+
+    let (bid, mid) = (setup.bridge.id(), setup.faucet_manager.id());
+    let faucet = create_existing_agglayer_faucet(
+        builder.rng_mut().random(),
+        "AggLayer Token",
+        "AGG",
+        8u8,
+        FungibleAsset::MAX_AMOUNT.into(),
+        Felt::ZERO,
+        bridge_admin_account_id(),
+        bid,
+    );
+    builder.add_account(faucet.clone())?;
+    let [cfg_dust, cfg_unscaled] = [10, 0].map(|scale| {
+        let meta = ConversionMetadata {
+            faucet_account_id: faucet.id(),
+            origin_token_address: leaf.origin_token_address,
+            scale,
+            origin_network: leaf.origin_network,
+            is_native: false,
+            metadata_hash: leaf.metadata_hash,
+        };
+        ConfigAggBridgeNote::create(meta, mid, bid, builder.rng_mut()).unwrap()
+    });
+    let update_ger = UpdateGerNote::create(ger, setup.ger_injector.id(), bid, builder.rng_mut())?;
+    for n in [&cfg_dust, &cfg_unscaled, &update_ger] {
+        builder.add_output_note(RawOutputNote::Full(n.clone()));
+    }
+    let [dust_claim, valid_claim] =
+        [dust_scaled, leaf.amount.scale_to_asset_amount(0)?].map(|miden_claim_amount| {
+            let s = ClaimNoteStorage {
+                proof_data: proof.clone(),
+                leaf_data: leaf.clone(),
+                miden_claim_amount,
+            };
+            ClaimNote::create(s, bid, mid, builder.rng_mut()).unwrap()
+        });
+
+    // Phase 1 (scale=10) rejects the dust claim; phase 2 (scale=0) claims the same leaf, proving
+    // the proof/GER are valid and the rejected dust claim left the nullifier unspent.
+    let mut chain = builder.build()?;
+    for (notes, claim, expect_ok) in [
+        (vec![cfg_dust.id(), update_ger.id()], dust_claim, false),
+        (vec![cfg_unscaled.id()], valid_claim, true),
+    ] {
+        let tb = chain.build_transaction(bid).authenticated_input_notes(notes);
+        let tx = tb.build()?.execute().await?;
+        chain.add_pending_executed_transaction(&tx)?;
+        chain.prove_next_block()?;
+        let f = vec![chain.get_foreign_account_inputs(faucet.id())?];
+        let tb = chain
+            .build_transaction(bid)
+            .unauthenticated_input_note(claim)
+            .foreign_accounts(f);
+        let res = tb.build()?.execute().await;
+        if expect_ok {
+            assert_eq!(res?.output_notes().num_notes(), 1);
+        } else {
+            assert_transaction_executor_error!(res, ERR_CLAIM_AMOUNT_IS_ZERO);
+        }
+    }
     Ok(())
 }

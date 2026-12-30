@@ -422,11 +422,13 @@ in the map the procedure panics with `ERR_GER_ALREADY_REGISTERED`.
 | **Inputs** | `[PROOF_DATA_KEY, LEAF_DATA_KEY, faucet_mint_amount, pad(7)]` on the operand stack; proof data and leaf data in the advice map keyed by `PROOF_DATA_KEY` and `LEAF_DATA_KEY` respectively |
 | **Outputs** | `[pad(16)]` |
 | **Context** | Consuming a `CLAIM` note on the bridge account |
-| **Panics** | Bridge is paused; leaf `destination_network` does not match the bridge's configured network ID; invalid leaf type; GER not known; global index invalid; Merkle proof verification failed; (origin token address, origin network) pair not in token registry; claim already spent; amount conversion mismatch |
+| **Panics** | Bridge is paused; `faucet_mint_amount` is zero; leaf `destination_network` does not match the bridge's configured network ID; invalid leaf type; GER not known; global index invalid; Merkle proof verification failed; (origin token address, origin network) pair not in token registry; claim already spent; amount conversion mismatch |
 
 Validates a bridge-in claim and creates a MINT note targeting the faucet:
 
-1. Pipes proof data and leaf data from the advice map into memory, verifying preimage
+1. Asserts `faucet_mint_amount` is non-zero (panicking with `ERR_CLAIM_AMOUNT_IS_ZERO` before
+   burning the nullifier or creating an output note), then pipes proof data and leaf data from the
+   advice map into memory, verifying preimage
    integrity, then asserts the leaf's `destination_network` matches the bridge's configured
    network ID (read from the `agglayer::bridge::network_id` storage slot) after `swap_u32_bytes`
    on the LE-packed limb (same convention as other AggLayer bridge-in u32 felts in memory).
