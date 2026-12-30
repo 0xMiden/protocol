@@ -40,6 +40,7 @@ use crate::account::{
     StorageMapKey,
     StorageSlotId,
     StorageSlotName,
+    StorageSlotType,
 };
 use crate::address::AddressType;
 use crate::asset::AssetClass;
@@ -145,6 +146,8 @@ pub enum AccountError {
         "account code procedures following the authentication procedure are not sorted in ascending order"
     )]
     AccountCodeProceduresUnsorted,
+    #[error("failed to build account code mast forest from procedure roots")]
+    AccountCodeMastForest(#[source] MastForestError),
     #[error("failed to assemble account component:\n{}", PrintDiagnostic::new(.0))]
     AccountComponentAssemblyError(Report),
     #[error("failed to merge components into one account code mast forest")]
@@ -384,6 +387,30 @@ pub enum AccountCodeUpgradeError {
     EncodedRootCountMismatch,
     #[error("procedure roots of the encoded account code upgrade must be sorted and unique")]
     EncodedRootsNotSorted,
+}
+
+// ACCOUNT STORAGE UPGRADE ERROR
+// ================================================================================================
+
+#[derive(Debug, Error)]
+pub enum AccountStorageUpgradeError {
+    #[error(
+        "account storage upgrade creates {0} slots but it may create at most {max}",
+        max = AccountStorage::MAX_NUM_STORAGE_SLOTS
+    )]
+    TooManyCreatedSlots(usize),
+    #[error("account storage upgrade creates slot {0} multiple times")]
+    DuplicateCreatedSlot(StorageSlotName),
+    #[error("account storage upgrade cannot remove slot {0} because slot removal is not supported")]
+    SlotRemovalUnsupported(StorageSlotName),
+    #[error(
+        "account storage upgrade cannot change the type of slot {slot_name} from {old_type} to {new_type}"
+    )]
+    SlotTypeChanged {
+        slot_name: StorageSlotName,
+        old_type: StorageSlotType,
+        new_type: StorageSlotType,
+    },
 }
 
 // ACCOUNT COMPONENT NAME ERROR
@@ -1928,6 +1955,9 @@ pub enum CodePatchError {
 
     #[error("dependency {0} of code patch is also a created procedure")]
     DependencyIsCreatedProcedure(ProcedureRoot),
+
+    #[error("contained dependency {0} of code patch is not a node of its MAST forest")]
+    ContainedDependencyNotInForest(ProcedureRoot),
 
     #[error("node {0} of the code patch MAST forest is not reachable from a created procedure")]
     UnreachableMastNode(Word),

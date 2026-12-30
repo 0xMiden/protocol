@@ -10,7 +10,9 @@ use miden_protocol::account::{
     AccountCodeUpgrade,
     AccountComponent,
     AccountId,
+    AccountStorageUpgrade,
     AccountType,
+    AccountUpgrade,
     StorageMap,
     StorageMapKey,
     StorageSlot,
@@ -1071,7 +1073,10 @@ fn build_upgrade_note(
     Ok(UpgradeNote::builder()
         .sender(sender)
         .target(target)
-        .code_upgrade(AccountCodeUpgrade::from_code_diff(current_code, new_code))
+        .account_upgrade(AccountUpgrade::new(
+            AccountCodeUpgrade::compute_diff(current_code, new_code),
+            AccountStorageUpgrade::default(),
+        ))
         .serial_number(Word::from([1u32, 0, 0, 0]))
         .build()?
         .into())
@@ -1166,15 +1171,17 @@ async fn test_auth_network_account_creates_slots_via_note(
         StorageSlot::with_empty_map(StorageSlotName::new("miden::test::created_empty_map")?),
     ];
 
-    let mut note_builder = UpgradeNote::builder()
-        .sender(owner)
-        .target(account.id())
-        .code_upgrade(AccountCodeUpgrade::from_code_diff(account.code(), &new_code))
-        .serial_number(Word::from([1u32, 0, 0, 0]));
-    for slot in &created_slots {
-        note_builder = note_builder.create_slot(slot.clone());
-    }
-    let upgrade_note = Note::from(note_builder.build()?);
+    let upgrade_note = Note::from(
+        UpgradeNote::builder()
+            .sender(owner)
+            .target(account.id())
+            .account_upgrade(AccountUpgrade::new(
+                AccountCodeUpgrade::compute_diff(account.code(), &new_code),
+                AccountStorageUpgrade::new(created_slots.clone())?,
+            ))
+            .serial_number(Word::from([1u32, 0, 0, 0]))
+            .build()?,
+    );
 
     let mut builder = MockChain::builder();
     builder.add_account(account.clone())?;

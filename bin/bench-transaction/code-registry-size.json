@@ -1,17 +1,17 @@
 {
   "genesis_registry": {
     "procedures": 1659,
-    "nodes": 7701,
-    "serialized_bytes": 763002,
-    "hashless_bytes": 516570
+    "nodes": 7702,
+    "serialized_bytes": 763032,
+    "hashless_bytes": 516568
   },
   "groups": [
     {
       "name": "transaction kernel",
       "procedures": 73,
-      "nodes": 1126,
-      "serialized_bytes": 69774,
-      "hashless_bytes": 34638
+      "nodes": 1127,
+      "serialized_bytes": 69804,
+      "hashless_bytes": 34636
     },
     {
       "name": "core",
