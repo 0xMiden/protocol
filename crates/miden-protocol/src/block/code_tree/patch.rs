@@ -1,6 +1,6 @@
 use alloc::collections::BTreeSet;
 use alloc::sync::Arc;
-use alloc::vec;
+use alloc::vec::Vec;
 use core::marker::PhantomData;
 
 use miden_core::mast::MastNodeExt;
