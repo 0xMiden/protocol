@@ -55,6 +55,24 @@ fn public_note() -> Note {
     Note::with_attachments(assets, metadata, recipient, attachments)
 }
 
+fn code_upgrade() -> anyhow::Result<AccountCodeUpgrade> {
+    Ok(AccountCodeUpgrade::new(
+        BTreeSet::from([AccountProcedureRoot::from_raw(dummy_word(11))]),
+        BTreeSet::from([AccountProcedureRoot::from_raw(dummy_word(12))]),
+        Some(AccountProcedureRoot::from_raw(dummy_word(13))),
+    )?)
+}
+
+fn storage_upgrade() -> anyhow::Result<AccountStorageUpgrade> {
+    Ok(AccountStorageUpgrade::new([
+        StorageSlot::with_value(StorageSlotName::new("miden::test::value")?, dummy_word(14)),
+        StorageSlot::with_map(
+            StorageSlotName::new("miden::test::map")?,
+            StorageMap::with_entries([(StorageMapKey::from_raw(dummy_word(15)), dummy_word(16))])?,
+        ),
+    ])?)
+}
+
 #[test]
 fn public_output_note_roundtrips_through_protobuf() {
     let note = PublicOutputNote::new(public_note()).unwrap();
@@ -94,23 +112,9 @@ fn account_update_roundtrips_through_protobuf_bytes() {
 
 #[rstest]
 #[case::without_upgrade(AccountUpgrade::default())]
-#[case::with_upgrade(AccountUpgrade::new(
-    AccountCodeUpgrade::new(
-        BTreeSet::from([AccountProcedureRoot::from_raw(dummy_word(11))]),
-        BTreeSet::from([AccountProcedureRoot::from_raw(dummy_word(12))]),
-        Some(AccountProcedureRoot::from_raw(dummy_word(13))),
-    )?,
-    AccountStorageUpgrade::new([
-        StorageSlot::with_value(StorageSlotName::new("miden::test::value")?, dummy_word(14)),
-        StorageSlot::with_map(
-            StorageSlotName::new("miden::test::map")?,
-            StorageMap::with_entries([(
-                StorageMapKey::from_raw(dummy_word(15)),
-                dummy_word(16),
-            )])?,
-        ),
-    ])?,
-))]
+#[case::with_code_upgrade(AccountUpgrade::new(code_upgrade()?, AccountStorageUpgrade::default()))]
+#[case::with_storage_upgrade(AccountUpgrade::new(AccountCodeUpgrade::default(), storage_upgrade()?))]
+#[case::with_code_and_storage_upgrade(AccountUpgrade::new(code_upgrade()?, storage_upgrade()?))]
 fn transaction_args_roundtrip_normalizes_note_args_order(
     #[case] account_upgrade: AccountUpgrade,
 ) -> anyhow::Result<()> {

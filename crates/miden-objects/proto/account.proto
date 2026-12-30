@@ -52,12 +52,6 @@ message AccountCode {
   repeated primitives.Word procedure_roots = 2;
 }
 
-message AccountCodeUpgrade {
-  repeated primitives.Word removed_procedures = 1;
-  repeated primitives.Word added_procedures = 2;
-  optional primitives.Word new_auth_procedure = 3;
-}
-
 message StorageSlotId {
   primitives.Felt suffix = 1;
   primitives.Felt prefix = 2;

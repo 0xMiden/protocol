@@ -525,7 +525,7 @@ mod tests {
         };
         let current_code = with_advice_value(AccountCode::mock(), 1)?;
         let new_code = with_advice_value(add_code(NoopAuthComponent.into()), 2)?;
-        let upgrade = AccountCodeUpgrade::from_code_diff(&current_code, &new_code);
+        let upgrade = AccountCodeUpgrade::compute_diff(&current_code, &new_code);
 
         let upgraded_code = current_code.apply_upgrade(&upgrade, &[new_code.mast()])?;
 

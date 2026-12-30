@@ -274,10 +274,14 @@ mod tests {
     #[test]
     fn new_rejects_invalid_slots() -> anyhow::Result<()> {
         let slot = StorageSlot::with_empty_value(slot_name(0)?);
-        assert_matches!(
-            AccountStorageUpgrade::new([slot.clone(), slot.clone()]),
-            Err(AccountStorageUpgradeError::DuplicateCreatedSlot(name)) if &name == slot.name()
-        );
+        let same_name_slot =
+            StorageSlot::with_value(slot.name().clone(), Word::from([1, 2, 3, 4u32]));
+        for duplicate_slot in [slot.clone(), same_name_slot] {
+            assert_matches!(
+                AccountStorageUpgrade::new([slot.clone(), duplicate_slot]),
+                Err(AccountStorageUpgradeError::DuplicateCreatedSlot(name)) if &name == slot.name()
+            );
+        }
 
         let slots = (0..=AccountStorage::MAX_NUM_STORAGE_SLOTS)
             .map(|index| Ok(StorageSlot::with_empty_value(slot_name(index)?)))
@@ -313,19 +317,27 @@ mod tests {
     #[test]
     fn compute_diff_rejects_removed_and_retyped_slots() -> anyhow::Result<()> {
         let name = slot_name(0)?;
-        let old_storage = AccountStorage::new(vec![StorageSlot::with_empty_value(name.clone())])?;
-        let retyped_storage = AccountStorage::new(vec![StorageSlot::with_empty_map(name.clone())])?;
+        let value_storage = AccountStorage::new(vec![StorageSlot::with_empty_value(name.clone())])?;
+        let map_storage = AccountStorage::new(vec![StorageSlot::with_empty_map(name.clone())])?;
 
         assert_matches!(
-            AccountStorageUpgrade::compute_diff(&old_storage, &AccountStorage::default()),
+            AccountStorageUpgrade::compute_diff(&value_storage, &AccountStorage::default()),
             Err(AccountStorageUpgradeError::SlotRemovalUnsupported(slot_name)) if slot_name == name
         );
         assert_matches!(
-            AccountStorageUpgrade::compute_diff(&old_storage, &retyped_storage),
+            AccountStorageUpgrade::compute_diff(&value_storage, &map_storage),
             Err(AccountStorageUpgradeError::SlotTypeChanged {
                 slot_name,
                 old_type: StorageSlotType::Value,
                 new_type: StorageSlotType::Map,
+            }) if slot_name == name
+        );
+        assert_matches!(
+            AccountStorageUpgrade::compute_diff(&map_storage, &value_storage),
+            Err(AccountStorageUpgradeError::SlotTypeChanged {
+                slot_name,
+                old_type: StorageSlotType::Map,
+                new_type: StorageSlotType::Value,
             }) if slot_name == name
         );
 
