@@ -26,7 +26,6 @@ use miden_protocol::account::{
 };
 use miden_protocol::block::account_tree::AccountIdKey;
 use miden_protocol::errors::MasmError;
-use miden_protocol::transaction::RawOutputNote;
 use miden_protocol::{Felt, Hasher, Word};
 use miden_standards::account::access::PausableManager;
 use miden_standards::account::fees::ConstantFeeManager;
@@ -172,7 +171,7 @@ async fn test_config_agg_bridge_registers_faucet() -> anyhow::Result<()> {
         builder.rng_mut(),
     )?;
 
-    builder.add_output_note(RawOutputNote::Full(config_note.clone()));
+    builder.add_public_note(config_note.clone())?;
     let mock_chain = builder.build()?;
 
     // CONSUME THE CONFIG_AGG_BRIDGE NOTE WITH THE BRIDGE ACCOUNT
@@ -271,8 +270,8 @@ async fn test_config_agg_bridge_distinguishes_origin_network() -> anyhow::Result
         builder.rng_mut(),
     )?;
 
-    builder.add_output_note(RawOutputNote::Full(config_note_1.clone()));
-    builder.add_output_note(RawOutputNote::Full(config_note_2.clone()));
+    builder.add_public_note(config_note_1.clone())?;
+    builder.add_public_note(config_note_2.clone())?;
     let mut mock_chain = builder.build()?;
 
     // Consume the two registration notes in two separate transactions so each one writes its
@@ -368,7 +367,7 @@ async fn config_agg_bridge_non_admin_sender_reverts() -> anyhow::Result<()> {
         bridge_account.id(),
         builder.rng_mut(),
     )?;
-    builder.add_output_note(RawOutputNote::Full(config_note.clone()));
+    builder.add_public_note(config_note.clone())?;
 
     let mock_chain = builder.build()?;
 
@@ -484,8 +483,8 @@ async fn register_faucet_rejects_token_key_owned_by_another_faucet() -> anyhow::
         setup.bridge.id(),
         builder.rng_mut(),
     )?;
-    builder.add_output_note(RawOutputNote::Full(register_a.clone()));
-    builder.add_output_note(RawOutputNote::Full(register_b.clone()));
+    builder.add_public_note(register_a.clone())?;
+    builder.add_public_note(register_b.clone())?;
     let mut mock_chain = builder.build()?;
 
     let register_a_tx = mock_chain
@@ -589,8 +588,8 @@ async fn test_deregister_agg_faucet_clears_both_registries() -> anyhow::Result<(
         bridge_account.id(),
         builder.rng_mut(),
     )?;
-    builder.add_output_note(RawOutputNote::Full(config_note.clone()));
-    builder.add_output_note(RawOutputNote::Full(deregister_note.clone()));
+    builder.add_public_note(config_note.clone())?;
+    builder.add_public_note(deregister_note.clone())?;
 
     let mut mock_chain = builder.build()?;
 
@@ -731,8 +730,8 @@ async fn test_deregister_agg_faucet_clears_native_faucet() -> anyhow::Result<()>
         bridge_account.id(),
         builder.rng_mut(),
     )?;
-    builder.add_output_note(RawOutputNote::Full(config_note.clone()));
-    builder.add_output_note(RawOutputNote::Full(deregister_note.clone()));
+    builder.add_public_note(config_note.clone())?;
+    builder.add_public_note(deregister_note.clone())?;
 
     let mut mock_chain = builder.build()?;
 
@@ -880,12 +879,12 @@ async fn test_deregister_agg_faucet_rejects_invalid(
         DeregisterAggFaucetNote::create(faucet_id, sender, bridge_account.id(), builder.rng_mut())?;
 
     if let Some(note) = &config_note {
-        builder.add_output_note(RawOutputNote::Full(note.clone()));
+        builder.add_public_note(note.clone())?;
     }
     if let Some(note) = &prior_deregister_note {
-        builder.add_output_note(RawOutputNote::Full(note.clone()));
+        builder.add_public_note(note.clone())?;
     }
-    builder.add_output_note(RawOutputNote::Full(deregister_note.clone()));
+    builder.add_public_note(deregister_note.clone())?;
     let mut mock_chain = builder.build()?;
 
     if let Some(note) = config_note {

@@ -11,7 +11,6 @@ use miden_protocol::crypto::rand::EidosRandomCoin;
 use miden_protocol::errors::MasmError;
 use miden_protocol::errors::protocol::ERR_NOTE_TOO_MANY_STORAGE_ITEMS;
 use miden_protocol::note::Note;
-use miden_protocol::transaction::RawOutputNote;
 use miden_protocol::{Felt, Word};
 use miden_standards::errors::standards::{
     ERR_CONSTANT_FEE_POLICY_CONFIG_NOTE_IS_NOT_PUBLIC,
@@ -98,7 +97,7 @@ async fn config_note_schedules_fee() -> anyhow::Result<()> {
 
     let mut builder = MockChain::builder();
     builder.add_account(account.clone())?;
-    builder.add_output_note(RawOutputNote::Full(config_note.clone()));
+    builder.add_public_note(config_note.clone())?;
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
 
@@ -124,7 +123,7 @@ async fn non_owner_config_note_is_rejected() -> anyhow::Result<()> {
 
     let mut builder = MockChain::builder();
     builder.add_account(account.clone())?;
-    builder.add_output_note(RawOutputNote::Full(attacker_note.clone()));
+    builder.add_public_note(attacker_note.clone())?;
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
 
@@ -167,7 +166,7 @@ async fn config_note_with_wrong_storage_item_count_is_rejected(
 
     let mut builder = MockChain::builder();
     builder.add_account(account.clone())?;
-    builder.add_output_note(RawOutputNote::Full(malformed_note.clone()));
+    builder.add_public_note(malformed_note.clone())?;
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
 
@@ -201,7 +200,7 @@ async fn config_note_for_another_account_is_rejected() -> anyhow::Result<()> {
 
     let mut builder = MockChain::builder();
     builder.add_account(consuming_account.clone())?;
-    builder.add_output_note(RawOutputNote::Full(config_note.clone()));
+    builder.add_public_note(config_note.clone())?;
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
 
@@ -239,7 +238,7 @@ async fn config_note_without_target_attachment_is_rejected() -> anyhow::Result<(
 
     let mut builder = MockChain::builder();
     builder.add_account(account.clone())?;
-    builder.add_output_note(RawOutputNote::Full(note.clone()));
+    builder.add_public_note(note.clone())?;
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
 

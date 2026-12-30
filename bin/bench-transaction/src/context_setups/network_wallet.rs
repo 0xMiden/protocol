@@ -244,7 +244,7 @@ pub fn tx_consume_pswap_note_network(full_fill: bool) -> Result<MockTransaction>
         .offered_asset(offered_asset)
         .build()?;
     let pswap_note = Note::from(pswap.clone());
-    builder.add_output_note(RawOutputNote::Full(pswap_note.clone()));
+    builder.add_public_note(pswap_note.clone())?;
 
     let mock_chain = builder.build()?;
 
@@ -310,7 +310,7 @@ pub fn tx_consume_fee_sponsorship_note_network(reclaim: bool) -> Result<MockTran
                 .generate_serial_number(builder.rng_mut())
                 .build()?,
         );
-        builder.add_output_note(RawOutputNote::Full(sponsorship_note.clone()));
+        builder.add_public_note(sponsorship_note.clone())?;
 
         let mut mock_chain = builder.build()?;
         // Advance past genesis so the reclaim height counts as reached.
@@ -351,7 +351,7 @@ pub fn tx_consume_fee_sponsorship_note_network(reclaim: bool) -> Result<MockTran
                 .generate_serial_number(builder.rng_mut())
                 .build()?,
         );
-        builder.add_output_note(RawOutputNote::Full(sponsorship_note.clone()));
+        builder.add_public_note(sponsorship_note.clone())?;
 
         let mock_chain = builder.build()?;
 

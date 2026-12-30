@@ -2048,7 +2048,7 @@ pub fn setup_production_faucet_with_attesters(
     // that matters for genesis notes.
     let seeded_notes = seed_notes_for(recipient.id(), account.id());
     for note in &seeded_notes {
-        mc.add_output_note(RawOutputNote::Full(note.clone()));
+        mc.add_note(note.clone())?;
     }
     let mock_chain = mc.build().context("building the production MockChain")?;
     Ok(ProductionFaucet {

@@ -10,7 +10,6 @@ use miden_protocol::account::{AccountId, AccountType, StorageMapKey};
 use miden_protocol::block::account_tree::AccountIdKey;
 use miden_protocol::crypto::rand::EidosRandomCoin;
 use miden_protocol::note::Note;
-use miden_protocol::transaction::RawOutputNote;
 use miden_protocol::{Felt, Word};
 use miden_standards::account::policies::AllowlistStorage;
 use miden_standards::errors::standards::{
@@ -110,7 +109,7 @@ async fn allow_then_disallow_dispatch() -> anyhow::Result<()> {
         2,
     )?;
     for note in [&allow, &disallow] {
-        builder.add_output_note(RawOutputNote::Full(note.clone()));
+        builder.add_public_note(note.clone())?;
     }
 
     let mut mock_chain = builder.build()?;
@@ -144,7 +143,7 @@ async fn rbac_allowlister_can_allow() -> anyhow::Result<()> {
         3,
     )?;
     for note in [&grant, &allow] {
-        builder.add_output_note(RawOutputNote::Full(note.clone()));
+        builder.add_public_note(note.clone())?;
     }
 
     let mut mock_chain = builder.build()?;

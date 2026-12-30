@@ -53,13 +53,18 @@ use miden_protocol::code::CodeRegistry;
 use miden_protocol::crypto::dsa::ecdsa_k256_keccak::SigningKey;
 use miden_protocol::crypto::merkle::smt::Smt;
 use miden_protocol::crypto::rand::EidosRandomCoin;
-use miden_protocol::errors::NoteError;
+use miden_protocol::errors::OutputNoteError;
 use miden_protocol::note::{Note, NoteDetails, NoteScriptRoot, NoteType};
 use miden_protocol::package::loaded_mast_forest_from_package;
 use miden_protocol::protocol_config::ProtocolConfig;
 use miden_protocol::testing::account_id::ACCOUNT_ID_FEE_FAUCET;
 use miden_protocol::testing::random_secret_key::random_secret_key;
-use miden_protocol::transaction::{RawOutputNote, TransactionKernel};
+use miden_protocol::transaction::{
+    OutputNote,
+    PrivateOutputNote,
+    PublicOutputNote,
+    TransactionKernel,
+};
 use miden_protocol::utils::sync::LazyLock;
 use miden_protocol::vm::Package;
 use miden_protocol::{CoreLibrary, MAX_OUTPUT_NOTES_PER_BATCH, MastForest, ProtocolLib, Word};
@@ -135,7 +140,7 @@ use crate::{AccountState, Auth, MockChain};
 pub struct MockChainBuilder {
     accounts: BTreeMap<AccountId, Account>,
     account_authenticators: BTreeMap<AccountId, AccountAuthenticator>,
-    notes: Vec<RawOutputNote>,
+    notes: Vec<OutputNote>,
     rng: EidosRandomCoin,
     validator_signing_keys: Option<Vec<SigningKey>>,
     registered_code: Vec<Arc<MastForest>>,
@@ -230,13 +235,8 @@ impl MockChainBuilder {
             .values()
             .filter(|account| account.id().is_public())
             .map(|account| account.code().mast());
-        let public_note_forests = self.notes.iter().filter_map(|note| match note {
-            RawOutputNote::Full(note) if note.metadata().is_public() => Some(note.script().mast()),
-            _ => None,
-        });
-        let code_registry = genesis_code_registry(
-            public_account_forests.chain(public_note_forests).chain(self.registered_code),
-        )?;
+        let code_registry =
+            genesis_code_registry(public_account_forests.chain(self.registered_code))?;
         let code_tree = code_registry.to_code_tree();
 
         // Create the genesis block, consisting of the provided accounts and notes.
@@ -267,12 +267,7 @@ impl MockChainBuilder {
         )
         .context("failed to create genesis account tree")?;
 
-        let proven_notes: Vec<_> = self
-            .notes
-            .into_iter()
-            .map(|note| note.into_output_note().expect("genesis note should be valid"))
-            .collect();
-        let note_chunks = proven_notes.into_iter().chunks(MAX_OUTPUT_NOTES_PER_BATCH);
+        let note_chunks = self.notes.into_iter().chunks(MAX_OUTPUT_NOTES_PER_BATCH);
         let output_note_batches: Vec<OutputNoteBatch> = note_chunks
             .into_iter()
             .map(|batch_notes| batch_notes.into_iter().enumerate().collect::<Vec<_>>())
@@ -824,9 +819,43 @@ impl MockChainBuilder {
     // NOTE ADD METHODS
     // ----------------------------------------------------------------------------------------
 
-    /// Adds the provided note to the initial chain state.
-    pub fn add_output_note(&mut self, note: impl Into<RawOutputNote>) {
-        self.notes.push(note.into());
+    /// Adds the provided note to the initial chain state, as a public or private note depending on
+    /// its type.
+    ///
+    /// Prefer [`Self::add_public_note`] or [`Self::add_private_note`] if the note type is known.
+    pub fn add_note(&mut self, note: Note) -> Result<(), OutputNoteError> {
+        if note.metadata().is_public() {
+            self.add_public_note(note)
+        } else {
+            self.add_private_note(note.try_into()?);
+            Ok(())
+        }
+    }
+
+    /// Adds the provided public note to the initial chain state and registers the code of its
+    /// script.
+    ///
+    /// This takes a full [`Note`] because a [`PublicOutputNote`] does not carry the script code.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the note is private.
+    pub fn add_public_note(&mut self, note: Note) -> Result<(), OutputNoteError> {
+        let script_code = note.script().mast();
+        let public_note = PublicOutputNote::try_from(note)?;
+
+        self.add_registered_code(script_code);
+        self.notes.push(OutputNote::Public(public_note));
+
+        Ok(())
+    }
+
+    /// Adds the provided private note to the initial chain state.
+    ///
+    /// The chain does not store the note details, so the caller must keep the full [`Note`] to
+    /// consume it.
+    pub fn add_private_note(&mut self, note: PrivateOutputNote) {
+        self.notes.push(OutputNote::Private(note));
     }
 
     /// Creates a new P2ANY note from the provided parameters and adds it to the list of
@@ -840,7 +869,7 @@ impl MockChainBuilder {
         assets: impl IntoIterator<Item = Asset>,
     ) -> anyhow::Result<Note> {
         let note = create_p2any_note(sender_account_id, note_type, assets, &mut self.rng);
-        self.add_output_note(RawOutputNote::Full(note.clone()));
+        self.add_note(note.clone())?;
 
         Ok(note)
     }
@@ -856,7 +885,7 @@ impl MockChainBuilder {
         target_account_id: AccountId,
         asset: &[Asset],
         note_type: NoteType,
-    ) -> Result<Note, NoteError> {
+    ) -> anyhow::Result<Note> {
         let note: Note = P2idNote::builder()
             .sender(sender_account_id)
             .target(target_account_id)
@@ -865,7 +894,7 @@ impl MockChainBuilder {
             .generate_serial_number(&mut self.rng)
             .build()?
             .into();
-        self.add_output_note(RawOutputNote::Full(note.clone()));
+        self.add_note(note.clone())?;
 
         Ok(note)
     }
@@ -879,14 +908,14 @@ impl MockChainBuilder {
         &mut self,
         sender_account_id: AccountId,
         assets: &[Asset],
-    ) -> Result<Note, NoteError> {
+    ) -> anyhow::Result<Note> {
         let note: Note = TxFeeNote::builder()
             .sender(sender_account_id)
             .assets(assets.iter().copied())
             .generate_serial_number(&mut self.rng)
             .build()?
             .into();
-        self.add_output_note(RawOutputNote::Full(note.clone()));
+        self.add_public_note(note.clone())?;
 
         Ok(note)
     }
@@ -907,7 +936,7 @@ impl MockChainBuilder {
         note_type: NoteType,
         reclaim_height: Option<BlockNumber>,
         timelock_height: Option<BlockNumber>,
-    ) -> Result<Note, NoteError> {
+    ) -> anyhow::Result<Note> {
         let note: Note = P2ideNote::builder()
             .sender(sender_account_id)
             .target(target_account_id)
@@ -920,7 +949,7 @@ impl MockChainBuilder {
             .build()?
             .into();
 
-        self.add_output_note(RawOutputNote::Full(note.clone()));
+        self.add_note(note.clone())?;
 
         Ok(note)
     }
@@ -945,7 +974,7 @@ impl MockChainBuilder {
         let payback_note = swap_note.payback_note_details();
         let note = Note::from(swap_note);
 
-        self.add_output_note(RawOutputNote::Full(note.clone()));
+        self.add_public_note(note.clone())?;
 
         Ok((note, payback_note))
     }
@@ -968,7 +997,7 @@ impl MockChainBuilder {
         I: ExactSizeIterator<Item = &'note Note>,
     {
         let note = create_spawn_note(output_notes)?;
-        self.add_output_note(RawOutputNote::Full(note.clone()));
+        self.add_public_note(note.clone())?;
 
         Ok(note)
     }

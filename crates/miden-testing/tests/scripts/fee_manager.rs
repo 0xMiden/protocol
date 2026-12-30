@@ -10,7 +10,6 @@ use miden_protocol::crypto::rand::EidosRandomCoin;
 use miden_protocol::errors::MasmError;
 use miden_protocol::note::{Note, NoteScriptRoot, NoteType};
 use miden_protocol::testing::account_id::ACCOUNT_ID_PUBLIC_FUNGIBLE_FAUCET;
-use miden_protocol::transaction::RawOutputNote;
 use miden_protocol::{Felt, Word};
 use miden_standards::account::access::{Authority, Ownable2Step};
 use miden_standards::account::auth::{AuthNetworkAccount, NetworkAccount};
@@ -593,7 +592,7 @@ async fn get_fee_policy_returns_active_policy_root_via_note() -> anyhow::Result<
 
     let mut builder = MockChain::builder();
     builder.add_account(account.clone())?;
-    builder.add_output_note(RawOutputNote::Full(get_policy_note.clone()));
+    builder.add_private_note(get_policy_note.clone().try_into()?);
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
 
@@ -641,8 +640,8 @@ async fn active_fee_policy_reads_the_policy_set_after_deployment() -> anyhow::Re
 
     let mut builder = MockChain::builder();
     builder.add_account(account.clone())?;
-    builder.add_output_note(RawOutputNote::Full(set_note.clone()));
-    builder.add_output_note(RawOutputNote::Full(sponsorship_note.clone()));
+    builder.add_private_note(set_note.clone().try_into()?);
+    builder.add_public_note(sponsorship_note.clone())?;
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
 
@@ -862,9 +861,9 @@ async fn owner_can_mutate_allowed_fee_policy_roots(
 
     let mut builder = MockChain::builder();
     builder.add_account(account.clone())?;
-    builder.add_output_note(RawOutputNote::Full(mutation_note.clone()));
-    builder.add_output_note(RawOutputNote::Full(set_note.clone()));
-    builder.add_output_note(RawOutputNote::Full(sponsorship_note.clone()));
+    builder.add_private_note(mutation_note.clone().try_into()?);
+    builder.add_private_note(set_note.clone().try_into()?);
+    builder.add_public_note(sponsorship_note.clone())?;
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
 
@@ -920,7 +919,7 @@ async fn non_owner_cannot_add_allowed_fee_policy_root() -> anyhow::Result<()> {
 
     let mut builder = MockChain::builder();
     builder.add_account(account.clone())?;
-    builder.add_output_note(RawOutputNote::Full(add_note.clone()));
+    builder.add_private_note(add_note.clone().try_into()?);
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
 
@@ -965,7 +964,7 @@ async fn removing_active_policy_root_is_rejected() -> anyhow::Result<()> {
 
     let mut builder = MockChain::builder();
     builder.add_account(account.clone())?;
-    builder.add_output_note(RawOutputNote::Full(remove_note.clone()));
+    builder.add_private_note(remove_note.clone().try_into()?);
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
 

@@ -14,7 +14,6 @@ use anyhow::{Context, Result};
 use miden_protocol::account::{Account, AccountId, StorageMapKey};
 use miden_protocol::asset::{AssetAmount, FungibleAsset};
 use miden_protocol::note::{Note, NoteType};
-use miden_protocol::transaction::RawOutputNote;
 use miden_protocol::{Felt, Word};
 use miden_standards::account::policies::BlocklistStorage;
 use miden_standards::errors::standards::ERR_ACCOUNT_IS_BLOCKED;
@@ -74,7 +73,7 @@ async fn funded_fixture() -> Result<ProductionFaucet> {
             .context("building the block note")?,
     ];
     for note in &seeded_notes {
-        mc.add_output_note(RawOutputNote::Full(note.clone()));
+        mc.add_public_note(note.clone())?;
     }
     let mut pf = ProductionFaucet {
         mock_chain: mc.build().context("building the MockChain")?,

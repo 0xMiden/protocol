@@ -36,8 +36,8 @@ use miden_protocol::testing::account_id::{
     ACCOUNT_ID_SENDER,
 };
 use miden_protocol::testing::note::DEFAULT_NOTE_SCRIPT;
+use miden_protocol::transaction::TransactionArgs;
 use miden_protocol::transaction::memory::ACTIVE_INPUT_NOTE_PTR;
-use miden_protocol::transaction::{RawOutputNote, TransactionArgs};
 use miden_protocol::{Felt, Hasher, Word};
 use miden_standards::account::wallets::BasicWallet;
 use miden_standards::code_builder::CodeBuilder;
@@ -565,7 +565,7 @@ pub async fn test_timelock() -> anyhow::Result<()> {
         .dynamically_linked_packages(CodeBuilder::mock_packages())
         .build()?;
 
-    builder.add_output_note(RawOutputNote::Full(timelock_note.clone()));
+    builder.add_public_note(timelock_note.clone())?;
 
     let mut mock_chain = builder.build()?;
     mock_chain
@@ -636,7 +636,7 @@ async fn test_public_key_as_note_input() -> anyhow::Result<()> {
         NoteRecipient::new(serial_num, note_script, NoteStorage::new(public_key_value.to_vec())?);
     let note_with_pub_key = Note::new(vault.clone(), metadata, recipient);
 
-    builder.add_output_note(RawOutputNote::Full(note_with_pub_key.clone()));
+    builder.add_public_note(note_with_pub_key.clone())?;
     let mock_chain = builder.build()?;
 
     let mock_tx = mock_chain

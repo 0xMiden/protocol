@@ -13,7 +13,6 @@ use miden_agglayer::testing::create_existing_agglayer_faucet;
 use miden_agglayer::{ExitRoot, UpdateGerNote};
 use miden_protocol::Felt;
 use miden_protocol::account::auth::AuthScheme;
-use miden_protocol::transaction::RawOutputNote;
 use miden_standards::code_builder::CodeBuilder;
 use miden_standards::errors::standards::{
     ERR_NOTE_SCRIPT_ALLOWLIST_NOTE_NOT_ALLOWED,
@@ -72,7 +71,7 @@ async fn bridge_rejects_tx_script() -> anyhow::Result<()> {
     let ger = ExitRoot::from([0u8; 32]);
     let update_ger_note =
         UpdateGerNote::create(ger, ger_injector.id(), bridge_account.id(), builder.rng_mut())?;
-    builder.add_output_note(RawOutputNote::Full(update_ger_note.clone()));
+    builder.add_public_note(update_ger_note.clone())?;
 
     let mock_chain = builder.build()?;
 
@@ -125,7 +124,7 @@ async fn bridge_rejects_non_allowlisted_input_note() -> anyhow::Result<()> {
         .build()
         .expect("failed to build attack note");
 
-    builder.add_output_note(RawOutputNote::Full(attack_note.clone()));
+    builder.add_public_note(attack_note.clone())?;
 
     let mock_chain = builder.build()?;
 
@@ -215,7 +214,7 @@ async fn faucet_rejects_non_allowlisted_input_note() -> anyhow::Result<()> {
         .build()
         .expect("failed to build attack note");
 
-    builder.add_output_note(RawOutputNote::Full(attack_note.clone()));
+    builder.add_public_note(attack_note.clone())?;
 
     let mock_chain = builder.build()?;
 

@@ -10,7 +10,6 @@ use miden_protocol::account::{AccountId, AccountType, StorageMapKey};
 use miden_protocol::block::account_tree::AccountIdKey;
 use miden_protocol::crypto::rand::EidosRandomCoin;
 use miden_protocol::note::Note;
-use miden_protocol::transaction::RawOutputNote;
 use miden_protocol::{Felt, Word};
 use miden_standards::account::policies::BlocklistStorage;
 use miden_standards::errors::standards::{
@@ -110,7 +109,7 @@ async fn block_and_unblock() -> anyhow::Result<()> {
         2,
     )?;
     for note in [&block, &unblock] {
-        builder.add_output_note(RawOutputNote::Full(note.clone()));
+        builder.add_public_note(note.clone())?;
     }
 
     let mut mock_chain = builder.build()?;
@@ -144,7 +143,7 @@ async fn rbac_blocklister_can_block() -> anyhow::Result<()> {
         3,
     )?;
     for note in [&grant, &block] {
-        builder.add_output_note(RawOutputNote::Full(note.clone()));
+        builder.add_public_note(note.clone())?;
     }
 
     let mut mock_chain = builder.build()?;

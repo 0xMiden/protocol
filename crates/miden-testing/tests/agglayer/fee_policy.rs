@@ -5,7 +5,6 @@ use miden_agglayer::{AggLayerBridge, AggLayerFaucet, BridgeRoles};
 use miden_protocol::account::{Account, AccountBuilder, AccountId, AccountType, StorageMapKey};
 use miden_protocol::asset::{AssetAmount, AssetId, FungibleAsset, TokenSymbol};
 use miden_protocol::note::{Note, NoteScriptRoot};
-use miden_protocol::transaction::RawOutputNote;
 use miden_protocol::{Felt, Word};
 use miden_standards::account::auth::{AuthNetworkAccount, NetworkAccount};
 use miden_standards::account::faucets::TokenName;
@@ -257,8 +256,8 @@ async fn fee_manager_reprices_the_fee_schedule(
 
     let mut builder = MockChain::builder();
     builder.add_account(account.clone())?;
-    builder.add_output_note(RawOutputNote::Full(raise.clone()));
-    builder.add_output_note(RawOutputNote::Full(lower.clone()));
+    builder.add_public_note(raise.clone())?;
+    builder.add_public_note(lower.clone())?;
     let raise_sponsorship = add_required_sponsorship(&mut builder, &raise, account.id())?;
     let lower_sponsorship = add_required_sponsorship(&mut builder, &lower, account.id())?;
     let mut mock_chain = builder.build()?;
@@ -301,7 +300,7 @@ async fn admin_without_fee_manager_role_cannot_reprice_the_fee_schedule(
 
     let mut builder = MockChain::builder();
     builder.add_account(account.clone())?;
-    builder.add_output_note(RawOutputNote::Full(attacker_note.clone()));
+    builder.add_public_note(attacker_note.clone())?;
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
 
@@ -337,11 +336,11 @@ async fn paused_bridge_allows_repricing() -> anyhow::Result<()> {
         bridge.id(),
         builder.rng_mut(),
     )?;
-    builder.add_output_note(RawOutputNote::Full(pause.clone()));
+    builder.add_public_note(pause.clone())?;
     let pause_sponsorship = add_required_sponsorship(&mut builder, &pause, bridge.id())?;
     let reprice =
         build_repricing_note(fee_manager_id(), bridge.id(), repriced_root(), REPRICED_FEE, 4)?;
-    builder.add_output_note(RawOutputNote::Full(reprice.clone()));
+    builder.add_public_note(reprice.clone())?;
     let reprice_sponsorship = add_required_sponsorship(&mut builder, &reprice, bridge.id())?;
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;

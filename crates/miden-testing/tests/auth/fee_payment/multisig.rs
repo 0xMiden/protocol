@@ -729,7 +729,7 @@ async fn multisig_rejects_sponsorship_inflated_after_estimating_max_fee() -> any
             .serial_number(Word::from([1u32, 0, 0, 0]))
             .build()?,
     );
-    builder.add_output_note(RawOutputNote::Full(repricing_note.clone()));
+    builder.add_public_note(repricing_note.clone())?;
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
 

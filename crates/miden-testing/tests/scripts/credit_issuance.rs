@@ -799,7 +799,7 @@ async fn stablecoin_confiscation_and_remint() -> anyhow::Result<()> {
         .build()?
         .into();
     for note in [&block_note, &confiscate_note, &remint_note, &unblock_note] {
-        builder.add_output_note(RawOutputNote::Full(note.clone()));
+        builder.add_public_note(note.clone())?;
     }
 
     let mut mock_chain = builder.build()?;

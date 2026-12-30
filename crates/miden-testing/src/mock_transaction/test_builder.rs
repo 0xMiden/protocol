@@ -184,7 +184,7 @@ impl TestTransactionBuilder {
         let mut chain_builder = MockChain::builder();
 
         for input_note in self.input_notes.iter().cloned() {
-            chain_builder.add_output_note(RawOutputNote::Full(input_note));
+            chain_builder.add_note(input_note)?;
         }
         for mast_forest in self.registered_code {
             chain_builder.add_registered_code(mast_forest);

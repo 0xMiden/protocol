@@ -90,7 +90,7 @@ fn build_pswap_note(
         .offered_asset(offered_asset)
         .build()?;
     let note: Note = pswap.clone().into();
-    builder.add_output_note(RawOutputNote::Full(note.clone()));
+    builder.add_note(note.clone())?;
     Ok((pswap, note))
 }
 
@@ -269,7 +269,7 @@ async fn pswap_note_alice_reconstructs_and_consumes_p2id(
         .offered_asset(offered_asset)
         .build()?;
     let pswap_note: Note = pswap.clone().into();
-    builder.add_output_note(RawOutputNote::Full(pswap_note.clone()));
+    builder.add_public_note(pswap_note.clone())?;
 
     let mut mock_chain = builder.build()?;
 
@@ -996,7 +996,7 @@ async fn pswap_note_min_fill_step_test(
         .offered_asset(offered_asset)
         .build()?;
     let pswap_note: Note = pswap.clone().into();
-    builder.add_output_note(RawOutputNote::Full(pswap_note.clone()));
+    builder.add_public_note(pswap_note.clone())?;
     let mut mock_chain = builder.build()?;
 
     let fill_asset = FungibleAsset::new(eth_faucet.id(), fill_amount)?;
@@ -1616,7 +1616,7 @@ async fn pswap_chained_partial_fills_test(
             .build()?;
         let pswap_note: Note = pswap.clone().into();
 
-        builder.add_output_note(RawOutputNote::Full(pswap_note.clone()));
+        builder.add_public_note(pswap_note.clone())?;
         let mock_chain = builder.build()?;
 
         let mut note_args_map = BTreeMap::new();
@@ -1831,7 +1831,7 @@ fn pswap_note_with_raw_attachment(
         NoteAttachments::from(attachment),
     );
 
-    builder.add_output_note(RawOutputNote::Full(note.clone()));
+    builder.add_public_note(note.clone())?;
     Ok(note)
 }
 
@@ -1991,7 +1991,7 @@ async fn pswap_creator_reconstructs_lineage_from_attachments() -> anyhow::Result
         .offered_asset(FungibleAsset::new(usdc_faucet.id(), initial_offered)?)
         .build()?;
     let original_pswap_note: Note = original_pswap.clone().into();
-    builder.add_output_note(RawOutputNote::Full(original_pswap_note.clone()));
+    builder.add_public_note(original_pswap_note.clone())?;
 
     let mut mock_chain = builder.build()?;
 
@@ -2198,8 +2198,8 @@ async fn pswap_disambiguates_multiple_creator_pswaps_in_same_tx() -> anyhow::Res
 
     let note_a: Note = pswap_a.clone().into();
     let note_b: Note = pswap_b.clone().into();
-    builder.add_output_note(RawOutputNote::Full(note_a.clone()));
-    builder.add_output_note(RawOutputNote::Full(note_b.clone()));
+    builder.add_public_note(note_a.clone())?;
+    builder.add_public_note(note_b.clone())?;
     let mock_chain = builder.build()?;
 
     // Bob partially fills BOTH PSWAPs in the same tx — 10 ETH from each.
@@ -2476,7 +2476,7 @@ async fn pswap_note_offered_asset_drain_is_rejected_test() -> anyhow::Result<()>
         .build()?;
     // Commit the helper note so it can be consumed as an authenticated input note (index 0).
     let helper_note_id = helper_note.id();
-    builder.add_output_note(RawOutputNote::Full(helper_note));
+    builder.add_public_note(helper_note)?;
 
     let mock_chain = builder.build()?;
 

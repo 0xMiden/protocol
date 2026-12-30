@@ -1514,7 +1514,7 @@ async fn test_multisig_update_signers(#[case] auth_scheme: AuthScheme) -> anyhow
     // Build the new mock chain with the updated account and notes
     let mut new_mock_chain_builder =
         MockChainBuilder::with_accounts([updated_multisig_account.clone()]).unwrap();
-    new_mock_chain_builder.add_output_note(RawOutputNote::Full(input_note_new.clone()));
+    new_mock_chain_builder.add_public_note(input_note_new.clone())?;
     let new_mock_chain = new_mock_chain_builder.build().unwrap();
 
     // Build base mock transaction for the new signers

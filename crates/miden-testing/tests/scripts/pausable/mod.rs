@@ -22,7 +22,6 @@ use miden_protocol::account::{
 use miden_protocol::asset::{Asset, AssetAmount, FungibleAsset};
 use miden_protocol::crypto::rand::EidosRandomCoin;
 use miden_protocol::note::{Note, NoteTag, NoteType};
-use miden_protocol::transaction::RawOutputNote;
 use miden_protocol::utils::sync::LazyLock;
 use miden_standards::account::access::pausable::{Pausable, PausableManager, PausableStorage};
 use miden_standards::account::access::{AccessControl, Authority};
@@ -136,7 +135,7 @@ async fn pausable_manager_pause_succeeds_when_sender_is_owner() -> anyhow::Resul
     let faucet = add_faucet_with_pause(&mut builder, *OWNER_ID)?;
 
     let pause_note = build_pause_note(*OWNER_ID)?;
-    builder.add_output_note(RawOutputNote::Full(pause_note.clone()));
+    builder.add_public_note(pause_note.clone())?;
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
@@ -154,7 +153,7 @@ async fn pausable_manager_pause_fails_when_sender_not_owner() -> anyhow::Result<
     // Authority::OwnerControlled (installed by AccessControl::Ownable2Step) rejects non-owner
     // senders for any procedure that calls `exec.authority::assert_authorized`.
     let attacker_note = build_pause_note(*NON_OWNER_ID)?;
-    builder.add_output_note(RawOutputNote::Full(attacker_note.clone()));
+    builder.add_public_note(attacker_note.clone())?;
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
@@ -179,8 +178,8 @@ async fn pausable_manager_unpause_fails_when_sender_not_owner() -> anyhow::Resul
     // Pre-stage both notes: legitimate owner pause + attacker unpause.
     let pause_note = build_pause_note(*OWNER_ID)?;
     let attacker_unpause_note = build_unpause_note(*NON_OWNER_ID)?;
-    builder.add_output_note(RawOutputNote::Full(pause_note.clone()));
-    builder.add_output_note(RawOutputNote::Full(attacker_unpause_note.clone()));
+    builder.add_public_note(pause_note.clone())?;
+    builder.add_public_note(attacker_unpause_note.clone())?;
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
@@ -207,9 +206,9 @@ async fn pausable_manager_pause_then_unpause_then_pause_again() -> anyhow::Resul
     let pause_note_1 = build_pause_note(*OWNER_ID)?;
     let unpause_note = build_unpause_note(*OWNER_ID)?;
     let pause_note_2 = build_pause_note(*OWNER_ID)?;
-    builder.add_output_note(RawOutputNote::Full(pause_note_1.clone()));
-    builder.add_output_note(RawOutputNote::Full(unpause_note.clone()));
-    builder.add_output_note(RawOutputNote::Full(pause_note_2.clone()));
+    builder.add_public_note(pause_note_1.clone())?;
+    builder.add_public_note(unpause_note.clone())?;
+    builder.add_public_note(pause_note_2.clone())?;
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
@@ -227,7 +226,7 @@ async fn pausable_manager_unpause_while_unpaused_is_noop() -> anyhow::Result<()>
     let faucet = add_faucet_with_pause(&mut builder, *OWNER_ID)?;
 
     let unpause_note = build_unpause_note(*OWNER_ID)?;
-    builder.add_output_note(RawOutputNote::Full(unpause_note.clone()));
+    builder.add_public_note(unpause_note.clone())?;
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
@@ -244,8 +243,8 @@ async fn pausable_manager_pause_while_paused_is_noop() -> anyhow::Result<()> {
 
     let pause_note_1 = build_pause_note(*OWNER_ID)?;
     let pause_note_2 = build_pause_note(*OWNER_ID)?;
-    builder.add_output_note(RawOutputNote::Full(pause_note_1.clone()));
-    builder.add_output_note(RawOutputNote::Full(pause_note_2.clone()));
+    builder.add_public_note(pause_note_1.clone())?;
+    builder.add_public_note(pause_note_2.clone())?;
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
@@ -338,7 +337,7 @@ async fn rbac_pause_and_unpause_use_distinct_roles() -> anyhow::Result<()> {
     let pause_note = build_pause_note(pauser)?;
     let unpause_note = build_unpause_note(unpauser)?;
     for note in [&grant_pauser, &grant_unpauser, &pause_note, &unpause_note] {
-        builder.add_output_note(RawOutputNote::Full(note.clone()));
+        builder.add_public_note(note.clone())?;
     }
 
     let mut mock_chain = builder.build()?;
@@ -369,8 +368,8 @@ async fn rbac_pause_fails_when_sender_lacks_pauser_role() -> anyhow::Result<()> 
     // `unpauser` only holds UNPAUSER, so calling `pause` (gated by PAUSER) must be rejected.
     let grant_unpauser = build_grant_role_note(admin, &role("UNPAUSER"), unpauser)?;
     let pause_note = build_pause_note(unpauser)?;
-    builder.add_output_note(RawOutputNote::Full(grant_unpauser.clone()));
-    builder.add_output_note(RawOutputNote::Full(pause_note.clone()));
+    builder.add_public_note(grant_unpauser.clone())?;
+    builder.add_public_note(pause_note.clone())?;
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
@@ -400,8 +399,8 @@ async fn rbac_unmapped_procedure_falls_back_to_admin() -> anyhow::Result<()> {
     // call it; a non-admin cannot.
     let admin_note = build_set_max_supply_note(admin, 500_000)?;
     let attacker_note = build_set_max_supply_note(non_admin, 500_000)?;
-    builder.add_output_note(RawOutputNote::Full(admin_note.clone()));
-    builder.add_output_note(RawOutputNote::Full(attacker_note.clone()));
+    builder.add_public_note(admin_note.clone())?;
+    builder.add_public_note(attacker_note.clone())?;
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
@@ -496,7 +495,7 @@ async fn pausable_transfer_fails_when_paused() -> anyhow::Result<()> {
         builder.add_p2id_note(faucet.id(), target.id(), &[Asset::from(asset)], NoteType::Public)?;
 
     let pause_note = build_pause_note(*OWNER_ID)?;
-    builder.add_output_note(RawOutputNote::Full(pause_note.clone()));
+    builder.add_public_note(pause_note.clone())?;
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
@@ -530,8 +529,8 @@ async fn pausable_transfer_resumes_after_unpause() -> anyhow::Result<()> {
 
     let pause_note = build_pause_note(*OWNER_ID)?;
     let unpause_note = build_unpause_note(*OWNER_ID)?;
-    builder.add_output_note(RawOutputNote::Full(pause_note.clone()));
-    builder.add_output_note(RawOutputNote::Full(unpause_note.clone()));
+    builder.add_public_note(pause_note.clone())?;
+    builder.add_public_note(unpause_note.clone())?;
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
@@ -562,7 +561,7 @@ async fn pausable_mint_fails_when_paused() -> anyhow::Result<()> {
     let faucet = add_faucet_with_pause_and_policies(&mut builder, *OWNER_ID)?;
 
     let pause_note = build_pause_note(*OWNER_ID)?;
-    builder.add_output_note(RawOutputNote::Full(pause_note.clone()));
+    builder.add_public_note(pause_note.clone())?;
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
@@ -632,10 +631,10 @@ async fn pausable_burn_fails_when_paused() -> anyhow::Result<()> {
         .add_assets([Asset::from(burn_asset)])
         .script(burn_note_script)
         .build()?;
-    builder.add_output_note(RawOutputNote::Full(burn_note.clone()));
+    builder.add_private_note(burn_note.clone().try_into()?);
 
     let pause_note = build_pause_note(*OWNER_ID)?;
-    builder.add_output_note(RawOutputNote::Full(pause_note.clone()));
+    builder.add_public_note(pause_note.clone())?;
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
@@ -703,10 +702,10 @@ async fn pausable_set_max_supply_fails_when_paused() -> anyhow::Result<()> {
         .note_type(NoteType::Private)
         .script(set_max_supply_note_script)
         .build()?;
-    builder.add_output_note(RawOutputNote::Full(set_max_supply_note.clone()));
+    builder.add_private_note(set_max_supply_note.clone().try_into()?);
 
     let pause_note = build_pause_note(*OWNER_ID)?;
-    builder.add_output_note(RawOutputNote::Full(pause_note.clone()));
+    builder.add_public_note(pause_note.clone())?;
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
@@ -751,7 +750,7 @@ async fn pausable_manager_works_with_auth_controlled() -> anyhow::Result<()> {
     // Any sender works because Authority::AuthControlled defers auth entirely to the account's
     // own auth scheme (here Auth::IncrNonce, which accepts unconditionally).
     let pause_note = build_pause_note(*NON_OWNER_ID)?;
-    builder.add_output_note(RawOutputNote::Full(pause_note.clone()));
+    builder.add_public_note(pause_note.clone())?;
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;

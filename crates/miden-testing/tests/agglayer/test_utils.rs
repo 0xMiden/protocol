@@ -132,7 +132,7 @@ pub fn add_fee_sponsorship(
         .generate_serial_number(builder.rng_mut())
         .build()?
         .into();
-    builder.add_output_note(RawOutputNote::Full(sponsorship.clone()));
+    builder.add_public_note(sponsorship.clone())?;
     Ok(Some(sponsorship))
 }
 

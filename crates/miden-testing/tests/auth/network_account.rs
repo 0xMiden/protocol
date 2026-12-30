@@ -278,7 +278,7 @@ async fn test_auth_network_account_increments_nonce_for_new_account() -> anyhow:
     assert_eq!(account.nonce(), Felt::ZERO);
 
     let mut builder = MockChain::builder().verification_base_fee(0);
-    builder.add_output_note(RawOutputNote::Full(input_note.clone()));
+    builder.add_public_note(input_note.clone())?;
     let mock_chain = builder.build()?;
 
     let executed = mock_chain
@@ -401,7 +401,7 @@ async fn test_auth_network_account_accepts_allowlisted_tx_script() -> anyhow::Re
 
     let mut builder = MockChain::builder();
     let note = build_input_note()?;
-    builder.add_output_note(RawOutputNote::Full(note.clone()));
+    builder.add_public_note(note.clone())?;
 
     // Allowlist the note script root and the expiration tx script's root.
     let account =
@@ -436,7 +436,7 @@ async fn test_auth_network_account_allows_no_tx_script_with_non_empty_allowlist(
 -> anyhow::Result<()> {
     let mut builder = MockChain::builder();
     let note = build_input_note()?;
-    builder.add_output_note(RawOutputNote::Full(note.clone()));
+    builder.add_public_note(note.clone())?;
 
     // Non-empty tx-script allowlist, but the transaction below runs no tx script at all.
     let account = build_account_with_allowlists(
@@ -507,7 +507,7 @@ async fn test_auth_network_account_accepts_any_of_multiple_allowlisted_roots(
 
     let mut builder = MockChain::builder();
     let note = build_input_note()?;
-    builder.add_output_note(RawOutputNote::Full(note.clone()));
+    builder.add_public_note(note.clone())?;
 
     // Allowlist the note root and both distinct expiration script roots.
     let account = build_account_with_allowlists(
@@ -561,7 +561,7 @@ async fn test_auth_network_account_accepts_allowlisted_tx_script_with_caller_arg
 
     let mut builder = MockChain::builder();
     let note = build_input_note()?;
-    builder.add_output_note(RawOutputNote::Full(note.clone()));
+    builder.add_public_note(note.clone())?;
 
     // Allowlist the note root and the single caller-parameterized expiration script.
     let account = build_account_with_allowlists(
@@ -683,8 +683,8 @@ async fn test_owner_can_add_note_script_root_after_deployment() -> anyhow::Resul
     )?;
 
     builder.add_account(account.clone())?;
-    builder.add_output_note(RawOutputNote::Full(new_note.clone()));
-    builder.add_output_note(RawOutputNote::Full(admin_note.clone()));
+    builder.add_public_note(new_note.clone())?;
+    builder.add_public_note(admin_note.clone())?;
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
@@ -719,7 +719,7 @@ async fn test_non_owner_cannot_mutate_allowlist() -> anyhow::Result<()> {
     )?;
 
     builder.add_account(account.clone())?;
-    builder.add_output_note(RawOutputNote::Full(admin_note.clone()));
+    builder.add_public_note(admin_note.clone())?;
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
@@ -756,8 +756,8 @@ async fn test_owner_can_remove_note_script_root_after_deployment() -> anyhow::Re
     )?;
 
     builder.add_account(account.clone())?;
-    builder.add_output_note(RawOutputNote::Full(target_note.clone()));
-    builder.add_output_note(RawOutputNote::Full(admin_note.clone()));
+    builder.add_public_note(target_note.clone())?;
+    builder.add_public_note(admin_note.clone())?;
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
@@ -798,8 +798,8 @@ async fn test_added_note_root_does_not_take_effect_in_same_transaction() -> anyh
     )?;
 
     builder.add_account(account.clone())?;
-    builder.add_output_note(RawOutputNote::Full(new_note.clone()));
-    builder.add_output_note(RawOutputNote::Full(admin_note.clone()));
+    builder.add_public_note(new_note.clone())?;
+    builder.add_public_note(admin_note.clone())?;
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
@@ -840,8 +840,8 @@ async fn test_owner_can_add_tx_script_root_after_deployment() -> anyhow::Result<
     )?;
 
     builder.add_account(account.clone())?;
-    builder.add_output_note(RawOutputNote::Full(plain_note.clone()));
-    builder.add_output_note(RawOutputNote::Full(admin_note.clone()));
+    builder.add_public_note(plain_note.clone())?;
+    builder.add_public_note(admin_note.clone())?;
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
@@ -886,7 +886,7 @@ async fn test_owner_can_manage_allowed_fee_policy_after_deployment(
 
     let mut builder = MockChain::builder();
     builder.add_account(account.clone())?;
-    builder.add_output_note(RawOutputNote::Full(admin_note.clone()));
+    builder.add_public_note(admin_note.clone())?;
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
@@ -925,7 +925,7 @@ async fn test_config_note_rejects_non_target_account() -> anyhow::Result<()> {
 
     let mut builder = MockChain::builder();
     builder.add_account(decoy.clone())?;
-    builder.add_output_note(RawOutputNote::Full(admin_note.clone()));
+    builder.add_public_note(admin_note.clone())?;
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
 
@@ -974,8 +974,8 @@ async fn test_auth_network_account_rejects_when_any_note_disallowed() -> anyhow:
         "disallowed note must have a different script root than the allowed one",
     );
 
-    builder.add_output_note(RawOutputNote::Full(note_allowed.clone()));
-    builder.add_output_note(RawOutputNote::Full(note_disallowed.clone()));
+    builder.add_public_note(note_allowed.clone())?;
+    builder.add_public_note(note_disallowed.clone())?;
 
     let mock_chain = builder.build()?;
 
@@ -1000,7 +1000,7 @@ async fn test_auth_network_account_accepts_allowed_note() -> anyhow::Result<()> 
     let note = build_input_note()?;
     let account = build_allowlist_account(vec![note.script().root().into()])?;
     builder.add_account(account.clone())?;
-    builder.add_output_note(RawOutputNote::Full(note.clone()));
+    builder.add_public_note(note.clone())?;
 
     let mock_chain = builder.build()?;
 
@@ -1101,7 +1101,7 @@ async fn test_auth_network_account_upgrades_code_via_authorized_note() -> anyhow
 
     let mut builder = MockChain::builder();
     builder.add_account(account.clone())?;
-    builder.add_output_note(RawOutputNote::Full(upgrade_note.clone()));
+    builder.add_public_note(upgrade_note.clone())?;
     let p2id_note =
         builder.add_p2id_note(owner, account.id(), &[FungibleAsset::mock(10)], NoteType::Public)?;
     let mut mock_chain = builder.build()?;
@@ -1185,7 +1185,7 @@ async fn test_auth_network_account_creates_slots_via_note(
 
     let mut builder = MockChain::builder();
     builder.add_account(account.clone())?;
-    builder.add_output_note(RawOutputNote::Full(upgrade_note.clone()));
+    builder.add_public_note(upgrade_note.clone())?;
     let mut mock_chain = builder.build()?;
 
     let executed_tx = mock_chain
@@ -1236,7 +1236,7 @@ async fn test_auth_network_account_replaces_auth_procedure_via_note() -> anyhow:
 
     let mut builder = MockChain::builder();
     builder.add_account(account.clone())?;
-    builder.add_output_note(RawOutputNote::Full(upgrade_note.clone()));
+    builder.add_public_note(upgrade_note.clone())?;
     let mock_chain = builder.build()?;
 
     let executed_tx = mock_chain
@@ -1274,7 +1274,7 @@ async fn test_auth_network_account_rejects_upgrade_adding_absent_procedure() -> 
 
     let mut builder = MockChain::builder();
     builder.add_account(account.clone())?;
-    builder.add_output_note(RawOutputNote::Full(upgrade_note.clone()));
+    builder.add_public_note(upgrade_note.clone())?;
     let mock_chain = builder.build()?;
 
     // The data store provides the code of the added procedure as code to register, so that the code
@@ -1634,7 +1634,7 @@ async fn test_auth_network_account_rejects_invalid_sponsorship_policy(
 
     let mut builder = MockChain::builder();
     builder.add_account(account.clone())?;
-    builder.add_output_note(RawOutputNote::Full(note.clone()));
+    builder.add_public_note(note.clone())?;
     let mock_chain = builder.build()?;
 
     let result = mock_chain

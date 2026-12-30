@@ -855,7 +855,7 @@ async fn test_guarded_multisig_update_guardian_enforces_no_notes(
             PartialNoteMetadata::new(multisig_account.id(), NoteType::Public),
             recipient,
         );
-        chain_builder.add_output_note(RawOutputNote::Full(note.clone()));
+        chain_builder.add_public_note(note.clone())?;
         Some(note)
     } else {
         None

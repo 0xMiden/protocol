@@ -26,7 +26,7 @@ use miden_protocol::testing::account_id::{
     ACCOUNT_ID_REGULAR_PUBLIC_ACCOUNT_UPDATABLE_CODE,
     ACCOUNT_ID_SENDER,
 };
-use miden_protocol::transaction::{InputNote, RawOutputNote};
+use miden_protocol::transaction::InputNote;
 use miden_protocol::{Felt, Word};
 use miden_standards::code_builder::CodeBuilder;
 use miden_standards::note::{
@@ -340,7 +340,7 @@ async fn check_note_consumability_epilogue_failure_with_new_combination() -> any
     let fail_epilogue_note = NoteBuilder::new(account.id(), &mut rand::rng())
         .add_assets([Asset::from(note_asset)])
         .build()?;
-    builder.add_output_note(RawOutputNote::Full(fail_epilogue_note.clone()));
+    builder.add_public_note(fail_epilogue_note.clone())?;
 
     let mock_chain = builder.build()?;
     let notes = vec![
@@ -709,7 +709,7 @@ async fn test_check_note_consumability_static_analysis_receiver(
         ],
         sender_account_id,
     );
-    builder.add_output_note(RawOutputNote::Full(p2ide.clone()));
+    builder.add_public_note(p2ide.clone())?;
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_until_block(3)?;
@@ -808,7 +808,7 @@ async fn test_check_note_consumability_static_analysis_reclaimer(
         ],
         reclaimer_account_id,
     );
-    builder.add_output_note(RawOutputNote::Full(p2ide.clone()));
+    builder.add_public_note(p2ide.clone())?;
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_until_block(3)?;
@@ -878,7 +878,7 @@ async fn check_note_consumability_static_analysis_fee_sponsorship(
         .generate_serial_number(&mut EidosRandomCoin::new(Word::empty()))
         .build()?
         .into();
-    builder.add_output_note(RawOutputNote::Full(sponsorship.clone()));
+    builder.add_public_note(sponsorship.clone())?;
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_until_block(3)?;

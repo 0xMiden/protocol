@@ -921,7 +921,7 @@ async fn test_multisig_smart_unpolicied_proc_call_requires_default_threshold() -
 
 use miden_protocol::note::{NoteAssets, NoteRecipient, NoteStorage, PartialNoteMetadata};
 use miden_protocol::testing::note::DEFAULT_NOTE_SCRIPT;
-use miden_protocol::transaction::{ExecutedTransaction, RawOutputNote};
+use miden_protocol::transaction::ExecutedTransaction;
 use miden_standards::errors::standards::{
     ERR_CANCEL_INSUFFICIENT_SIGNATURES,
     ERR_CANCEL_THRESHOLD_EXCEEDS_MAX,
@@ -1381,7 +1381,7 @@ async fn test_multisig_smart_delay_action_rejects_input_notes() -> anyhow::Resul
 
     let note = assetless_noop_note(account_id, Word::from([1_u32, 2_u32, 3_u32, 4_u32]))?;
     let mut chain_builder = MockChainBuilder::with_accounts([multisig_account]).unwrap();
-    chain_builder.add_output_note(RawOutputNote::Full(note.clone()));
+    chain_builder.add_public_note(note.clone())?;
     let mock_chain = chain_builder.build()?;
 
     // Sign the target commitment so `propose_transaction`'s own signature check passes; the auth

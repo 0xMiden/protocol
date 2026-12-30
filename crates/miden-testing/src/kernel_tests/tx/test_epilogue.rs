@@ -299,7 +299,7 @@ async fn epilogue_fails_when_assets_arent_preserved(
     let input_note = NoteBuilder::new(account.id(), *builder.rng_mut())
         .add_assets([Asset::from(input_asset)])
         .build()?;
-    builder.add_output_note(RawOutputNote::Full(input_note.clone()));
+    builder.add_public_note(input_note.clone())?;
     let mock_chain = builder.build()?;
 
     let code = format!(

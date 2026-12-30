@@ -34,7 +34,6 @@ use miden_protocol::asset::AssetAmount;
 use miden_protocol::crypto::ecdh::ecgfp5::SecretKey;
 use miden_protocol::note::{Note, NoteScriptRoot};
 use miden_protocol::testing::account_id::AccountIdBuilder;
-use miden_protocol::transaction::RawOutputNote;
 use miden_standards::account::access::pausable::{Pausable, PausableManager};
 use miden_standards::account::access::{AccessControl, Authority, Ownable2Step};
 use miden_standards::account::auth::AuthNetworkAccount;
@@ -136,7 +135,7 @@ pub fn tx_consume_faucet_policy_config_note_network() -> Result<MockTransaction>
         .generate_serial_number(builder.rng_mut())
         .build()?
         .into();
-    builder.add_output_note(RawOutputNote::Full(note.clone()));
+    builder.add_public_note(note.clone())?;
 
     let mock_chain = builder.build()?;
 
@@ -195,7 +194,7 @@ pub fn tx_consume_faucet_metadata_config_note_network() -> Result<MockTransactio
         .generate_serial_number(builder.rng_mut())
         .build()?
         .into();
-    builder.add_output_note(RawOutputNote::Full(note.clone()));
+    builder.add_public_note(note.clone())?;
 
     let mock_chain = builder.build()?;
 
@@ -253,7 +252,7 @@ pub fn tx_consume_min_burn_amount_config_note_network() -> Result<MockTransactio
         .generate_serial_number(builder.rng_mut())
         .build()?
         .into();
-    builder.add_output_note(RawOutputNote::Full(note.clone()));
+    builder.add_public_note(note.clone())?;
 
     let mock_chain = builder.build()?;
 
@@ -317,7 +316,7 @@ pub fn tx_consume_encrypted_assets_issuer_key_config_note_network() -> Result<Mo
         .generate_serial_number(builder.rng_mut())
         .build()?
         .into();
-    builder.add_output_note(RawOutputNote::Full(note.clone()));
+    builder.add_public_note(note.clone())?;
 
     let mock_chain = builder.build()?;
 
@@ -462,7 +461,7 @@ fn tx_consume_list_config_note_network(list: ListKind) -> Result<MockTransaction
     // the account added to the initially empty list by the benchmarked action
     let listed = AccountIdBuilder::new().build_with_seed([3; 32]);
     let note = list.build_note(owner.id(), account.id(), listed, builder.rng_mut())?;
-    builder.add_output_note(RawOutputNote::Full(note.clone()));
+    builder.add_public_note(note.clone())?;
 
     let mock_chain = builder.build()?;
 
@@ -524,7 +523,7 @@ pub fn tx_consume_supply_restriction_config_note_network() -> Result<MockTransac
         .generate_serial_number(builder.rng_mut())
         .build()?
         .into();
-    builder.add_output_note(RawOutputNote::Full(note.clone()));
+    builder.add_public_note(note.clone())?;
 
     let mock_chain = builder.build()?;
 
@@ -568,7 +567,7 @@ pub fn tx_consume_pause_config_note_network() -> Result<MockTransaction> {
         .generate_serial_number(builder.rng_mut())
         .build()?
         .into();
-    builder.add_output_note(RawOutputNote::Full(note.clone()));
+    builder.add_public_note(note.clone())?;
 
     let mock_chain = builder.build()?;
 
@@ -610,7 +609,7 @@ pub fn tx_consume_owner_config_note_network() -> Result<MockTransaction> {
         .generate_serial_number(builder.rng_mut())
         .build()?
         .into();
-    builder.add_output_note(RawOutputNote::Full(note.clone()));
+    builder.add_public_note(note.clone())?;
 
     let mock_chain = builder.build()?;
 
@@ -658,7 +657,7 @@ pub fn tx_consume_rbac_config_note_network() -> Result<MockTransaction> {
         .generate_serial_number(builder.rng_mut())
         .build()?
         .into();
-    builder.add_output_note(RawOutputNote::Full(note.clone()));
+    builder.add_public_note(note.clone())?;
 
     let mock_chain = builder.build()?;
 
@@ -701,7 +700,7 @@ pub fn tx_consume_authority_config_note_network() -> Result<MockTransaction> {
         .generate_serial_number(builder.rng_mut())
         .build()?
         .into();
-    builder.add_output_note(RawOutputNote::Full(note.clone()));
+    builder.add_public_note(note.clone())?;
 
     let mock_chain = builder.build()?;
 
@@ -746,7 +745,7 @@ pub fn tx_consume_network_account_config_note_network() -> Result<MockTransactio
         .serial_number(Word::from([1u32, 0, 0, 0]))
         .build()?
         .into();
-    builder.add_output_note(RawOutputNote::Full(note.clone()));
+    builder.add_public_note(note.clone())?;
 
     let mock_chain = builder.build()?;
 
@@ -813,7 +812,7 @@ pub fn tx_consume_upgrade_note_network() -> Result<MockTransaction> {
         .serial_number(Word::from([1u32, 0, 0, 0]))
         .build()?
         .into();
-    builder.add_output_note(RawOutputNote::Full(note.clone()));
+    builder.add_public_note(note.clone())?;
 
     let mock_chain = builder.build()?;
 
@@ -860,7 +859,7 @@ pub fn tx_consume_constant_fee_policy_config_note_network() -> Result<MockTransa
         .serial_number(Word::from([1u32, 0, 0, 0]))
         .build()?
         .into();
-    builder.add_output_note(RawOutputNote::Full(note.clone()));
+    builder.add_public_note(note.clone())?;
 
     let mock_chain = builder.build()?;
 

@@ -2,7 +2,6 @@ extern crate alloc;
 
 use miden_agglayer::errors::ERR_GER_NOT_FOUND;
 use miden_agglayer::{AggLayerBridge, ExitRoot, RemoveGerNote, UpdateGerNote};
-use miden_protocol::transaction::RawOutputNote;
 use miden_standards::errors::standards::ERR_SENDER_LACKS_ROLE;
 use miden_testing::{MockChain, assert_transaction_executor_error};
 
@@ -45,12 +44,12 @@ async fn remove_ger_note_clears_storage_and_updates_chain() -> anyhow::Result<()
     let ger = ExitRoot::from(GER_BYTES);
     let update_ger_note =
         UpdateGerNote::create(ger, ger_injector.id(), bridge_account.id(), builder.rng_mut())?;
-    builder.add_output_note(RawOutputNote::Full(update_ger_note.clone()));
+    builder.add_public_note(update_ger_note.clone())?;
 
     // STEP 2: Remove the GER via REMOVE_GER (sent by the GER remover)
     let remove_ger_note =
         RemoveGerNote::create(ger, ger_remover.id(), bridge_account.id(), builder.rng_mut())?;
-    builder.add_output_note(RawOutputNote::Full(remove_ger_note.clone()));
+    builder.add_public_note(remove_ger_note.clone())?;
 
     let mut mock_chain = builder.build()?;
 
@@ -120,10 +119,10 @@ async fn remove_ger_middle_of_multi_insert_leaves_others_intact() -> anyhow::Res
     let remove_b =
         RemoveGerNote::create(ger_b, ger_remover.id(), bridge_account.id(), builder.rng_mut())?;
 
-    builder.add_output_note(RawOutputNote::Full(update_a.clone()));
-    builder.add_output_note(RawOutputNote::Full(update_b.clone()));
-    builder.add_output_note(RawOutputNote::Full(update_c.clone()));
-    builder.add_output_note(RawOutputNote::Full(remove_b.clone()));
+    builder.add_public_note(update_a.clone())?;
+    builder.add_public_note(update_b.clone())?;
+    builder.add_public_note(update_c.clone())?;
+    builder.add_public_note(remove_b.clone())?;
 
     let mut mock_chain = builder.build()?;
 
@@ -199,10 +198,10 @@ async fn remove_ger_sequential_removals_fold_chain() -> anyhow::Result<()> {
     let remove_b =
         RemoveGerNote::create(ger_b, ger_remover.id(), bridge_account.id(), builder.rng_mut())?;
 
-    builder.add_output_note(RawOutputNote::Full(update_a.clone()));
-    builder.add_output_note(RawOutputNote::Full(update_b.clone()));
-    builder.add_output_note(RawOutputNote::Full(remove_a.clone()));
-    builder.add_output_note(RawOutputNote::Full(remove_b.clone()));
+    builder.add_public_note(update_a.clone())?;
+    builder.add_public_note(update_b.clone())?;
+    builder.add_public_note(remove_a.clone())?;
+    builder.add_public_note(remove_b.clone())?;
 
     let mut mock_chain = builder.build()?;
 
@@ -260,9 +259,9 @@ async fn remove_ger_double_remove_reverts() -> anyhow::Result<()> {
     let remove_ger_note_second =
         RemoveGerNote::create(ger, ger_remover.id(), bridge_account.id(), builder.rng_mut())?;
 
-    builder.add_output_note(RawOutputNote::Full(update_ger_note.clone()));
-    builder.add_output_note(RawOutputNote::Full(remove_ger_note_first.clone()));
-    builder.add_output_note(RawOutputNote::Full(remove_ger_note_second.clone()));
+    builder.add_public_note(update_ger_note.clone())?;
+    builder.add_public_note(remove_ger_note_first.clone())?;
+    builder.add_public_note(remove_ger_note_second.clone())?;
 
     let mut mock_chain = builder.build()?;
 
@@ -311,9 +310,9 @@ async fn remove_ger_then_reinsert_succeeds() -> anyhow::Result<()> {
     let update_second =
         UpdateGerNote::create(ger, ger_injector.id(), bridge_account.id(), builder.rng_mut())?;
 
-    builder.add_output_note(RawOutputNote::Full(update_first.clone()));
-    builder.add_output_note(RawOutputNote::Full(remove_note.clone()));
-    builder.add_output_note(RawOutputNote::Full(update_second.clone()));
+    builder.add_public_note(update_first.clone())?;
+    builder.add_public_note(remove_note.clone())?;
+    builder.add_public_note(update_second.clone())?;
 
     let mut mock_chain = builder.build()?;
 
@@ -355,12 +354,12 @@ async fn remove_ger_non_remover_sender_reverts() -> anyhow::Result<()> {
     let ger = ExitRoot::from(GER_BYTES);
     let update_ger_note =
         UpdateGerNote::create(ger, ger_injector.id(), bridge_account.id(), builder.rng_mut())?;
-    builder.add_output_note(RawOutputNote::Full(update_ger_note.clone()));
+    builder.add_public_note(update_ger_note.clone())?;
 
     // The GER injector (not the remover) attempts to send the REMOVE_GER note.
     let remove_ger_note =
         RemoveGerNote::create(ger, ger_injector.id(), bridge_account.id(), builder.rng_mut())?;
-    builder.add_output_note(RawOutputNote::Full(remove_ger_note.clone()));
+    builder.add_public_note(remove_ger_note.clone())?;
 
     let mut mock_chain = builder.build()?;
 

@@ -17,7 +17,7 @@ use miden_protocol::testing::account_id::{
     ACCOUNT_ID_FEE_FAUCET,
     ACCOUNT_ID_PUBLIC_FUNGIBLE_FAUCET_1,
 };
-use miden_protocol::transaction::{RawOutputNote, RawOutputNotes, TransactionScript};
+use miden_protocol::transaction::{RawOutputNotes, TransactionScript};
 use miden_protocol::{Felt, Word};
 use miden_standards::account::auth::{AuthNetworkAccount, NetworkAccount, SponsorshipPolicy};
 use miden_standards::account::fees::{BasicConstantFeePolicy, FeePolicy, FeePolicyManager};
@@ -268,7 +268,7 @@ impl Test {
                 .note_type(NoteType::Public)
                 .code(FAILING_FEATURE_NOTE_SCRIPT)
                 .build()?;
-            builder.add_output_note(RawOutputNote::Full(note.clone()));
+            builder.add_public_note(note.clone())?;
             feature_notes.push(note);
         }
         let num_unique_notes = feature_notes.iter().map(Note::id).collect::<BTreeSet<_>>().len();
@@ -322,7 +322,7 @@ impl Test {
                     .build()?,
             );
 
-            builder.add_output_note(RawOutputNote::Full(note.clone()));
+            builder.add_public_note(note.clone())?;
             sponsorship_notes.push(note);
         }
 
@@ -603,8 +603,8 @@ async fn set_fee_policy_switches_to_custom_policy() -> anyhow::Result<()> {
 
     let mut builder = MockChain::builder();
     builder.add_account(account.clone())?;
-    builder.add_output_note(RawOutputNote::Full(set_policy_note.clone()));
-    builder.add_output_note(RawOutputNote::Full(sponsorship_note.clone()));
+    builder.add_private_note(set_policy_note.clone().try_into()?);
+    builder.add_public_note(sponsorship_note.clone())?;
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
 
@@ -678,7 +678,7 @@ async fn set_fee_policy_rejects_non_allowed_root() -> anyhow::Result<()> {
 
     let mut builder = MockChain::builder();
     builder.add_account(account.clone())?;
-    builder.add_output_note(RawOutputNote::Full(set_policy_note.clone()));
+    builder.add_private_note(set_policy_note.clone().try_into()?);
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
 
@@ -760,7 +760,7 @@ async fn non_owner_cannot_set_fee_policy() -> anyhow::Result<()> {
 
     let mut builder = MockChain::builder();
     builder.add_account(account.clone())?;
-    builder.add_output_note(RawOutputNote::Full(set_policy_note.clone()));
+    builder.add_private_note(set_policy_note.clone().try_into()?);
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
 
@@ -866,7 +866,7 @@ async fn sponsorship_for_absent_feature_note_is_rejected() -> anyhow::Result<()>
             .generate_serial_number(&mut rng)
             .build()?,
     );
-    builder.add_output_note(RawOutputNote::Full(sponsorship_note.clone()));
+    builder.add_public_note(sponsorship_note.clone())?;
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
@@ -999,7 +999,7 @@ async fn feature_notes_priced_in_different_assets_are_rejected() -> anyhow::Resu
             .generate_serial_number(&mut rng)
             .build()?,
     );
-    builder.add_output_note(RawOutputNote::Full(sponsorship_note.clone()));
+    builder.add_public_note(sponsorship_note.clone())?;
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
@@ -1229,7 +1229,7 @@ impl SponsorshipTest {
                     .generate_serial_number(&mut rng)
                     .build()?,
             );
-            builder.add_output_note(RawOutputNote::Full(sponsorship_note.clone()));
+            builder.add_public_note(sponsorship_note.clone())?;
             input_notes.extend([feature_note.id(), sponsorship_note.id()]);
         }
 

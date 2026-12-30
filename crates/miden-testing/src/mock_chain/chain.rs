@@ -1326,20 +1326,28 @@ impl From<Note> for MockTransactionNoteInput {
 
 #[cfg(test)]
 mod tests {
+    use assert_matches::assert_matches;
     use miden_protocol::account::auth::AuthScheme;
     use miden_protocol::account::{AccountBuilder, AccountType};
     use miden_protocol::asset::{Asset, FungibleAsset};
-    use miden_protocol::errors::ValidatorConfigError;
-    use miden_protocol::note::NoteType;
+    use miden_protocol::errors::{OutputNoteError, ValidatorConfigError};
+    use miden_protocol::note::{
+        NoteAssets,
+        NoteRecipient,
+        NoteScript,
+        NoteStorage,
+        NoteType,
+        PartialNoteMetadata,
+    };
     use miden_protocol::testing::account_id::{
         ACCOUNT_ID_PUBLIC_FUNGIBLE_FAUCET,
         ACCOUNT_ID_SENDER,
     };
     use miden_protocol::testing::random_secret_key::random_secret_key;
-    use miden_protocol::transaction::RawOutputNote;
     use miden_protocol::utils::serde::Serializable;
     use miden_standards::account::wallets::BasicWallet;
     use miden_standards::note::P2idNote;
+    use rstest::rstest;
 
     use super::*;
     use crate::Auth;
@@ -1352,6 +1360,54 @@ mod tests {
         assert_eq!(chain.proven_blocks().len(), 6);
 
         Ok(())
+    }
+
+    #[rstest]
+    #[case::public(NoteType::Public)]
+    #[case::private(NoteType::Private)]
+    fn add_note_stores_note_by_type(#[case] note_type: NoteType) -> anyhow::Result<()> {
+        let note = mock_note(note_type)?;
+        let script_root = Word::from(note.script().root());
+        let default_registry = MockChain::new().code_registry().clone();
+        assert!(default_registry.mast().find_procedure_root(script_root).is_none());
+
+        let mut builder = MockChain::builder();
+        builder.add_note(note.clone())?;
+        let chain = builder.build()?;
+
+        let committed_note =
+            chain.committed_notes().get(&note.id()).context("note should be committed")?;
+        let registered_script = chain.code_registry().mast().find_procedure_root(script_root);
+        match note_type {
+            NoteType::Public => {
+                assert_matches!(committed_note, MockChainNote::Public(..));
+                assert!(registered_script.is_some());
+            },
+            NoteType::Private => {
+                assert_matches!(committed_note, MockChainNote::Private(..));
+                assert!(registered_script.is_none());
+            },
+        }
+
+        Ok(())
+    }
+
+    #[test]
+    fn add_public_note_rejects_private_note() -> anyhow::Result<()> {
+        let note = mock_note(NoteType::Private)?;
+
+        let error = MockChain::builder().add_public_note(note.clone()).unwrap_err();
+        assert_matches!(error, OutputNoteError::NoteIsPrivate(note_id) if note_id == note.id());
+
+        Ok(())
+    }
+
+    /// Returns a note whose script is not part of the default code.
+    fn mock_note(note_type: NoteType) -> anyhow::Result<Note> {
+        let metadata = PartialNoteMetadata::new(ACCOUNT_ID_SENDER.try_into()?, note_type);
+        let recipient =
+            NoteRecipient::new(Word::empty(), NoteScript::mock(), NoteStorage::default());
+        Ok(Note::new(NoteAssets::default(), metadata, recipient))
     }
 
     #[test]
@@ -1579,7 +1635,7 @@ mod tests {
             .serial_number(Word::from([1u32; 4]))
             .build()?
             .into();
-        builder.add_output_note(RawOutputNote::Partial(private_note.into()));
+        builder.add_private_note(private_note.try_into()?);
         let chain = builder.build()?;
 
         let restored = MockChain::try_from_bytes(&chain.to_bytes())?;

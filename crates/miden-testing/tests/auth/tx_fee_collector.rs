@@ -88,7 +88,7 @@ fn add_target(builder: &mut MockChainBuilder) -> anyhow::Result<Account> {
 
 /// Adds a TX_FEE note carrying the given assets.
 fn add_fee_note(builder: &mut MockChainBuilder, assets: &[Asset]) -> anyhow::Result<Note> {
-    Ok(builder.add_tx_fee_note(ACCOUNT_ID_SENDER.try_into()?, assets)?)
+    builder.add_tx_fee_note(ACCOUNT_ID_SENDER.try_into()?, assets)
 }
 
 /// A transaction script that deposits `asset` into the account's wallet, changing its vault.

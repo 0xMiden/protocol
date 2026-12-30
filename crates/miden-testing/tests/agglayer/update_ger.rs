@@ -11,7 +11,6 @@ use miden_core_lib::CoreLibrary;
 use miden_crypto::Felt;
 use miden_processor::utils::{bytes_to_packed_u32_elements, packed_u32_elements_to_bytes};
 use miden_protocol::account::auth::AuthScheme;
-use miden_protocol::transaction::RawOutputNote;
 use miden_protocol::utils::sync::LazyLock;
 use miden_standards::errors::standards::ERR_SENDER_LACKS_ROLE;
 use miden_testing::{Auth, MockChain, assert_transaction_executor_error};
@@ -95,7 +94,7 @@ async fn update_ger_note_updates_storage() -> anyhow::Result<()> {
     let update_ger_note =
         UpdateGerNote::create(ger, ger_injector.id(), bridge_account.id(), builder.rng_mut())?;
 
-    builder.add_output_note(RawOutputNote::Full(update_ger_note.clone()));
+    builder.add_public_note(update_ger_note.clone())?;
     let mock_chain = builder.build()?;
 
     // EXECUTE UPDATE_GER NOTE AGAINST BRIDGE ACCOUNT
@@ -323,11 +322,11 @@ async fn update_ger_rejects_duplicate() -> anyhow::Result<()> {
     // CREATE TWO UPDATE_GER NOTES WITH THE SAME GER
     let update_ger_note_1 =
         UpdateGerNote::create(ger, ger_injector.id(), bridge_account.id(), builder.rng_mut())?;
-    builder.add_output_note(RawOutputNote::Full(update_ger_note_1.clone()));
+    builder.add_public_note(update_ger_note_1.clone())?;
 
     let update_ger_note_2 =
         UpdateGerNote::create(ger, ger_injector.id(), bridge_account.id(), builder.rng_mut())?;
-    builder.add_output_note(RawOutputNote::Full(update_ger_note_2.clone()));
+    builder.add_public_note(update_ger_note_2.clone())?;
 
     let mut mock_chain = builder.build()?;
 
@@ -384,7 +383,7 @@ async fn update_ger_non_injector_sender_reverts() -> anyhow::Result<()> {
     let ger = ExitRoot::from([0x33; 32]);
     let update_ger_note =
         UpdateGerNote::create(ger, ger_remover.id(), bridge_account.id(), builder.rng_mut())?;
-    builder.add_output_note(RawOutputNote::Full(update_ger_note.clone()));
+    builder.add_public_note(update_ger_note.clone())?;
 
     let mock_chain = builder.build()?;
 

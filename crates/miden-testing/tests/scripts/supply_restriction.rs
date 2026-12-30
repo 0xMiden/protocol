@@ -19,7 +19,7 @@ use miden_protocol::asset::{Asset, AssetAmount, FungibleAsset};
 use miden_protocol::block::account_tree::AccountIdKey;
 use miden_protocol::errors::protocol::ERR_ACCOUNT_ID_SUFFIX_LEAST_SIGNIFICANT_BYTE_MUST_BE_ZERO;
 use miden_protocol::note::{Note, NoteType};
-use miden_protocol::transaction::{ExecutedTransaction, RawOutputNote};
+use miden_protocol::transaction::ExecutedTransaction;
 use miden_standards::account::access::{Authority, Ownable2Step};
 use miden_standards::account::faucets::{FungibleFaucet, TokenName};
 use miden_standards::account::policies::{
@@ -235,7 +235,7 @@ async fn freeze_unfreeze_and_confiscate() -> anyhow::Result<()> {
         .map(|config| supply_restriction_config_note(owner_id, faucet.id(), config))
         .collect::<anyhow::Result<Vec<_>>>()?;
     for note in &notes {
-        builder.add_output_note(RawOutputNote::Full(note.clone()));
+        builder.add_public_note(note.clone())?;
     }
 
     let mut mock_chain = builder.build()?;
@@ -294,7 +294,7 @@ async fn unfreeze_more_than_frozen_fails() -> anyhow::Result<()> {
         },
     )?;
     for note in [&freeze, &confiscate] {
-        builder.add_output_note(RawOutputNote::Full(note.clone()));
+        builder.add_public_note(note.clone())?;
     }
 
     let mut mock_chain = builder.build()?;
@@ -424,7 +424,7 @@ async fn total_above_max_amount_fails(
             amount: FungibleAsset::MAX_AMOUNT,
         },
     )?;
-    builder.add_output_note(RawOutputNote::Full(freeze_max.clone()));
+    builder.add_public_note(freeze_max.clone())?;
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
@@ -638,7 +638,7 @@ impl Holder {
         // add the notes of the caller
         let notes = build_notes(faucet.id(), account.id())?;
         for note in &notes {
-            builder.add_output_note(RawOutputNote::Full(note.clone()));
+            builder.add_note(note.clone())?;
         }
 
         let mut holder = Self {
@@ -1023,7 +1023,7 @@ async fn mint_succeeds_after_faucet_restricts_itself() -> anyhow::Result<()> {
             amount: AssetAmount::from(1u32),
         },
     )?;
-    builder.add_output_note(RawOutputNote::Full(freeze.clone()));
+    builder.add_public_note(freeze.clone())?;
 
     let mut mock_chain = builder.build()?;
     mock_chain.consume_notes_and_commit(faucet.id(), [freeze]).await?;

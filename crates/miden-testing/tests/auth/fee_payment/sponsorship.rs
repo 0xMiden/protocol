@@ -416,7 +416,7 @@ async fn spawned_network_note_sponsored_by_a_and_collected_by_b_multi_hop() -> a
 
     builder.add_account(network_a.clone())?;
     builder.add_account(network_b.clone())?;
-    builder.add_output_note(RawOutputNote::Full(spawn_note.clone()));
+    builder.add_public_note(spawn_note.clone())?;
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
 

@@ -14,7 +14,6 @@ use miden_protocol::asset::{AssetAmount, FungibleAsset, TokenSymbol};
 use miden_protocol::crypto::rand::EidosRandomCoin;
 use miden_protocol::errors::MasmError;
 use miden_protocol::note::Note;
-use miden_protocol::transaction::RawOutputNote;
 use miden_protocol::{Felt, Word};
 use miden_standards::account::auth::{Approver, AuthSingleSig};
 use miden_standards::account::faucets::{
@@ -67,7 +66,7 @@ fn setup_singlesig_with_mock_component(
     let note = NoteBuilder::new(account.id(), &mut rand::rng())
         .build()
         .expect("failed to create mock note");
-    builder.add_output_note(RawOutputNote::Full(note.clone()));
+    builder.add_public_note(note.clone())?;
     let mock_chain = builder.build()?;
 
     Ok((account, mock_chain, note, authenticator))
@@ -275,7 +274,7 @@ fn setup_singlesig_user_faucet_with_burn_note(
 
     let mut builder = MockChain::builder();
     builder.add_account(faucet_account.clone())?;
-    builder.add_output_note(RawOutputNote::Full(burn_note.clone()));
+    builder.add_public_note(burn_note.clone())?;
     let mock_chain = builder.build()?;
 
     Ok((faucet_account, mock_chain, burn_note, authenticator))

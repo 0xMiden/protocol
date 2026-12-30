@@ -2,7 +2,7 @@ use miden_protocol::account::{Account, AccountBuilder, AccountType};
 use miden_protocol::asset::{Asset, FungibleAsset};
 use miden_protocol::note::Note;
 use miden_protocol::testing::account_id::{ACCOUNT_ID_FEE_FAUCET, ACCOUNT_ID_SENDER};
-use miden_protocol::transaction::{ExecutedTransaction, RawOutputNote};
+use miden_protocol::transaction::ExecutedTransaction;
 use miden_standards::account::auth::NoAuth;
 use miden_standards::account::wallets::BasicWallet;
 use miden_standards::errors::standards::ERR_FEE_NOTE_HAS_ATTACHMENTS;
@@ -35,7 +35,7 @@ async fn execute_no_auth_tx(
     let mut builder = MockChain::builder().verification_base_fee(verification_base_fee);
     builder.add_account(account.clone())?;
     if let Some(note) = &input_note {
-        builder.add_output_note(RawOutputNote::Full(note.clone()));
+        builder.add_public_note(note.clone())?;
     }
     let mock_chain = builder.build()?;
 

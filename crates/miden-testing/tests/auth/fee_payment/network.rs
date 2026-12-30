@@ -6,7 +6,7 @@ use miden_protocol::asset::{Asset, AssetAmount, AssetId, FungibleAsset, TokenSym
 use miden_protocol::block::FeeParameters;
 use miden_protocol::note::{Note, NoteScriptRoot, NoteTag, NoteType};
 use miden_protocol::testing::account_id::{ACCOUNT_ID_FEE_FAUCET, ACCOUNT_ID_SENDER};
-use miden_protocol::transaction::{ExecutedTransaction, RawOutputNote};
+use miden_protocol::transaction::ExecutedTransaction;
 use miden_standards::account::access::AccessControl;
 use miden_standards::account::auth::AuthNetworkAccount;
 use miden_standards::account::faucets::{
@@ -90,7 +90,7 @@ async fn execute_network_account_tx(
     let mut builder = MockChain::builder().verification_base_fee(verification_base_fee);
     builder.add_account(account.clone())?;
     if let Some(note) = &input_note {
-        builder.add_output_note(RawOutputNote::Full(note.clone()));
+        builder.add_public_note(note.clone())?;
     }
     let mock_chain = builder.build()?;
 
@@ -207,7 +207,7 @@ async fn native_faucet_pays_fee_in_its_own_asset() -> anyhow::Result<()> {
         .fee_faucet_id(fee_faucet_id)
         .verification_base_fee(VERIFICATION_BASE_FEE);
     builder.add_account(faucet_account)?;
-    builder.add_output_note(RawOutputNote::Full(mint_note.clone()));
+    builder.add_public_note(mint_note.clone())?;
     let mock_chain = builder.build()?;
 
     let executed_transaction = mock_chain
@@ -293,7 +293,7 @@ async fn network_faucet_deploys_by_consuming_p2id_note() -> anyhow::Result<()> {
         .serial_number(Word::from([21, 22, 23, 24u32]))
         .build()?
         .into();
-    builder.add_output_note(RawOutputNote::Full(sponsorship.clone()));
+    builder.add_public_note(sponsorship.clone())?;
     let mut mock_chain = builder.build()?;
     assert_eq!(mock_chain.account_tree().get(faucet_account.id()), Word::empty());
 

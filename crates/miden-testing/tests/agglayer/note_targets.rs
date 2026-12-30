@@ -25,7 +25,6 @@ use miden_protocol::Felt;
 use miden_protocol::account::AccountId;
 use miden_protocol::account::auth::AuthScheme;
 use miden_protocol::note::Note;
-use miden_protocol::transaction::RawOutputNote;
 use miden_standards::errors::standards::ERR_NOTE_ACTIVE_ACCOUNT_IS_NOT_NETWORK_TARGET_ACCOUNT;
 use miden_standards::interop::eth::{EthAddress, EthAmount};
 use miden_testing::{Auth, MockChain, MockChainBuilder, assert_transaction_executor_error};
@@ -66,7 +65,7 @@ async fn note_addressed_to_another_bridge_cannot_be_consumed(
     let decoy_bridge = add_bridge(&mut builder, privileged_sender.id())?;
 
     let note = build_note(note_kind, target_bridge, privileged_sender.id(), builder.rng_mut())?;
-    builder.add_output_note(RawOutputNote::Full(note.clone()));
+    builder.add_public_note(note.clone())?;
 
     let mock_chain = builder.build()?;
     let result = mock_chain

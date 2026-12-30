@@ -15,7 +15,6 @@ use miden_protocol::account::{Account, AccountId, AccountProcedureRoot, AccountT
 use miden_protocol::asset::{Asset, FungibleAsset};
 use miden_protocol::crypto::rand::EidosRandomCoin;
 use miden_protocol::note::{Note, NoteTag, NoteType};
-use miden_protocol::transaction::RawOutputNote;
 use miden_protocol::{Felt, Word};
 use miden_standards::account::access::{AccessControl, Authority, Ownable2Step, Pausable};
 use miden_standards::account::policies::{
@@ -218,7 +217,7 @@ async fn block_receive_asset_fails_when_recipient_blocked() -> anyhow::Result<()
     )?;
 
     let block_note = build_admin_note(owner_id, target_account.id(), "block_account", 1)?;
-    builder.add_output_note(RawOutputNote::Full(block_note.clone()));
+    builder.add_private_note(block_note.clone().try_into()?);
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
@@ -252,7 +251,7 @@ async fn block_add_asset_to_note_fails_when_sender_blocked() -> anyhow::Result<(
     let asset = FungibleAsset::new(faucet.id(), 100)?;
 
     let block_note = build_admin_note(owner_id, target_account.id(), "block_account", 2)?;
-    builder.add_output_note(RawOutputNote::Full(block_note.clone()));
+    builder.add_private_note(block_note.clone().try_into()?);
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
@@ -320,8 +319,8 @@ async fn block_then_unblock_then_receive_succeeds() -> anyhow::Result<()> {
 
     let block_note = build_admin_note(owner_id, target_account.id(), "block_account", 3)?;
     let unblock_note = build_admin_note(owner_id, target_account.id(), "unblock_account", 4)?;
-    builder.add_output_note(RawOutputNote::Full(block_note.clone()));
-    builder.add_output_note(RawOutputNote::Full(unblock_note.clone()));
+    builder.add_private_note(block_note.clone().try_into()?);
+    builder.add_private_note(unblock_note.clone().try_into()?);
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
@@ -351,8 +350,8 @@ async fn block_already_blocked_is_noop() -> anyhow::Result<()> {
 
     let block_note_1 = build_admin_note(owner_id, target_account.id(), "block_account", 5)?;
     let block_note_2 = build_admin_note(owner_id, target_account.id(), "block_account", 6)?;
-    builder.add_output_note(RawOutputNote::Full(block_note_1.clone()));
-    builder.add_output_note(RawOutputNote::Full(block_note_2.clone()));
+    builder.add_private_note(block_note_1.clone().try_into()?);
+    builder.add_private_note(block_note_2.clone().try_into()?);
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
@@ -373,7 +372,7 @@ async fn unblock_when_not_blocked_is_noop() -> anyhow::Result<()> {
     let faucet = add_faucet_with_owner_blocklist_transfer(&mut builder, owner_id)?;
 
     let unblock_note = build_admin_note(owner_id, target_account.id(), "unblock_account", 7)?;
-    builder.add_output_note(RawOutputNote::Full(unblock_note.clone()));
+    builder.add_private_note(unblock_note.clone().try_into()?);
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
@@ -403,7 +402,7 @@ async fn block_does_not_affect_other_accounts() -> anyhow::Result<()> {
 
     // Block a different account — the non-blocked one should still receive.
     let block_note = build_admin_note(owner_id, blocked_account.id(), "block_account", 8)?;
-    builder.add_output_note(RawOutputNote::Full(block_note.clone()));
+    builder.add_private_note(block_note.clone().try_into()?);
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
@@ -463,7 +462,7 @@ async fn mint_succeeds_after_faucet_blocks_itself() -> anyhow::Result<()> {
     let target = builder.add_existing_wallet(Auth::IncrNonce)?;
 
     let block_faucet_note = build_admin_note(owner_id, faucet.id(), "block_account", 9)?;
-    builder.add_output_note(RawOutputNote::Full(block_faucet_note.clone()));
+    builder.add_private_note(block_faucet_note.clone().try_into()?);
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
@@ -590,7 +589,7 @@ async fn rbac_blocklister_can_block_and_unblock() -> anyhow::Result<()> {
     let block = build_admin_note(blocklister, target_account.id(), "block_account", 41)?;
     let unblock = build_admin_note(blocklister, target_account.id(), "unblock_account", 42)?;
     for note in [&grant, &block, &unblock] {
-        builder.add_output_note(RawOutputNote::Full(note.clone()));
+        builder.add_note(note.clone())?;
     }
 
     let mut mock_chain = builder.build()?;
@@ -638,7 +637,7 @@ async fn rbac_block_fails_when_sender_lacks_role() -> anyhow::Result<()> {
     let faucet = add_rbac_faucet_with_blocklist(&mut builder, admin)?;
 
     let block = build_admin_note(stranger, target_account.id(), "block_account", 43)?;
-    builder.add_output_note(RawOutputNote::Full(block.clone()));
+    builder.add_private_note(block.clone().try_into()?);
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;

@@ -13,7 +13,6 @@ use miden_protocol::account::{Account, AccountId, StorageMapKey};
 use miden_protocol::asset::{AssetAmount, FungibleAsset};
 use miden_protocol::note::{Note, NoteScriptRoot};
 use miden_protocol::testing::account_id::ACCOUNT_ID_PUBLIC_FUNGIBLE_FAUCET_1;
-use miden_protocol::transaction::RawOutputNote;
 use miden_protocol::{Felt, Word};
 use miden_standards::account::access::{Authority, Ownable2Step};
 use miden_standards::account::auth::NetworkAccount;
@@ -151,7 +150,7 @@ async fn owner_set_note_fee_zero_schedules_free_note() -> anyhow::Result<()> {
 
     let mut builder = MockChain::builder();
     builder.add_account(account.clone())?;
-    builder.add_output_note(RawOutputNote::Full(config_note.clone()));
+    builder.add_public_note(config_note.clone())?;
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
 
@@ -177,8 +176,8 @@ async fn owner_set_note_fee_overwrites_existing_entry() -> anyhow::Result<()> {
 
     let mut builder = MockChain::builder();
     builder.add_account(account.clone())?;
-    builder.add_output_note(RawOutputNote::Full(first.clone()));
-    builder.add_output_note(RawOutputNote::Full(second.clone()));
+    builder.add_public_note(first.clone())?;
+    builder.add_public_note(second.clone())?;
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
 
@@ -206,7 +205,7 @@ async fn set_note_fee_with_wrong_fee_asset_is_rejected() -> anyhow::Result<()> {
 
     let mut builder = MockChain::builder();
     builder.add_account(account.clone())?;
-    builder.add_output_note(RawOutputNote::Full(config_note.clone()));
+    builder.add_public_note(config_note.clone())?;
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
 
@@ -244,7 +243,7 @@ async fn set_note_fee_with_malformed_fee_asset_value_is_rejected(
 
     let mut builder = MockChain::builder();
     builder.add_account(account.clone())?;
-    builder.add_output_note(RawOutputNote::Full(set_note.clone()));
+    builder.add_public_note(set_note.clone())?;
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
 
@@ -274,7 +273,7 @@ async fn set_note_fee_with_amount_over_max_is_rejected() -> anyhow::Result<()> {
 
     let mut builder = MockChain::builder();
     builder.add_account(account.clone())?;
-    builder.add_output_note(RawOutputNote::Full(set_note.clone()));
+    builder.add_public_note(set_note.clone())?;
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
 
@@ -305,7 +304,7 @@ async fn owner_set_note_fee_at_max_amount_is_accepted() -> anyhow::Result<()> {
 
     let mut builder = MockChain::builder();
     builder.add_account(account.clone())?;
-    builder.add_output_note(RawOutputNote::Full(set_note.clone()));
+    builder.add_public_note(set_note.clone())?;
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
 

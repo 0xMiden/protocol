@@ -18,7 +18,7 @@ use miden_protocol::block::FeeParameters;
 use miden_protocol::errors::MasmError;
 use miden_protocol::note::{Note, NoteScriptRoot};
 use miden_protocol::testing::account_id::ACCOUNT_ID_FEE_FAUCET;
-use miden_protocol::transaction::{RawOutputNote, TransactionFee};
+use miden_protocol::transaction::TransactionFee;
 use miden_protocol::{Felt, Word};
 use miden_standards::account::auth::SponsorshipPolicy;
 use miden_standards::account::fees::{
@@ -236,8 +236,8 @@ fn setup_sponsored_config_note(
         .generate_serial_number(builder.rng_mut())
         .build()?
         .into();
-    builder.add_output_note(RawOutputNote::Full(feature_note.clone()));
-    builder.add_output_note(RawOutputNote::Full(sponsorship_note.clone()));
+    builder.add_public_note(feature_note.clone())?;
+    builder.add_public_note(sponsorship_note.clone())?;
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
 
@@ -306,7 +306,7 @@ fn setup_sponsored_mint() -> Result<SponsoredMintFixture> {
     )?;
 
     for note in [&attester_note, &attester_sponsorship, &mint_note, &mint_sponsorship] {
-        builder.add_output_note(RawOutputNote::Full(note.clone()));
+        builder.add_public_note(note.clone())?;
     }
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
@@ -358,7 +358,7 @@ fn setup_sponsored_burn() -> Result<SponsoredBurnFixture> {
         scheduled_fee_amount(&account, XReserveBurnNote::script_root())?,
         builder.rng_mut(),
     )?;
-    builder.add_output_note(RawOutputNote::Full(sponsorship_note.clone()));
+    builder.add_public_note(sponsorship_note.clone())?;
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
     Ok(SponsoredBurnFixture {
@@ -403,9 +403,9 @@ fn setup_insufficient_fee(sponsored_amount: Option<u64>) -> Result<InsufficientF
             )
         })
         .transpose()?;
-    builder.add_output_note(RawOutputNote::Full(feature_note.clone()));
+    builder.add_public_note(feature_note.clone())?;
     if let Some(note) = &sponsorship_note {
-        builder.add_output_note(RawOutputNote::Full(note.clone()));
+        builder.add_public_note(note.clone())?;
     }
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
