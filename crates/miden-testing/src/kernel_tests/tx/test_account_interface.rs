@@ -778,6 +778,12 @@ async fn test_check_note_consumability_static_analysis_receiver(
 #[case(4, 2, String::from("Ok(ConsumableAfter(BlockNumber(4)))"))]
 // tl < curr = rc
 #[case(3, 2, String::from("Ok(ConsumableWithAuthorization)"))]
+// no rc, no tl
+#[case(0, 0, String::from("Ok(NeverConsumable(\"note reclaim is disabled\"))"))]
+// no rc, tl < curr
+#[case(0, 2, String::from("Ok(NeverConsumable(\"note reclaim is disabled\"))"))]
+// no rc, curr < tl
+#[case(0, 4, String::from("Ok(NeverConsumable(\"note reclaim is disabled\"))"))]
 #[tokio::test]
 async fn test_check_note_consumability_static_analysis_reclaimer(
     #[case] reclaim_height: u64,
