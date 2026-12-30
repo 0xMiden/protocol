@@ -385,7 +385,7 @@ impl StandardNote {
     ///     - check that the target account is either the receiver account or the reclaimer account.
     ///     - check that depending on whether the target account is reclaimer or receiver, it could
     ///       be either consumed, or consumed after timelock height, or consumed after reclaim
-    ///       height.
+    ///       height. Without a reclaim height, the reclaimer can never consume the note.
     /// - for `TX_FEE` note:
     ///     - check that note storage is empty; the note is otherwise consumable by any account.
     /// - for `FEE_SPONSORSHIP` note:
@@ -414,45 +414,31 @@ impl StandardNote {
                 let storage = P2ideNoteStorage::try_from(note.storage().items())
                     .map_err(|e| NoteError::other_with_source("invalid P2IDE note storage", e))?;
 
-                let reclaimer_account_id = storage.reclaimer();
-                let receiver_account_id = storage.target();
+                let timelock_height = storage.timelock_height().unwrap_or_default();
 
-                let current_block_height = block_ref.as_u32();
-                let reclaim_height = storage.reclaim_height().unwrap_or_default().as_u32();
-                let timelock_height = storage.timelock_height().unwrap_or_default().as_u32();
-
-                // block height after which the reclaimer account can consume the note
-                let consumable_after = reclaim_height.max(timelock_height);
-
-                // handle the case when the target account of the transaction is the reclaimer
-                if target_account_id == reclaimer_account_id {
-                    // For the reclaimer, the current block height needs to have reached both
-                    // reclaim and timelock height to be consumable.
-                    if current_block_height >= consumable_after {
-                        Ok(Some(NoteConsumptionStatus::ConsumableWithAuthorization))
-                    } else {
-                        Ok(Some(NoteConsumptionStatus::ConsumableAfter(BlockNumber::from(
-                            consumable_after,
-                        ))))
+                // The order of the checks is the order in the note script: the target can always
+                // consume the note after the timelock, also if it is the reclaimer too.
+                let consumable_after = if target_account_id == storage.target() {
+                    timelock_height
+                } else if target_account_id == storage.reclaimer() {
+                    match storage.reclaim_height() {
+                        Some(reclaim_height) => reclaim_height.max(timelock_height),
+                        None => {
+                            return Ok(Some(NoteConsumptionStatus::NeverConsumable(
+                                "note reclaim is disabled".into(),
+                            )));
+                        },
                     }
-                // handle the case when the target account of the transaction is receiver
-                } else if target_account_id == receiver_account_id {
-                    // For the receiver, the current block height needs to have reached only the
-                    // timelock height to be consumable: we can ignore the reclaim height in this
-                    // case
-                    if current_block_height >= timelock_height {
-                        Ok(Some(NoteConsumptionStatus::ConsumableWithAuthorization))
-                    } else {
-                        Ok(Some(NoteConsumptionStatus::ConsumableAfter(BlockNumber::from(
-                            timelock_height,
-                        ))))
-                    }
-                // if the target account is neither the reclaimer nor the receiver (from the
-                // note's storage), then this account cannot consume the note
                 } else {
-                    Ok(Some(NoteConsumptionStatus::NeverConsumable(
-            "target account of the transaction does not match neither the receiver account specified by the P2IDE storage, nor the reclaimer account".into()
-        )))
+                    return Ok(Some(NoteConsumptionStatus::NeverConsumable(
+                        "target account of the transaction does not match neither the receiver account specified by the P2IDE storage, nor the reclaimer account".into(),
+                    )));
+                };
+
+                if block_ref >= consumable_after {
+                    Ok(Some(NoteConsumptionStatus::ConsumableWithAuthorization))
+                } else {
+                    Ok(Some(NoteConsumptionStatus::ConsumableAfter(consumable_after)))
                 }
             },
 
@@ -597,7 +583,10 @@ impl Clone for NoteConsumptionStatus {
 
 #[cfg(test)]
 mod tests {
-    use miden_protocol::MAX_NOTE_STORAGE_ITEMS;
+    use assert_matches::assert_matches;
+    use miden_protocol::note::{NoteAssets, NoteType, PartialNoteMetadata};
+    use miden_protocol::testing::account_id::ACCOUNT_ID_SENDER;
+    use miden_protocol::{MAX_NOTE_STORAGE_ITEMS, Word};
 
     use super::*;
 
@@ -662,6 +651,38 @@ mod tests {
         ] {
             assert_eq!(note.num_storage_items(), NumStorageItems::Exact(num_items));
             assert!(!note.num_storage_items().accepts(num_items + 1));
+        }
+    }
+
+    /// An account that is both the target and the reclaimer consumes the note as the target, so the
+    /// reclaim height does not delay it.
+    #[test]
+    fn p2ide_target_that_is_the_reclaimer_ignores_the_reclaim_height() {
+        let account_id = AccountId::try_from(ACCOUNT_ID_SENDER).unwrap();
+        let status = |reclaim_height: Option<u32>, timelock_height: Option<u32>| {
+            let storage = P2ideNoteStorage::new(
+                account_id,
+                account_id,
+                reclaim_height.map(BlockNumber::from),
+                timelock_height.map(BlockNumber::from),
+            );
+            let note = Note::new(
+                NoteAssets::default(),
+                PartialNoteMetadata::new(account_id, NoteType::Public),
+                storage.into_recipient(Word::empty()),
+            );
+            StandardNote::P2IDE.is_consumable(&note, account_id, BlockNumber::from(3u32))
+        };
+
+        for reclaim_height in [None, Some(2), Some(5)] {
+            assert_matches!(
+                status(reclaim_height, None),
+                Some(NoteConsumptionStatus::ConsumableWithAuthorization)
+            );
+            assert_matches!(
+                status(reclaim_height, Some(4)),
+                Some(NoteConsumptionStatus::ConsumableAfter(height)) if height == 4u32.into()
+            );
         }
     }
 }
