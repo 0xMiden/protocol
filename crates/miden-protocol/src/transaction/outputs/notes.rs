@@ -243,12 +243,9 @@ impl RawOutputNote {
     pub fn into_output_note(self) -> Result<OutputNote, OutputNoteError> {
         match self {
             Self::Full(note) if note.metadata().is_private() => {
-                let details_commitment = note.details_commitment();
-                let (_, metadata, _, attachments) = note.into_parts();
-                let note_header = NoteHeader::new(details_commitment, metadata);
-                Ok(OutputNote::Private(PrivateOutputNote::new(note_header, attachments)?))
+                Ok(OutputNote::Private(note.try_into()?))
             },
-            Self::Full(note) => Ok(OutputNote::Public(PublicOutputNote::new(note)?)),
+            Self::Full(note) => Ok(OutputNote::Public(note.try_into()?)),
             Self::Partial(note) => {
                 let (_, header, attachments) = note.into_parts();
                 Ok(OutputNote::Private(PrivateOutputNote::new(header, attachments)?))
@@ -446,6 +443,15 @@ impl PublicOutputNote {
     }
 }
 
+impl TryFrom<Note> for PublicOutputNote {
+    type Error = OutputNoteError;
+
+    /// Converts the note using [`PublicOutputNote::new`].
+    fn try_from(note: Note) -> Result<Self, Self::Error> {
+        Self::new(note)
+    }
+}
+
 // PRIVATE NOTE HEADER
 // ================================================================================================
 
@@ -510,6 +516,21 @@ impl PrivateOutputNote {
     /// Consumes this wrapper and returns the underlying note header.
     pub fn into_header(self) -> NoteHeader {
         self.header
+    }
+}
+
+impl TryFrom<Note> for PrivateOutputNote {
+    type Error = OutputNoteError;
+
+    /// Keeps only the header and attachments of the note, so the caller must retain the note
+    /// details if they are still needed.
+    ///
+    /// # Errors
+    /// Returns an error if the note is public.
+    fn try_from(note: Note) -> Result<Self, Self::Error> {
+        let header = NoteHeader::from(&note);
+        let (.., attachments) = note.into_parts();
+        Self::new(header, attachments)
     }
 }
 

@@ -107,6 +107,42 @@ fn private_output_note_rejects_attachments_commitment_mismatch() -> anyhow::Resu
     Ok(())
 }
 
+#[test]
+fn private_output_note_from_note_keeps_header_and_attachments() -> anyhow::Result<()> {
+    let attachments = note_attachments(1, Word::from([1, 2, 3, 4u32]));
+    let note = mock_note_with_attachments(NoteType::Private, attachments.clone())?;
+
+    let private_note = PrivateOutputNote::try_from(note.clone())?;
+
+    assert_eq!(private_note.header(), note.header());
+    assert_eq!(private_note.attachments(), &attachments);
+
+    Ok(())
+}
+
+#[test]
+fn output_note_from_note_rejects_wrong_note_type() -> anyhow::Result<()> {
+    let public_note = mock_note_with_attachments(NoteType::Public, NoteAttachments::default())?;
+    let private_note = mock_note_with_attachments(NoteType::Private, NoteAttachments::default())?;
+
+    let error = PrivateOutputNote::try_from(public_note.clone()).unwrap_err();
+    assert_matches!(error, OutputNoteError::NoteIsPublic(note_id) if note_id == public_note.id());
+
+    let error = PublicOutputNote::try_from(private_note.clone()).unwrap_err();
+    assert_matches!(error, OutputNoteError::NoteIsPrivate(note_id) if note_id == private_note.id());
+
+    Ok(())
+}
+
+fn mock_note_with_attachments(
+    note_type: NoteType,
+    attachments: NoteAttachments,
+) -> anyhow::Result<Note> {
+    let metadata = PartialNoteMetadata::new(ACCOUNT_ID_SENDER.try_into()?, note_type);
+    let recipient = NoteRecipient::new(Word::empty(), NoteScript::mock(), NoteStorage::default());
+    Ok(Note::with_attachments(NoteAssets::default(), metadata, recipient, attachments))
+}
+
 fn note_attachments(scheme: u16, content: Word) -> NoteAttachments {
     let scheme = NoteAttachmentScheme::new(scheme).expect("test attachment scheme should be valid");
     NoteAttachment::with_word(scheme, content).into()
