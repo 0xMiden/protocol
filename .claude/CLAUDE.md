@@ -60,6 +60,10 @@
 
 - Formatting must pass nightly rustfmt: run `make format` (i.e. `cargo +nightly fmt --all`) before claiming work is done. Non-nightly formatting fails CI on import ordering.
 
+## Testing
+
+- Run tests with `make test name=<test_name>` instead of `cargo` directly. It sets `MIDEN_TESTING_DEBUG=1`, without which most MASM errors show only an error code. `make test-release` does not set it, because loading the messages slows down the tests.
+
 ## Output Formatting
 
 - Be mindful of using tables in drafted text. Use lists or plain text instead.

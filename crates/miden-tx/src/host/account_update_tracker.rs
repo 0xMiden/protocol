@@ -1,3 +1,6 @@
+use alloc::sync::Arc;
+
+use miden_processor::mast::MastForest;
 use miden_protocol::Felt;
 use miden_protocol::account::{
     AccountCode,
@@ -68,7 +71,9 @@ impl AccountUpdateTracker {
         self.nonce_delta += Felt::ONE;
     }
 
-    /// Records the code that results from the code upgrade the kernel is initializing.
+    /// Records the code that results from the code upgrade the kernel is initializing, which takes
+    /// the code of the procedures that the current code lacks from `procedure_forests` (see
+    /// [`AccountCode::apply_upgrade`]).
     ///
     /// An upgrade that results in the current code is not recorded, matching the kernel, which
     /// treats it as a no-op.
@@ -82,11 +87,12 @@ impl AccountUpdateTracker {
     pub fn record_code_upgrade(
         &mut self,
         code_upgrade: &AccountCodeUpgrade,
+        procedure_forests: &[Arc<MastForest>],
     ) -> Result<(), TransactionKernelError> {
         match &self.code {
             AccountCodeState::Unchanged(code) => {
                 let upgraded_code = code
-                    .apply_upgrade(code_upgrade)
+                    .apply_upgrade(code_upgrade, procedure_forests)
                     .map_err(TransactionKernelError::AccountCodeUpgradeFailed)?;
                 if upgraded_code.commitment() != code.commitment() {
                     self.code = AccountCodeState::Upgraded {

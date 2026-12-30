@@ -100,7 +100,14 @@ impl From<BlockBody> for proto::blockchain::BlockBody {
 
 impl From<&BlockCodePatch> for proto::blockchain::BlockCodePatch {
     fn from(value: &BlockCodePatch) -> Self {
-        Self { mast: Some(value.mast().as_ref().into()) }
+        Self {
+            mast: Some(value.mast().as_ref().into()),
+            contained_dependencies: value
+                .contained_dependencies()
+                .iter()
+                .map(|dependency| dependency.as_word().into())
+                .collect(),
+        }
     }
 }
 

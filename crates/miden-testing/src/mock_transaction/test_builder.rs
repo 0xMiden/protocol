@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 use anyhow::Context;
 use miden_processor::advice::AdviceInputs;
 use miden_processor::{Felt, Word};
-use miden_protocol::account::{Account, AccountCodeUpgrade, AccountStorageUpgrade};
+use miden_protocol::account::{Account, AccountUpgrade};
 use miden_protocol::assembly::DefaultSourceManager;
 use miden_protocol::assembly::debuginfo::SourceManagerSync;
 use miden_protocol::note::Note;
@@ -39,8 +39,7 @@ pub(crate) struct TestTransactionBuilder {
     tx_script: Option<TransactionScript>,
     tx_script_args: Word,
     auth_args: Word,
-    account_code_upgrade: Option<AccountCodeUpgrade>,
-    account_storage_upgrade: Option<AccountStorageUpgrade>,
+    account_upgrade: AccountUpgrade,
     registered_code: Vec<Arc<MastForest>>,
 }
 
@@ -55,8 +54,7 @@ impl TestTransactionBuilder {
             tx_script: None,
             tx_script_args: EMPTY_WORD,
             auth_args: EMPTY_WORD,
-            account_code_upgrade: None,
-            account_storage_upgrade: None,
+            account_upgrade: AccountUpgrade::default(),
             registered_code: Vec::new(),
         }
     }
@@ -136,18 +134,9 @@ impl TestTransactionBuilder {
         self
     }
 
-    /// Set the code upgrade of the native account.
-    pub(crate) fn account_code_upgrade(mut self, account_code_upgrade: AccountCodeUpgrade) -> Self {
-        self.account_code_upgrade = Some(account_code_upgrade);
-        self
-    }
-
-    /// Set the storage upgrade of the native account.
-    pub(crate) fn account_storage_upgrade(
-        mut self,
-        account_storage_upgrade: AccountStorageUpgrade,
-    ) -> Self {
-        self.account_storage_upgrade = Some(account_storage_upgrade);
+    /// Set the upgrade of the native account.
+    pub(crate) fn account_upgrade(mut self, account_upgrade: AccountUpgrade) -> Self {
+        self.account_upgrade = account_upgrade;
         self
     }
 
@@ -213,17 +202,12 @@ impl TestTransactionBuilder {
             .extend_advice_inputs(self.advice_inputs)
             .tx_script_args(self.tx_script_args)
             .auth_args(self.auth_args)
+            .account_upgrade(self.account_upgrade)
             .expected_output_notes(self.expected_output_notes)
             .with_source_manager(self.source_manager);
 
         if let Some(tx_script) = self.tx_script {
             builder = builder.tx_script(tx_script);
-        }
-        if let Some(account_code_upgrade) = self.account_code_upgrade {
-            builder = builder.account_code_upgrade(account_code_upgrade);
-        }
-        if let Some(account_storage_upgrade) = self.account_storage_upgrade {
-            builder = builder.account_storage_upgrade(account_storage_upgrade);
         }
 
         builder.build()
