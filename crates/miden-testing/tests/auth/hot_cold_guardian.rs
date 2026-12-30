@@ -9,7 +9,9 @@ use miden_protocol::account::{
     AccountCodeUpgrade,
     AccountComponent,
     AccountProcedureRoot,
+    AccountStorageUpgrade,
     AccountType,
+    AccountUpgrade,
     StorageMapKey,
 };
 use miden_protocol::asset::FungibleAsset;
@@ -674,7 +676,7 @@ async fn test_hot_cold_guardian_code_upgrade_requires_both_categories() -> anyho
         .build_existing()?;
     let upgraded_code =
         AccountCode::from_components(&components(vec![MockProceduresComponent::new(1).into()])?)?;
-    let code_upgrade = AccountCodeUpgrade::from_code_diff(account.code(), &upgraded_code);
+    let code_upgrade = AccountCodeUpgrade::compute_diff(account.code(), &upgraded_code);
     let mut builder = MockChainBuilder::with_accounts([account.clone()])?;
     builder.add_registered_code(upgraded_code.mast());
     let mock_chain = builder.build()?;
@@ -696,7 +698,10 @@ async fn test_hot_cold_guardian_code_upgrade_requires_both_categories() -> anyho
         mock_chain
             .build_transaction(account.id())
             .tx_script(script.clone())
-            .account_code_upgrade(code_upgrade.clone())
+            .account_upgrade(AccountUpgrade::new(
+                code_upgrade.clone(),
+                AccountStorageUpgrade::default(),
+            ))
             .multisig_auth_args(MultisigAuthArgs::new(
                 mock_chain.latest_block_header().block_num(),
                 salt(1),

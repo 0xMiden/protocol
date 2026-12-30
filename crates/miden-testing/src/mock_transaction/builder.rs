@@ -10,7 +10,7 @@ use miden_processor::advice::AdviceInputs;
 use miden_processor::{Felt, Word};
 use miden_protocol::EMPTY_WORD;
 use miden_protocol::account::auth::{BoundSignature, PublicKeyCommitment, Signature, SignatureKey};
-use miden_protocol::account::{Account, AccountCodeUpgrade, AccountId, AccountStorageUpgrade};
+use miden_protocol::account::{Account, AccountId, AccountUpgrade};
 use miden_protocol::assembly::DefaultSourceManager;
 use miden_protocol::assembly::debuginfo::SourceManagerSync;
 use miden_protocol::assembly::mast::MastForest;
@@ -84,8 +84,7 @@ pub struct MockTransactionBuilder<'chain> {
     tx_script: Option<TransactionScript>,
     tx_script_args: Word,
     auth_args: Word,
-    account_code_upgrade: Option<AccountCodeUpgrade>,
-    account_storage_upgrade: Option<AccountStorageUpgrade>,
+    account_upgrade: AccountUpgrade,
     required_blocks: BTreeSet<BlockNumber>,
     note_args: BTreeMap<NoteId, Word>,
     signatures: Vec<(PublicKeyCommitment, Word, Signature)>,
@@ -118,8 +117,7 @@ impl<'chain> MockTransactionBuilder<'chain> {
             tx_script: None,
             tx_script_args: EMPTY_WORD,
             auth_args: EMPTY_WORD,
-            account_code_upgrade: None,
-            account_storage_upgrade: None,
+            account_upgrade: AccountUpgrade::default(),
             required_blocks: BTreeSet::new(),
             note_args: BTreeMap::new(),
             signatures: Vec::new(),
@@ -251,20 +249,10 @@ impl<'chain> MockTransactionBuilder<'chain> {
         self.auth_args(auth_args).add_advice_map_entry(auth_args, conversion_info)
     }
 
-    /// Sets the code upgrade of the native account, which the transaction must provide if it
-    /// upgrades the account's code.
-    pub fn account_code_upgrade(mut self, account_code_upgrade: AccountCodeUpgrade) -> Self {
-        self.account_code_upgrade = Some(account_code_upgrade);
-        self
-    }
-
-    /// Sets the storage upgrade of the native account, which the transaction must provide if it
-    /// upgrades the account's storage.
-    pub fn account_storage_upgrade(
-        mut self,
-        account_storage_upgrade: AccountStorageUpgrade,
-    ) -> Self {
-        self.account_storage_upgrade = Some(account_storage_upgrade);
+    /// Sets the upgrade of the native account, which the transaction must provide if it upgrades
+    /// the account.
+    pub fn account_upgrade(mut self, account_upgrade: AccountUpgrade) -> Self {
+        self.account_upgrade = account_upgrade;
         self
     }
 
@@ -377,13 +365,9 @@ impl<'chain> MockTransactionBuilder<'chain> {
         if let Some(tx_script) = self.tx_script {
             tx_args = tx_args.with_tx_script_and_args(tx_script, self.tx_script_args);
         }
-        tx_args = tx_args.with_auth_args(self.auth_args);
-        if let Some(account_code_upgrade) = self.account_code_upgrade {
-            tx_args = tx_args.with_account_code_upgrade(account_code_upgrade);
-        }
-        if let Some(account_storage_upgrade) = self.account_storage_upgrade {
-            tx_args = tx_args.with_account_storage_upgrade(account_storage_upgrade);
-        }
+        tx_args = tx_args
+            .with_auth_args(self.auth_args)
+            .with_account_upgrade(self.account_upgrade);
         if let Some(ies_seal_seed) = self.ies_seal_seed {
             tx_args = tx_args.with_ies_seal_seed(ies_seal_seed);
         }

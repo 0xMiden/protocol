@@ -1066,7 +1066,7 @@
     "trace": {
       "core_rows": 31640,
       "chiplets_rows": 6880,
-      "eidos_compression_rows": 71424,
+      "eidos_compression_rows": 71456,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
         "hasher_rows": 4976,

@@ -74,6 +74,9 @@ pub use storage::{
     StorageSlotType,
 };
 
+mod upgrade;
+pub use upgrade::AccountUpgrade;
+
 mod header;
 pub use header::AccountHeader;
 
