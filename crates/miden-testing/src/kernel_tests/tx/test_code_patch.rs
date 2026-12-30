@@ -695,8 +695,7 @@ async fn auth_note_with_created_script_is_accepted(
         &[PartialNote::from(script_note.clone())],
     )?;
     let builder = TestTransactionBuilder::new(account)
-        .tx_script(script.tx_script().clone())
-        .tx_script_args(script.tx_script_args())
+        .prepared_tx_script(script)
         .expected_output_note(RawOutputNote::Full(script_note.clone()));
 
     let executed_tx = with_auth_note(builder, &auth_note, is_expected).build()?.execute().await?;
@@ -749,8 +748,7 @@ async fn auth_procedure_reads_code_patch_commitment(
             &[PartialNote::from(note.clone())],
         )?;
         builder = builder
-            .tx_script(script.tx_script().clone())
-            .tx_script_args(script.tx_script_args())
+            .prepared_tx_script(script)
             .expected_output_note(RawOutputNote::Full(note));
     }
     let executed_tx = builder.build()?.execute().await?;

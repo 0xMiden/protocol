@@ -350,8 +350,7 @@ async fn test_auth_network_account_rejects_code_creation_after_deployment() -> a
 
     let result = mock_chain
         .build_transaction(account.id())
-        .tx_script(send_notes_script.tx_script().clone())
-        .tx_script_args(send_notes_script.tx_script_args())
+        .prepared_tx_script(send_notes_script)
         .expected_output_note(RawOutputNote::Full(output_note))
         .build()?
         .execute()

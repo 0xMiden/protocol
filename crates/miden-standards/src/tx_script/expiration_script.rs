@@ -1,7 +1,12 @@
 use core::num::NonZeroU16;
 
-use miden_protocol::transaction::{TransactionScript, TransactionScriptRoot};
+use miden_protocol::transaction::{
+    PreparedTransactionScript,
+    TransactionScript,
+    TransactionScriptRoot,
+};
 use miden_protocol::utils::sync::LazyLock;
+use miden_protocol::vm::AdviceMap;
 use miden_protocol::{Felt, Word};
 
 use crate::tx_script::transaction_script;
@@ -77,5 +82,11 @@ impl ExpirationTransactionScript {
 impl From<ExpirationTransactionScript> for TransactionScript {
     fn from(_script: ExpirationTransactionScript) -> Self {
         EXPIRATION_TX_SCRIPT.clone()
+    }
+}
+
+impl From<ExpirationTransactionScript> for PreparedTransactionScript {
+    fn from(script: ExpirationTransactionScript) -> Self {
+        Self::new(script.into(), script.tx_script_args(), AdviceMap::default())
     }
 }

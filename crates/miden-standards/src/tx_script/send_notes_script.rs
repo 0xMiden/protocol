@@ -4,10 +4,14 @@ use core::num::NonZeroU16;
 use miden_protocol::account::{AccountCodeInterface, AccountId, AccountProcedureRoot};
 use miden_protocol::asset::AssetComposition;
 use miden_protocol::note::PartialNote;
-use miden_protocol::transaction::{TransactionScript, TransactionScriptRoot};
+use miden_protocol::transaction::{
+    PreparedTransactionScript,
+    TransactionScript,
+    TransactionScriptRoot,
+};
 use miden_protocol::utils::sync::LazyLock;
 use miden_protocol::vm::AdviceMap;
-use miden_protocol::{Felt, Hasher, Word, ZERO};
+use miden_protocol::{Felt, Hasher, ZERO};
 use thiserror::Error;
 
 use crate::account::access::{Ownable2Step, RoleBasedAccessControl};
@@ -58,8 +62,7 @@ static SEND_NOTES_NON_FUNGIBLE_FAUCET_TX_SCRIPT: LazyLock<TransactionScript> =
 /// ```ignore
 /// let script = SendNotesTransactionScript::new(&interface, &notes)?;
 ///
-/// let tx_args = TransactionArgs::new(AdviceMap::default())
-///     .with_tx_script_and_args(script.tx_script().clone(), script.tx_script_args());
+/// let tx_args = TransactionArgs::default().with_prepared_tx_script(script.into());
 /// ```
 #[derive(Debug, Clone)]
 #[non_exhaustive]
@@ -139,26 +142,6 @@ impl SendNotesTransactionScript {
     // PUBLIC ACCESSORS
     // --------------------------------------------------------------------------------------------
 
-    /// The underlying [`TransactionScript`], to be set as the transaction's script.
-    pub fn tx_script(&self) -> &TransactionScript {
-        match self {
-            Self::Wallet(script) => script.tx_script(),
-            Self::Fungible(script) => script.tx_script(),
-            Self::NonFungible(script) => script.tx_script(),
-        }
-    }
-
-    /// The transaction script argument the script reads its payload commitment from.
-    ///
-    /// Pass this as the transaction's `TX_SCRIPT_ARGS`.
-    pub fn tx_script_args(&self) -> Word {
-        match self {
-            Self::Wallet(script) => script.tx_script_args(),
-            Self::Fungible(script) => script.tx_script_args(),
-            Self::NonFungible(script) => script.tx_script_args(),
-        }
-    }
-
     /// The [`TransactionScriptRoot`]s of every canonical `send_notes` script.
     ///
     /// Allowlisting all of them covers any account this type can build a script for.
@@ -236,18 +219,25 @@ impl SendNotesTransactionScript {
     }
 }
 
+impl From<SendNotesTransactionScript> for PreparedTransactionScript {
+    fn from(script: SendNotesTransactionScript) -> Self {
+        match script {
+            SendNotesTransactionScript::Wallet(script) => script.into(),
+            SendNotesTransactionScript::Fungible(script) => script.into(),
+            SendNotesTransactionScript::NonFungible(script) => script.into(),
+        }
+    }
+}
+
 // SEND WALLET NOTES TRANSACTION SCRIPT
 // ================================================================================================
 
 /// The canonical `send_notes` [`TransactionScript`] for accounts exposing the [`BasicWallet`]
 /// procedures, which sends notes holding assets the account already owns.
 ///
-/// The payload and the attachment contents the script reads from the advice provider are embedded
-/// in the script's MAST forest, so they are loaded with the script. Callers only have to set the
-/// script ([`Self::tx_script`]) and the payload commitment it reads its parameters from
-/// ([`Self::tx_script_args`]).
+/// Convert it into a [`PreparedTransactionScript`] to set it on a transaction.
 #[derive(Debug, Clone)]
-pub struct SendWalletNotesTransactionScript(SendNotesScript);
+pub struct SendWalletNotesTransactionScript(PreparedTransactionScript);
 
 impl SendWalletNotesTransactionScript {
     /// Builds the script for the account described by `interface`, without an expiration delta.
@@ -278,16 +268,6 @@ impl SendWalletNotesTransactionScript {
         Self::build(interface, output_notes, expiration_delta.get())
     }
 
-    /// The underlying [`TransactionScript`], to be set as the transaction's script.
-    pub fn tx_script(&self) -> &TransactionScript {
-        self.0.tx_script()
-    }
-
-    /// The transaction script argument the script reads its payload commitment from.
-    pub fn tx_script_args(&self) -> Word {
-        self.0.tx_script_args()
-    }
-
     /// The [`TransactionScriptRoot`] of the canonical wallet script.
     pub fn script_root() -> TransactionScriptRoot {
         SEND_NOTES_WALLET_TX_SCRIPT.root()
@@ -309,11 +289,17 @@ impl SendWalletNotesTransactionScript {
             validate_note_sender(interface.id(), note)?;
         }
 
-        Ok(Self(SendNotesScript::new(
+        Ok(Self(prepare_script(
             SEND_NOTES_WALLET_TX_SCRIPT.clone(),
             output_notes,
             expiration_delta,
         )))
+    }
+}
+
+impl From<SendWalletNotesTransactionScript> for PreparedTransactionScript {
+    fn from(script: SendWalletNotesTransactionScript) -> Self {
+        script.0
     }
 }
 
@@ -329,12 +315,9 @@ impl SendWalletNotesTransactionScript {
 /// [`RoleBasedAccessControl`]) are network faucets that mint exclusively via MINT notes, so they
 /// are rejected at script build time to avoid runtime failures under their OwnerOnly mint policy.
 ///
-/// The payload and the attachment contents the script reads from the advice provider are embedded
-/// in the script's MAST forest, so they are loaded with the script. Callers only have to set the
-/// script ([`Self::tx_script`]) and the payload commitment it reads its parameters from
-/// ([`Self::tx_script_args`]).
+/// Convert it into a [`PreparedTransactionScript`] to set it on a transaction.
 #[derive(Debug, Clone)]
-pub struct SendFungibleFaucetNotesTransactionScript(SendNotesScript);
+pub struct SendFungibleFaucetNotesTransactionScript(PreparedTransactionScript);
 
 impl SendFungibleFaucetNotesTransactionScript {
     /// Builds the script for the faucet described by `interface`, without an expiration delta.
@@ -367,16 +350,6 @@ impl SendFungibleFaucetNotesTransactionScript {
         Self::build(interface, output_notes, expiration_delta.get())
     }
 
-    /// The underlying [`TransactionScript`], to be set as the transaction's script.
-    pub fn tx_script(&self) -> &TransactionScript {
-        self.0.tx_script()
-    }
-
-    /// The transaction script argument the script reads its payload commitment from.
-    pub fn tx_script_args(&self) -> Word {
-        self.0.tx_script_args()
-    }
-
     /// The [`TransactionScriptRoot`] of the canonical fungible faucet script.
     pub fn script_root() -> TransactionScriptRoot {
         SEND_NOTES_FUNGIBLE_FAUCET_TX_SCRIPT.root()
@@ -390,11 +363,17 @@ impl SendFungibleFaucetNotesTransactionScript {
         validate_faucet(interface, FungibleFaucet::mint_and_send_root())?;
         validate_minted_notes(interface.id(), output_notes, AssetComposition::Fungible)?;
 
-        Ok(Self(SendNotesScript::new(
+        Ok(Self(prepare_script(
             SEND_NOTES_FUNGIBLE_FAUCET_TX_SCRIPT.clone(),
             output_notes,
             expiration_delta,
         )))
+    }
+}
+
+impl From<SendFungibleFaucetNotesTransactionScript> for PreparedTransactionScript {
+    fn from(script: SendFungibleFaucetNotesTransactionScript) -> Self {
+        script.0
     }
 }
 
@@ -412,12 +391,9 @@ impl SendFungibleFaucetNotesTransactionScript {
 /// [`RoleBasedAccessControl`]) are network faucets that mint exclusively via MINT notes, so they
 /// are rejected at script build time to avoid runtime failures under their OwnerOnly mint policy.
 ///
-/// The payload and the attachment contents the script reads from the advice provider are embedded
-/// in the script's MAST forest, so they are loaded with the script. Callers only have to set the
-/// script ([`Self::tx_script`]) and the payload commitment it reads its parameters from
-/// ([`Self::tx_script_args`]).
+/// Convert it into a [`PreparedTransactionScript`] to set it on a transaction.
 #[derive(Debug, Clone)]
-pub struct SendNonFungibleFaucetNotesTransactionScript(SendNotesScript);
+pub struct SendNonFungibleFaucetNotesTransactionScript(PreparedTransactionScript);
 
 impl SendNonFungibleFaucetNotesTransactionScript {
     /// Builds the script for the faucet described by `interface`, without an expiration delta.
@@ -450,16 +426,6 @@ impl SendNonFungibleFaucetNotesTransactionScript {
         Self::build(interface, output_notes, expiration_delta.get())
     }
 
-    /// The underlying [`TransactionScript`], to be set as the transaction's script.
-    pub fn tx_script(&self) -> &TransactionScript {
-        self.0.tx_script()
-    }
-
-    /// The transaction script argument the script reads its payload commitment from.
-    pub fn tx_script_args(&self) -> Word {
-        self.0.tx_script_args()
-    }
-
     /// The [`TransactionScriptRoot`] of the canonical non-fungible faucet script.
     pub fn script_root() -> TransactionScriptRoot {
         SEND_NOTES_NON_FUNGIBLE_FAUCET_TX_SCRIPT.root()
@@ -473,7 +439,7 @@ impl SendNonFungibleFaucetNotesTransactionScript {
         validate_faucet(interface, NonFungibleFaucet::mint_and_send_root())?;
         validate_minted_notes(interface.id(), output_notes, AssetComposition::None)?;
 
-        Ok(Self(SendNotesScript::new(
+        Ok(Self(prepare_script(
             SEND_NOTES_NON_FUNGIBLE_FAUCET_TX_SCRIPT.clone(),
             output_notes,
             expiration_delta,
@@ -481,46 +447,9 @@ impl SendNonFungibleFaucetNotesTransactionScript {
     }
 }
 
-// SEND NOTES SCRIPT
-// ================================================================================================
-
-/// The state every `send_notes` script shares: the script itself, with the data it reads from the
-/// advice provider embedded in its MAST forest, and the commitment to that data.
-#[derive(Debug, Clone)]
-struct SendNotesScript {
-    script: TransactionScript,
-    tx_script_args: Word,
-}
-
-impl SendNotesScript {
-    /// Encodes `output_notes` into the payload the `send_notes` scripts expect and embeds it, along
-    /// with every attachment's contents, into `script`'s MAST forest.
-    fn new(script: TransactionScript, output_notes: &[PartialNote], expiration_delta: u16) -> Self {
-        let payload = encode_payload(output_notes, expiration_delta);
-        let tx_script_args = Hasher::hash_elements(&payload);
-
-        // Embed the data the script reads from the advice provider into the script's MAST forest,
-        // so it is loaded automatically and callers only have to set the script and its arguments.
-        let mut advice_map = AdviceMap::default();
-        advice_map.insert(tx_script_args, payload);
-        for note in output_notes {
-            for attachment in note.attachments().iter() {
-                advice_map.insert(attachment.to_commitment(), attachment.to_elements());
-            }
-        }
-
-        Self {
-            script: script.with_advice_map(advice_map),
-            tx_script_args,
-        }
-    }
-
-    fn tx_script(&self) -> &TransactionScript {
-        &self.script
-    }
-
-    fn tx_script_args(&self) -> Word {
-        self.tx_script_args
+impl From<SendNonFungibleFaucetNotesTransactionScript> for PreparedTransactionScript {
+    fn from(script: SendNonFungibleFaucetNotesTransactionScript) -> Self {
+        script.0
     }
 }
 
@@ -553,6 +482,27 @@ pub enum SendNotesTransactionScriptError {
 
 // HELPER FUNCTIONS
 // ================================================================================================
+
+/// Pairs `script` with the payload that encodes `output_notes` and with every attachment's
+/// contents, which the `send_notes` scripts read from the advice map.
+fn prepare_script(
+    script: TransactionScript,
+    output_notes: &[PartialNote],
+    expiration_delta: u16,
+) -> PreparedTransactionScript {
+    let payload = encode_payload(output_notes, expiration_delta);
+    let payload_commitment = Hasher::hash_elements(&payload);
+
+    let mut advice_map = AdviceMap::default();
+    advice_map.insert(payload_commitment, payload);
+    for note in output_notes {
+        for attachment in note.attachments().iter() {
+            advice_map.insert(attachment.to_commitment(), attachment.to_elements());
+        }
+    }
+
+    PreparedTransactionScript::new(script, payload_commitment, advice_map)
+}
 
 /// Validates that `interface` exposes `mint_and_send_root` and does not delegate minting to an
 /// authority.
