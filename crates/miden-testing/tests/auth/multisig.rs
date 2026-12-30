@@ -46,6 +46,8 @@ use miden_standards::errors::standards::{
     ERR_DUPLICATE_APPROVER_PUBLIC_KEY,
     ERR_EIP712_INVALID_SIGNATURE_LENGTH,
     ERR_EIP712_REQUIRES_ECDSA,
+    ERR_INVALID_SCHEME_ID,
+    ERR_INVALID_SCHEME_ID_WORD,
     ERR_MULTISIG_APPROVAL_EXPIRED,
     ERR_PROC_THRESHOLD_EXCEEDS_NUM_APPROVERS,
     ERR_TOO_MANY_APPROVERS,
@@ -1958,6 +1960,76 @@ async fn test_multisig_update_signers_rejects_too_many_approvers() -> anyhow::Re
         .await;
 
     assert_transaction_executor_error!(result, ERR_TOO_MANY_APPROVERS);
+
+    Ok(())
+}
+
+/// Tests that `update_signers_and_threshold` rejects unsupported signature schemes and malformed
+/// scheme ID words with non-zero padding felts.
+#[rstest]
+#[case::unsupported_scheme_zero([Felt::ZERO, Felt::ZERO, Felt::ZERO, Felt::ZERO], ERR_INVALID_SCHEME_ID)]
+#[case::unsupported_scheme_unknown(
+    [Felt::new_unchecked(99), Felt::ZERO, Felt::ZERO, Felt::ZERO],
+    ERR_INVALID_SCHEME_ID
+)]
+#[case::non_zero_padding_1(
+    [Felt::from(AuthScheme::EcdsaK256Keccak.as_u8()), Felt::ONE, Felt::ZERO, Felt::ZERO],
+    ERR_INVALID_SCHEME_ID_WORD
+)]
+#[case::non_zero_padding_2(
+    [Felt::from(AuthScheme::EcdsaK256Keccak.as_u8()), Felt::ZERO, Felt::ONE, Felt::ZERO],
+    ERR_INVALID_SCHEME_ID_WORD
+)]
+#[case::non_zero_padding_3(
+    [Felt::from(AuthScheme::EcdsaK256Keccak.as_u8()), Felt::ZERO, Felt::ZERO, Felt::ONE],
+    ERR_INVALID_SCHEME_ID_WORD
+)]
+#[tokio::test]
+async fn test_multisig_update_signers_rejects_invalid_scheme_id_word(
+    #[case] bad_scheme_word: [Felt; 4],
+    #[case] expected_error: MasmError,
+) -> anyhow::Result<()> {
+    let auth_scheme = AuthScheme::EcdsaK256Keccak;
+    let (_secret_keys, auth_schemes, public_keys, _authenticators) =
+        setup_keys_and_authenticators_with_scheme(2, 1, auth_scheme)?;
+    let approvers: Vec<_> = public_keys
+        .iter()
+        .zip(auth_schemes.iter())
+        .map(|(pk, scheme)| (pk.clone(), *scheme))
+        .collect();
+    let multisig_account = create_multisig_account(1, &approvers, 10, vec![])?;
+    let mock_chain = MockChainBuilder::with_accounts([multisig_account.clone()])?.build()?;
+
+    let mut config_vector = build_update_signers_config_vector(1, 2, &public_keys, auth_scheme);
+    let last_word_start = config_vector.len() - 4;
+    config_vector[last_word_start..].copy_from_slice(&bad_scheme_word);
+    let config_hash = Hasher::hash_elements(&config_vector);
+
+    let tx_script = CodeBuilder::default()
+        .with_dynamically_linked_package(AuthMultisig::code())?
+        .compile_tx_script(
+        "
+            @transaction_script
+            pub proc main
+                call.::miden::standards::components::auth::multisig::update_signers_and_threshold
+            end
+            ",
+    )?;
+
+    let result = mock_chain
+        .build_transaction(multisig_account.id())
+        .tx_script(tx_script)
+        .tx_script_args(config_hash)
+        .extend_advice_inputs(AdviceInputs::default().with_map([(config_hash, config_vector)]))
+        .multisig_auth_args(MultisigAuthArgs::new(
+            mock_chain.latest_block_header().block_num(),
+            Word::from([Felt::new_unchecked(9); 4]),
+        ))
+        .build()?
+        .execute()
+        .await;
+
+    assert_transaction_executor_error!(result, expected_error);
 
     Ok(())
 }

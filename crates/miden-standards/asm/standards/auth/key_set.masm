@@ -17,6 +17,7 @@ use miden::core::word
 # =================================================================================================
 
 const ERR_KEY_COUNTS_NOT_U32 = "initial and new number of keys must be u32"
+const ERR_INVALID_SCHEME_ID_WORD = "invalid scheme ID word format expected three zero values followed by the scheme ID"
 
 # LOCAL ADDRESSES
 # =================================================================================================
@@ -133,10 +134,11 @@ pub proc write_from_advice(
         padw adv_loadw padw adv_loadw
         # => [SCHEME_ID_WORD, PUB_KEY, i]
 
-        exec.signature::assert_supported_scheme_word
-        # => [SCHEME_ID_WORD, PUB_KEY, i]
-
-        movdn.3 drop drop drop
+        # assert the three padding felts are zero; set_key_at validates scheme_id
+        movdn.3
+        assertz.err=ERR_INVALID_SCHEME_ID_WORD
+        assertz.err=ERR_INVALID_SCHEME_ID_WORD
+        assertz.err=ERR_INVALID_SCHEME_ID_WORD
         # => [scheme_id, PUB_KEY, i]
 
         dup.5
