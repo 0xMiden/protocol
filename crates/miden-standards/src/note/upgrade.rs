@@ -209,8 +209,23 @@ impl UpgradeNote {
     /// Returns an error if the upgrade does not fit into the note storage.
     fn to_note_storage(&self) -> Result<NoteStorage, NoteError> {
         let created_slots = self.account_upgrade.storage().created_slots();
+        let code_upgrade = self.account_upgrade.code();
 
-        let mut storage_items = self.account_upgrade.code().to_elements();
+        let mut storage_items = Vec::from([
+            Felt::from(code_upgrade.removed_procedures().len() as u32),
+            Felt::from(code_upgrade.added_procedures().len() as u32),
+            Felt::ZERO,
+            Felt::ZERO,
+        ]);
+        storage_items.extend(code_upgrade.new_auth_procedure().map_or(Word::empty(), Word::from));
+        storage_items.extend(
+            code_upgrade
+                .removed_procedures()
+                .iter()
+                .chain(code_upgrade.added_procedures())
+                .flat_map(AccountProcedureRoot::as_elements)
+                .copied(),
+        );
         storage_items.extend([
             Felt::from(created_slots.len() as u32),
             Felt::ZERO,
@@ -421,7 +436,13 @@ mod tests {
         assert_eq!(note.metadata().tag(), NoteTag::with_account_target(target));
         assert_eq!(note.assets().num_assets(), 0);
         // the header of the storage upgrade is empty because the note creates no slots
-        let expected_storage = [expected_upgrade.to_elements(), Word::empty().to_vec()].concat();
+        let expected_storage: Vec<Felt> = [1u32, 2, 0, 0]
+            .into_iter()
+            .map(Felt::from)
+            .chain(Word::from(root(4)))
+            .chain([root(1), root(2), root(3)].into_iter().flat_map(Word::from))
+            .chain(Word::empty())
+            .collect();
         assert_eq!(note.storage().items(), expected_storage);
         assert_eq!(NetworkAccountTarget::try_from(note.attachments())?.target_id(), target);
 

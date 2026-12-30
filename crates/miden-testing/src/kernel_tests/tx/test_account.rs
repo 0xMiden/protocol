@@ -36,7 +36,6 @@ use miden_protocol::account::{
 use miden_protocol::assembly::diagnostics::reporting::PrintDiagnostic;
 use miden_protocol::assembly::{DefaultSourceManager, Linkage, ModuleKind, ModuleParser, Path};
 use miden_protocol::asset::{Asset, AssetCallbacks, AssetId, FungibleAsset};
-use miden_protocol::errors::MasmError;
 use miden_protocol::errors::tx_kernel::{
     ERR_ACCOUNT_AUTH_PROCEDURE_MUST_NOT_BE_DUPLICATED,
     ERR_ACCOUNT_CALLBACK_SLOT_REQUIRES_ENABLED_ASSET_CALLBACK_FLAG,
@@ -61,9 +60,10 @@ use miden_protocol::errors::tx_kernel::{
     ERR_ACCOUNT_UPGRADE_COMMITMENT_MISMATCH,
     ERR_ACCOUNT_UPGRADE_CREATED_SLOTS_COMMITMENT_MISMATCH,
     ERR_ACCOUNT_UPGRADE_CREATED_SLOTS_LENGTH_NOT_MULTIPLE_OF_SLOT_SIZE,
-    ERR_ACCOUNT_UPGRADE_HEADER_PADDING_NOT_ZERO,
     ERR_ACCOUNT_UPGRADE_NOT_ALLOWED_FOR_NEW_ACCOUNT,
     ERR_ACCOUNT_UPGRADE_NOT_ALLOWED_IN_AUTH_PROCEDURE,
+    ERR_ACCOUNT_UPGRADE_PROCEDURE_ROOTS_COMMITMENT_MISMATCH,
+    ERR_ACCOUNT_UPGRADE_PROCEDURE_ROOTS_LENGTH_NOT_MULTIPLE_OF_ROOT_SIZE,
     ERR_ACCOUNT_UPGRADE_REMOVED_PROC_NOT_IN_CODE,
     ERR_ACCOUNT_UPGRADE_STORAGE_SLOT_ALREADY_EXISTS,
     ERR_ACCOUNT_UPGRADE_STORAGE_SLOT_REMOVAL_UNSUPPORTED,
@@ -71,6 +71,7 @@ use miden_protocol::errors::tx_kernel::{
     ERR_ACCOUNT_UPGRADE_TOO_MANY_PROCEDURE_ROOTS,
     ERR_MEM_WORDS_NOT_STRICTLY_SORTED,
 };
+use miden_protocol::errors::{AccountCodeUpgradeError, MasmError};
 use miden_protocol::field::PrimeField64;
 use miden_protocol::note::NoteType;
 use miden_protocol::testing::account_id::{
@@ -103,11 +104,7 @@ use miden_protocol::transaction::{
 };
 use miden_protocol::utils::sync::LazyLock;
 use miden_protocol::vm::Package;
-use miden_protocol::{
-    ACCOUNT_CODE_UPGRADE_COMMITMENT_DOMAIN,
-    ACCOUNT_STORAGE_UPGRADE_COMMITMENT_DOMAIN,
-    Hasher,
-};
+use miden_protocol::{ACCOUNT_STORAGE_UPGRADE_COMMITMENT_DOMAIN, Hasher};
 use miden_standards::account::auth::NoAuth;
 use miden_standards::code_builder::CodeBuilder;
 use miden_standards::testing::account_component::{
@@ -127,6 +124,7 @@ use crate::{
     Auth,
     ExecError,
     MockChain,
+    MockTransaction,
     TestTransactionBuilder,
     assert_execution_error,
     assert_transaction_executor_error,
@@ -2292,10 +2290,22 @@ async fn test_account_upgrade_rejects_upgrade_in_auth_procedure() -> anyhow::Res
 /// decode.
 #[rstest::rstest]
 #[case::missing_upgrade(None, |err: &TransactionKernelError| {
-    matches!(err, TransactionKernelError::AccountCodeUpgradeMissing(_))
+    matches!(
+        err,
+        TransactionKernelError::AccountCodeUpgradeInvalid {
+            source: AccountCodeUpgradeError::AdviceMapEntryMissing(_),
+            ..
+        }
+    )
 })]
 #[case::invalid_upgrade(Some(vec![Felt::ONE]), |err: &TransactionKernelError| {
-    matches!(err, TransactionKernelError::AccountCodeUpgradeInvalid { .. })
+    matches!(
+        err,
+        TransactionKernelError::AccountCodeUpgradeInvalid {
+            source: AccountCodeUpgradeError::CommitmentsEntryLength(1),
+            ..
+        }
+    )
 })]
 #[tokio::test]
 async fn test_account_upgrade_host_rejects_invalid_upgrade(
@@ -2325,40 +2335,22 @@ fn mock_account_procedures() -> Vec<AccountProcedureRoot> {
     existing_mock_account().code().procedures()[1..].to_vec()
 }
 
-/// Returns the code upgrade commitment and the advice map value from which the kernel loads the
-/// procedure roots of an upgrade.
-///
-/// Unlike [`AccountCodeUpgrade`], this does not validate the procedure roots, so that the kernel
-/// validates them.
-fn upgrade_procedure_roots(
-    removed_procedures: &[AccountProcedureRoot],
-    added_procedures: &[AccountProcedureRoot],
-    new_auth_procedure: Option<AccountProcedureRoot>,
-) -> (Word, Vec<Felt>) {
-    let new_auth_procedure = new_auth_procedure.map_or(Word::empty(), Word::from);
+/// Returns the elements of `procedures`.
+fn root_elements(procedures: &[AccountProcedureRoot]) -> Vec<Felt> {
+    procedures.iter().flat_map(AccountProcedureRoot::as_elements).copied().collect()
+}
 
-    let mut commitment_elements: Vec<Felt> = Vec::new();
-    let mut data = vec![
-        Felt::from(removed_procedures.len() as u32),
-        Felt::from(added_procedures.len() as u32),
-        Felt::ZERO,
-        Felt::ZERO,
-    ];
-    data.extend(new_auth_procedure.as_elements());
-    for procedures in [removed_procedures, added_procedures] {
-        let elements: Vec<Felt> =
-            procedures.iter().flat_map(AccountProcedureRoot::as_elements).copied().collect();
-        commitment_elements.extend(Hasher::hash_elements(&elements).as_elements());
-        data.extend(elements);
-    }
-    commitment_elements.extend(new_auth_procedure.as_elements());
-
-    let commitment = Hasher::hash_elements_in_domain(
-        &commitment_elements,
-        ACCOUNT_CODE_UPGRADE_COMMITMENT_DOMAIN,
-    );
-
-    (commitment, data)
+/// Returns a mock transaction of `account` whose advice map holds `entries`.
+fn mock_tx_with_advice_map_entries(
+    account: Account,
+    entries: [(Word, Vec<Felt>); 3],
+) -> anyhow::Result<MockTransaction> {
+    entries
+        .into_iter()
+        .fold(TestTransactionBuilder::new(account), |builder, (key, value)| {
+            builder.add_advice_map_entry(key, value)
+        })
+        .build()
 }
 
 /// Tests that the upgrade rejects procedure roots that do not match the code upgrade commitment,
@@ -2366,78 +2358,122 @@ fn upgrade_procedure_roots(
 /// that match it but are invalid or cannot be applied to the code of the account, which only a
 /// malicious host could provide.
 #[rstest::rstest]
-#[case::procedures_not_matching_commitment(
-    (
-        mock_code_upgrade()?.commitment(),
-        upgrade_procedure_roots(&[], &sorted_procedure_roots(1), None).1,
-    ),
+#[case::commitments_not_matching_commitment(
+    {
+        let mut entries = AccountCodeUpgrade::advice_map_entries_unchecked(
+            vec![],
+            root_elements(&sorted_procedure_roots(1)),
+            Word::empty(),
+        );
+        entries[0].0 = mock_code_upgrade()?.commitment();
+        entries
+    },
     ERR_ACCOUNT_UPGRADE_COMMITMENT_MISMATCH,
 )]
-#[case::non_zero_header_padding(
+#[case::procedures_not_matching_commitment(
     {
-        let (code_upgrade_commitment, mut procedure_roots_data) =
-            upgrade_procedure_roots(&[], &[], None);
-        procedure_roots_data[2] = Felt::ONE;
-        (code_upgrade_commitment, procedure_roots_data)
+        let mut entries = AccountCodeUpgrade::advice_map_entries_unchecked(
+            vec![],
+            root_elements(&sorted_procedure_roots(1)),
+            Word::empty(),
+        );
+        entries[2].1 = sorted_procedure_roots(2)[0].as_elements().to_vec();
+        entries
     },
-    ERR_ACCOUNT_UPGRADE_HEADER_PADDING_NOT_ZERO,
+    ERR_ACCOUNT_UPGRADE_PROCEDURE_ROOTS_COMMITMENT_MISMATCH,
+)]
+#[case::procedures_not_word_aligned(
+    AccountCodeUpgrade::advice_map_entries_unchecked(vec![Felt::ONE], vec![], Word::empty()),
+    ERR_ACCOUNT_UPGRADE_PROCEDURE_ROOTS_LENGTH_NOT_MULTIPLE_OF_ROOT_SIZE,
 )]
 #[case::too_many_removed_procedures(
-    upgrade_procedure_roots(&sorted_procedure_roots(256), &[], None),
+    AccountCodeUpgrade::advice_map_entries_unchecked(
+        root_elements(&sorted_procedure_roots(256)),
+        vec![],
+        Word::empty(),
+    ),
     ERR_ACCOUNT_UPGRADE_TOO_MANY_PROCEDURE_ROOTS,
 )]
 #[case::too_many_added_procedures(
-    upgrade_procedure_roots(&[], &sorted_procedure_roots(256), None),
+    AccountCodeUpgrade::advice_map_entries_unchecked(
+        vec![],
+        root_elements(&sorted_procedure_roots(256)),
+        Word::empty(),
+    ),
     ERR_ACCOUNT_UPGRADE_TOO_MANY_PROCEDURE_ROOTS,
 )]
 #[case::unsorted_procedures(
     {
         let mut procedures = sorted_procedure_roots(3);
         procedures.swap(1, 2);
-        upgrade_procedure_roots(&[], &procedures, None)
+        AccountCodeUpgrade::advice_map_entries_unchecked(
+            vec![],
+            root_elements(&procedures),
+            Word::empty(),
+        )
     },
     ERR_MEM_WORDS_NOT_STRICTLY_SORTED,
 )]
 #[case::removed_procedure_not_in_code(
-    upgrade_procedure_roots(&sorted_procedure_roots(1), &[], None),
+    AccountCodeUpgrade::advice_map_entries_unchecked(
+        root_elements(&sorted_procedure_roots(1)),
+        vec![],
+        Word::empty(),
+    ),
     ERR_ACCOUNT_UPGRADE_REMOVED_PROC_NOT_IN_CODE,
 )]
 #[case::added_procedure_already_in_code(
-    upgrade_procedure_roots(&[], &mock_account_procedures()[..1], None),
+    AccountCodeUpgrade::advice_map_entries_unchecked(
+        vec![],
+        root_elements(&mock_account_procedures()[..1]),
+        Word::empty(),
+    ),
     ERR_ACCOUNT_UPGRADE_ADDED_PROC_ALREADY_IN_CODE,
 )]
 #[case::procedure_removed_and_added(
-    upgrade_procedure_roots(&mock_account_procedures()[..1], &mock_account_procedures()[..1], None),
+    AccountCodeUpgrade::advice_map_entries_unchecked(
+        root_elements(&mock_account_procedures()[..1]),
+        root_elements(&mock_account_procedures()[..1]),
+        Word::empty(),
+    ),
     ERR_ACCOUNT_UPGRADE_ADDED_PROC_ALREADY_IN_CODE,
 )]
 #[case::not_enough_procedures(
-    upgrade_procedure_roots(&mock_account_procedures(), &[], None),
+    AccountCodeUpgrade::advice_map_entries_unchecked(
+        root_elements(&mock_account_procedures()),
+        vec![],
+        Word::empty(),
+    ),
     ERR_ACCOUNT_NOT_ENOUGH_PROCEDURES,
 )]
 #[case::too_many_procedures(
-    upgrade_procedure_roots(
-        &[],
-        &sorted_procedure_roots(AccountCode::MAX_NUM_PROCEDURES - mock_account_procedures().len()),
-        None,
+    AccountCodeUpgrade::advice_map_entries_unchecked(
+        vec![],
+        root_elements(&sorted_procedure_roots(
+            AccountCode::MAX_NUM_PROCEDURES - mock_account_procedures().len(),
+        )),
+        Word::empty(),
     ),
     ERR_ACCOUNT_TOO_MANY_PROCEDURES,
 )]
 #[case::new_auth_procedure_in_code(
-    upgrade_procedure_roots(&[], &[], Some(mock_account_procedures()[0])),
+    AccountCodeUpgrade::advice_map_entries_unchecked(
+        vec![],
+        vec![],
+        mock_account_procedures()[0].into(),
+    ),
     ERR_ACCOUNT_AUTH_PROCEDURE_MUST_NOT_BE_DUPLICATED,
 )]
 #[tokio::test]
 async fn test_account_upgrade_rejects_invalid_procedures(
-    #[case] procedure_roots: (Word, Vec<Felt>),
+    #[case] entries: [(Word, Vec<Felt>); 3],
     #[case] expected_error: MasmError,
 ) -> anyhow::Result<()> {
-    let (code_upgrade_commitment, procedure_roots_data) = procedure_roots;
+    let code_upgrade_commitment = entries[0].0;
 
     // Without lazy loading, the host does not handle the upgrade event, so it cannot reject the
     // procedure roots, and the kernel loads the invalid procedure roots from the advice map.
-    let mock_tx = TestTransactionBuilder::new(existing_mock_account())
-        .add_advice_map_entry(code_upgrade_commitment, procedure_roots_data)
-        .build()?;
+    let mock_tx = mock_tx_with_advice_map_entries(existing_mock_account(), entries)?;
 
     let result = mock_tx
         .execute_code_without_lazy_loading(&upgrade_program(code_upgrade_commitment))
@@ -2473,12 +2509,14 @@ async fn test_account_upgrade_at_max_merge_size(
     let procedures = account.code().procedures();
     let removed_procedures = if removes_all { &procedures[1..] } else { &[] };
     let added_procedures = sorted_procedure_roots(AccountCodeUpgrade::MAX_NUM_PROCEDURE_ROOTS);
-    let (code_upgrade_commitment, procedure_roots_data) =
-        upgrade_procedure_roots(removed_procedures, &added_procedures, None);
+    let entries = AccountCodeUpgrade::advice_map_entries_unchecked(
+        root_elements(removed_procedures),
+        root_elements(&added_procedures),
+        Word::empty(),
+    );
+    let code_upgrade_commitment = entries[0].0;
 
-    let result = TestTransactionBuilder::new(account.clone())
-        .add_advice_map_entry(code_upgrade_commitment, procedure_roots_data)
-        .build()?
+    let result = mock_tx_with_advice_map_entries(account.clone(), entries)?
         .execute_code_without_lazy_loading(&upgrade_program(code_upgrade_commitment))
         .await;
 
