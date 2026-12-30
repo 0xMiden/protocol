@@ -3,7 +3,6 @@ use miden_processor::mast::{MastForest, MastNodeExt};
 
 use crate::account::AccountProcedureRoot;
 use crate::assembly::Path;
-use crate::vm::AdviceMap;
 
 // ACCOUNT COMPONENT CODE
 // ================================================================================================
@@ -75,19 +74,6 @@ impl AccountComponentCode {
             })
             .map(|export| AccountProcedureRoot::from_raw(export.digest))
     }
-
-    /// Returns a new [AccountComponentCode] with the provided advice map entries merged into the
-    /// underlying [Package]'s [MastForest].
-    ///
-    /// This allows adding advice map entries to an already-compiled account component,
-    /// which is useful when the entries are determined after compilation.
-    pub fn with_advice_map(self, advice_map: AdviceMap) -> Self {
-        if advice_map.is_empty() {
-            return self;
-        }
-
-        Self(self.0.with_advice_map(advice_map))
-    }
 }
 
 impl AsRef<Package> for AccountComponentCode {
@@ -123,40 +109,8 @@ impl From<AccountComponentCode> for Package {
 mod tests {
     use alloc::string::ToString;
 
-    use miden_core::{Felt, Word};
-
     use super::*;
     use crate::testing::assembler::assemble_test_package;
-
-    #[test]
-    fn test_account_component_code_with_advice_map() {
-        let package = assemble_test_package(
-            "test-component-code-advice-map",
-            "test::component_code_advice_map",
-            "@account_procedure pub proc test nop end",
-        );
-        let component_code = AccountComponentCode::from(package);
-
-        assert!(component_code.mast_forest().advice_map().is_empty());
-
-        // Empty advice map should be a no-op (commitment stays the same)
-        let cloned = component_code.clone();
-        let original_commitment = cloned.as_package().commitment();
-        let component_code = component_code.with_advice_map(AdviceMap::default());
-        assert_eq!(original_commitment, component_code.as_package().commitment());
-
-        // Non-empty advice map should add entries
-        let key = Word::from([10u32, 20, 30, 40]);
-        let value = vec![Felt::from(200_u8)];
-        let mut advice_map = AdviceMap::default();
-        advice_map.insert(key, value.clone());
-
-        let component_code = component_code.with_advice_map(advice_map);
-
-        let mast = component_code.mast_forest();
-        let stored = mast.advice_map().get(&key).expect("entry should be present");
-        assert_eq!(stored.as_ref(), value.as_slice());
-    }
 
     #[test]
     fn test_get_procedure_root_by_path() {
