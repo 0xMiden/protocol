@@ -35,7 +35,7 @@ const ECDSA_K256_KECCAK_SIGNATURE_LENGTH = 32
 
 # Estimated upper bounds on the number of cycles authenticate_transaction takes per signature
 # scheme, for use as the num_extra_cycles input of fee::pay_fee. P2ID measurements are recorded in
-# bin/bench-transaction/bench-tx.json. Overestimation is
+# bin/miden-bench/bench-tx.json. Overestimation is
 # cheap: the fee grows with ilog2 of the cycle count, so a <2x overshoot costs at most one
 # verification_base_fee unit. Guarded by the fee-payment regression tests.
 const ECDSA_K256_KECCAK_AUTH_CYCLES = 8000

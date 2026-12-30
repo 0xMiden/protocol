@@ -57,7 +57,7 @@ We expect to keep making changes (including breaking changes) to all components.
 | [miden-tx](crates/miden-tx) | Transaction creation, execution, and proving tools. |
 | [miden-tx-batch](crates/miden-tx-batch) | Transaction batch execution, proving, and verification tools. |
 | [bench-note-checker](bin/bench-note-checker) | Note consumability benchmarks for the transaction executor. |
-| [bench-transaction](bin/bench-transaction) | Transaction execution and proving benchmarks. |
+| [miden-bench](bin/miden-bench) | Transaction and batch benchmarks, and the code registry size. |
 
 ## Make commands
 

@@ -1,7 +1,7 @@
 //! Benchmarked consumption costs of the xUSDC notes.
 //!
 //! Each constant is the number of VM cycles of the xUSDC faucet consuming the note - measured by
-//! the `bench-transaction` binary. See [`miden_standards::note::costs`] for the full definition of
+//! the `miden-bench` binary. See [`miden_standards::note::costs`] for the full definition of
 //! the canonical transaction, the cycle denomination, and why the values are estimates rather than
 //! guaranteed worst cases.
 //!
@@ -11,7 +11,7 @@
 //! [`UsdcxNote::note_costs`](crate::note::UsdcxNote::note_costs).
 //!
 //! The table is regenerated with `make update-generated`; a snapshot test in
-//! `bench-transaction` fails CI when a checked-in value drifts more than 5% from the measured
+//! `miden-bench` fails CI when a checked-in value drifts more than 5% from the measured
 //! one (small drift from unrelated changes is tolerated - the pricing safety margin dwarfs
 //! it).
 

@@ -1,6 +1,6 @@
-# Miden Transaction Benchmarking
+# Miden Benchmarks
 
-Below we describe how to benchmark Miden transactions.
+Below we describe how to benchmark Miden transactions and batches, and how the size of the code registry is recorded.
 
 ### Benchmarked Transactions
 
@@ -109,7 +109,7 @@ make bench-batch-time
 To measure execution and proving of a single-note ECDSA P2ID transaction with eight Rayon workers:
 
 ```bash
-RAYON_NUM_THREADS=8 cargo bench --locked -p bench-transaction \
+RAYON_NUM_THREADS=8 cargo bench --locked -p miden-bench \
   --bench time_counting_benchmarks --features concurrent -- \
   '^Execute and prove transaction/eidos/ecdsa/single-p2id-note$'
 ```
@@ -133,8 +133,8 @@ independently pinned padded brackets rather than byte stability across separate 
 To feed the snapshot into `miden-vm`, regenerate `bench-tx.json` here and copy it across:
 
 ```bash
-cargo run --release --bin bench-transaction --features concurrent
-cp bin/bench-transaction/bench-tx.json \
+cargo run --release --bin miden-bench --features concurrent
+cp bin/miden-bench/bench-tx.json \
    ../miden-vm/benches/synthetic-bench/snapshots/bench-tx.json
 cd ../miden-vm
 cargo bench -p miden-vm-synthetic-bench

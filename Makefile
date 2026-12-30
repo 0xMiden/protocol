@@ -156,7 +156,7 @@ build-no-std: ## Build without the standard library
 
 .PHONY: build-no-std-testing
 build-no-std-testing: ## Build without the standard library. Includes the `testing` feature
-	cargo build --no-default-features --target wasm32-unknown-unknown --workspace --exclude bench-transaction --features testing
+	cargo build --no-default-features --target wasm32-unknown-unknown --workspace --exclude miden-bench --features testing
 
 # --- test vectors --------------------------------------------------------------------------------
 
@@ -179,15 +179,15 @@ bench-tx: ## Run cycle counts and transaction and batch latency benchmarks
 
 .PHONY: bench-tx-cycles
 bench-tx-cycles: ## Regenerate transaction cycle counts, trace shapes, batch trace shapes and the code registry size
-	cargo run --locked --release --bin bench-transaction --features concurrent
+	cargo run --locked --release --bin miden-bench --features concurrent
 
 .PHONY: bench-tx-time
 bench-tx-time: ## Measure transaction latency
-	cargo bench --locked -p bench-transaction --bench time_counting_benchmarks --features concurrent
+	cargo bench --locked -p miden-bench --bench time_counting_benchmarks --features concurrent
 
 .PHONY: bench-batch-time
 bench-batch-time: ## Measure batch kernel execution latency
-	cargo bench --locked -p bench-transaction --bench batch_time_counting_benchmarks --features concurrent
+	cargo bench --locked -p miden-bench --bench batch_time_counting_benchmarks --features concurrent
 
 .PHONY: bench-note-checker
 bench-note-checker: ## Run note checker benchmarks
@@ -195,7 +195,7 @@ bench-note-checker: ## Run note checker benchmarks
 
 .PHONY: update-generated
 update-generated: ## Regenerate bench-tx.json, bench-batch.json, code-registry-size.json and the checked-in note consumption cost tables
-	cargo run --release --bin bench-transaction --features concurrent -- update-generated
+	cargo run --release --bin miden-bench --features concurrent -- update-generated
 	cargo +nightly fmt -p miden-standards -p miden-agglayer -p miden-usdcx
 
 # --- installing ----------------------------------------------------------------------------------

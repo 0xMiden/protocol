@@ -1,8 +1,8 @@
 use std::hint::black_box;
 use std::time::Duration;
 
-use bench_transaction::batch_benchmarks::BatchBenchmark;
 use criterion::{BatchSize, Criterion, SamplingMode, criterion_group, criterion_main};
+use miden_bench::batch_benchmarks::BatchBenchmark;
 use miden_tx_batch::BatchExecutor;
 
 /// Measures how long the batch kernel takes to execute over each benchmarked batch. Building the
