@@ -154,7 +154,7 @@ async fn pay_fee_sponsors_network_output_note() -> anyhow::Result<()> {
     let executed = mock_chain
         .build_transaction(sponsor.id())
         .foreign_accounts([foreign_target])
-        .send_notes_script(&tx_script)
+        .prepared_tx_script(tx_script)
         .auth_args(auth_args)
         .add_advice_map_entry(auth_args, advice_value)
         .expected_output_note(RawOutputNote::Full(network_note.clone()))
@@ -257,7 +257,7 @@ async fn pay_fee_rejects_sponsorship_note_with_callback_attachment() -> anyhow::
             mock_chain.get_foreign_account_inputs(target.id())?,
             mock_chain.get_foreign_account_inputs(fee_faucet.id())?,
         ])
-        .send_notes_script(&tx_script)
+        .prepared_tx_script(tx_script)
         .auth_args(auth_args)
         .add_advice_map_entry(auth_args, advice_value)
         .expected_output_note(RawOutputNote::Full(network_note))
@@ -308,7 +308,7 @@ async fn network_account_collects_sponsored_fee_single_hop() -> anyhow::Result<(
     let creation_tx = mock_chain
         .build_transaction(sponsor.id())
         .foreign_accounts([foreign_network])
-        .send_notes_script(&tx_script)
+        .prepared_tx_script(tx_script)
         .auth_args(auth_args)
         .add_advice_map_entry(auth_args, advice_value)
         .expected_output_note(RawOutputNote::Full(network_note.clone()))

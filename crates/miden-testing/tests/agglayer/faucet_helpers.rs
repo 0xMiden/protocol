@@ -124,7 +124,7 @@ async fn agglayer_assets_transfer_without_foreign_faucet() -> anyhow::Result<()>
 
     let send = mock_chain
         .build_transaction(sender.id())
-        .send_notes_script(&script)
+        .prepared_tx_script(script)
         .expected_output_note(RawOutputNote::Full(note.clone()))
         .build()?
         .execute()

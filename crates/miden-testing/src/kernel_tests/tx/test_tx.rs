@@ -1393,7 +1393,7 @@ async fn tx_circular_note_dependency_is_rejected() -> anyhow::Result<()> {
     let executed_tx = chain
         .build_transaction(account.clone())
         .unauthenticated_input_note(note_x.clone())
-        .send_notes_script(&script)
+        .prepared_tx_script(script)
         .expected_output_note(RawOutputNote::Full(note_x.clone()))
         .build()?
         .execute()

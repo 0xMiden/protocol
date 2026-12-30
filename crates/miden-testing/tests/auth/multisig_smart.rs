@@ -378,7 +378,7 @@ async fn test_multisig_smart_enforces_note_restrictions_on_tx_with_output_notes(
     let result = mock_chain
         .build_transaction(multisig_account.id())
         .expected_output_note(RawOutputNote::Full(output_note))
-        .send_notes_script(&send_note_script)
+        .prepared_tx_script(send_note_script)
         .multisig_auth_args(MultisigAuthArgs::new(
             mock_chain.latest_block_header().block_num(),
             salt(2),

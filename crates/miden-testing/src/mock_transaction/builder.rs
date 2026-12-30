@@ -27,7 +27,6 @@ use miden_protocol::transaction::{
 };
 use miden_protocol::vm::Package;
 use miden_standards::account::auth::{FeeConversionInfo, commit_fee_conversion_info};
-use miden_standards::tx_script::SendNotesTransactionScript;
 use miden_tx::TransactionMastStore;
 use miden_tx::auth::BasicAuthenticator;
 use rand::RngExt;
@@ -248,13 +247,6 @@ impl<'chain> MockTransactionBuilder<'chain> {
         let (tx_script, tx_script_args, advice_map) = prepared_script.into().into_parts();
         self.advice_inputs.extend(advice_map.into());
         self.tx_script(tx_script).tx_script_args(tx_script_args)
-    }
-
-    /// Sets everything required to execute the provided [`SendNotesTransactionScript`].
-    ///
-    /// See [`Self::prepared_tx_script`] for details.
-    pub fn send_notes_script(self, script: &SendNotesTransactionScript) -> Self {
-        self.prepared_tx_script(script.clone())
     }
 
     /// Sets the desired auth arguments.

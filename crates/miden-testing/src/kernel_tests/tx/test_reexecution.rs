@@ -145,7 +145,7 @@ async fn executed_transaction_can_be_reexecuted_from_its_inputs() -> anyhow::Res
     let executed_tx = mock_chain
         .build_transaction(native_account.id())
         .foreign_accounts([mock_chain.get_foreign_account_inputs(faucet.id())?])
-        .send_notes_script(&send_notes_script)
+        .prepared_tx_script(send_notes_script)
         .expected_output_note(RawOutputNote::Full(custom_note.clone()))
         .build()?
         .execute()

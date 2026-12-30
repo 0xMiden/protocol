@@ -492,7 +492,7 @@ async fn multisig_max_fee_covers_sponsored_fees(
         mock_chain
             .build_transaction(sponsor.id())
             .foreign_accounts([foreign_target.clone()])
-            .send_notes_script(&tx_script)
+            .prepared_tx_script(tx_script.clone())
             .expected_output_note(RawOutputNote::Full(network_note.clone()))
             .multisig_auth_args(auth_args),
         &signers,
@@ -538,7 +538,7 @@ async fn multisig_max_fee_covers_sponsored_fees(
         mock_chain
             .build_transaction(sponsor.id())
             .foreign_accounts([foreign_target])
-            .send_notes_script(&tx_script)
+            .prepared_tx_script(tx_script)
             .expected_output_note(RawOutputNote::Full(network_note))
             .multisig_auth_args(tight_auth_args),
         &signers,
@@ -744,7 +744,7 @@ async fn multisig_rejects_sponsorship_inflated_after_estimating_max_fee() -> any
     let tx_summary = mock_chain
         .build_transaction(sponsor.id())
         .foreign_accounts([mock_chain.get_foreign_account_inputs(target.id())?])
-        .send_notes_script(&tx_script)
+        .prepared_tx_script(tx_script.clone())
         .expected_output_note(RawOutputNote::Full(network_note.clone()))
         .multisig_auth_args(auth_args)
         .build()?
@@ -769,7 +769,7 @@ async fn multisig_rejects_sponsorship_inflated_after_estimating_max_fee() -> any
     let mut signed_builder = mock_chain
         .build_transaction(sponsor.id())
         .foreign_accounts([mock_chain.get_foreign_account_inputs(target.id())?])
-        .send_notes_script(&tx_script)
+        .prepared_tx_script(tx_script)
         .expected_output_note(RawOutputNote::Full(network_note))
         .multisig_auth_args(signed_auth_args);
     for (public_key_commitment, signature) in signatures {

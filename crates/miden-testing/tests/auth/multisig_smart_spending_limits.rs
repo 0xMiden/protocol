@@ -338,7 +338,7 @@ impl Harness {
             .chain
             .build_transaction(self.account.id())
             .expected_output_note(RawOutputNote::Full(note))
-            .send_notes_script(&script)
+            .prepared_tx_script(script)
             .multisig_auth_args(MultisigAuthArgs::new(self.latest_block(), salt));
         let builder = self.with_foreign_inputs(builder)?;
         let result =
@@ -432,7 +432,7 @@ impl Harness {
             .chain
             .build_transaction(self.account.id())
             .expected_output_notes(notes.into_iter().map(RawOutputNote::Full).collect())
-            .send_notes_script(&script)
+            .prepared_tx_script(script)
             .multisig_auth_args(MultisigAuthArgs::new(bound_block, salt));
         if let Some(reference_block) = reference_block {
             builder = builder.reference_block(reference_block);

@@ -148,7 +148,7 @@ async fn test_send_note_script_basic_wallet() -> anyhow::Result<()> {
     let executed_transaction = mock_chain
         .build_transaction(sender_basic_wallet_account.id())
         .authenticated_input_note(spawn_note.id())
-        .send_notes_script(&send_note_transaction_script)
+        .prepared_tx_script(send_note_transaction_script)
         .expected_output_note(RawOutputNote::Full(p2id_note.clone()))
         .build()?
         .execute()
@@ -232,7 +232,7 @@ async fn test_send_note_script_basic_wallet_without_assets() -> anyhow::Result<(
 
     let executed_transaction = mock_chain
         .build_transaction(sender_basic_wallet_account.id())
-        .send_notes_script(&send_note_transaction_script)
+        .prepared_tx_script(send_note_transaction_script)
         .expected_output_notes(vec![RawOutputNote::Full(assetless_note.clone())])
         .build()?
         .execute()
@@ -370,7 +370,7 @@ async fn test_send_note_script_non_fungible_faucet() -> anyhow::Result<()> {
 
     let executed_transaction = mock_chain
         .build_transaction(faucet_account.id())
-        .send_notes_script(&script)
+        .prepared_tx_script(script)
         .expected_output_note(RawOutputNote::Full(note.clone()))
         .build()?
         .execute()
@@ -526,7 +526,7 @@ async fn test_send_note_script_fungible_faucet() -> anyhow::Result<()> {
 
     let executed_transaction = mock_chain
         .build_transaction(sender_fungible_faucet_account.id())
-        .send_notes_script(&send_note_transaction_script)
+        .prepared_tx_script(send_note_transaction_script)
         .expected_output_note(RawOutputNote::Full(note.clone()))
         .build()?
         .execute()
@@ -601,7 +601,7 @@ async fn test_send_note_script_multiple_notes_basic_wallet() -> anyhow::Result<(
 
     let executed_transaction = mock_chain
         .build_transaction(sender_account.id())
-        .send_notes_script(&script)
+        .prepared_tx_script(script)
         .expected_output_notes(vec![
             RawOutputNote::Full(note_a.clone()),
             RawOutputNote::Full(note_b.clone()),

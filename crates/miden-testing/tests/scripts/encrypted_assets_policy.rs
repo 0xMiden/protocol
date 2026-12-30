@@ -142,7 +142,7 @@ async fn execute_send(
 
     Ok(mock_chain
         .build_transaction(wallet.id())
-        .send_notes_script(&send_script)
+        .prepared_tx_script(send_script)
         .foreign_accounts([mock_chain.get_foreign_account_inputs(faucet_id)?])
         .expected_output_note(RawOutputNote::Full(note.clone()))
         .build()?
