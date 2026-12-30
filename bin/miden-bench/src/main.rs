@@ -4,11 +4,12 @@ use std::io::Write;
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use bench_transaction::code_registry_size::write_code_registry_size;
-use bench_transaction::context_setups::build_benchmark_context;
-use bench_transaction::cycle_counting_benchmarks::ExecutionBenchmark;
-use bench_transaction::cycle_counting_benchmarks::trace_capture::capture_measurements_and_trace_summary;
-use bench_transaction::cycle_counting_benchmarks::utils::{
+use miden_bench::batch_benchmarks::write_batch_bench_results;
+use miden_bench::code_registry_size::write_code_registry_size;
+use miden_bench::context_setups::build_benchmark_context;
+use miden_bench::cycle_counting_benchmarks::ExecutionBenchmark;
+use miden_bench::cycle_counting_benchmarks::trace_capture::capture_measurements_and_trace_summary;
+use miden_bench::cycle_counting_benchmarks::utils::{
     MeasurementsPrinter,
     write_bench_results_to_json,
 };
@@ -37,10 +38,10 @@ async fn main() -> Result<()> {
         Some(other) => anyhow::bail!("unknown argument `{other}`; expected `update-generated`"),
     };
 
-    write_code_registry_size(Path::new("bin/bench-transaction/code-registry-size.json"))?;
+    write_code_registry_size(Path::new("bin/miden-bench/code-registry-size.json"))?;
 
     // create a template file for benchmark results
-    let path = Path::new("bin/bench-transaction/bench-tx.json");
+    let path = Path::new("bin/miden-bench/bench-tx.json");
     let mut file = File::create(path).context("failed to create file")?;
     file.write_all(b"{}").context("failed to write to file")?;
 
@@ -55,8 +56,10 @@ async fn main() -> Result<()> {
     // store benchmark results in the JSON file
     write_bench_results_to_json(path, benchmark_results)?;
 
+    write_batch_bench_results(Path::new("bin/miden-bench/bench-batch.json"))?;
+
     if update_cost_tables {
-        bench_transaction::note_costs::update_cost_tables(&measured_cycles)?;
+        miden_bench::note_costs::update_cost_tables(&measured_cycles)?;
     }
 
     Ok(())

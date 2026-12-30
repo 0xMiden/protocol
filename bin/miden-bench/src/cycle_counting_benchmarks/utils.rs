@@ -92,7 +92,7 @@ impl EpilogueMeasurements {
 /// is an advisory per-chiplet breakdown that satisfies
 /// `chiplets_rows == hasher + bitwise + memory + kernel_rom + ace + 1`.
 #[derive(Debug, Clone, Serialize)]
-struct TraceMeasurements {
+pub(crate) struct TraceMeasurements {
     core_rows: usize,
     chiplets_rows: usize,
     eidos_compression_rows: usize,

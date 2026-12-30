@@ -1,9 +1,9 @@
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
-use bench_transaction::context_setups::build_benchmark_context;
-use bench_transaction::cycle_counting_benchmarks::ExecutionBenchmark;
 use criterion::{Bencher, Criterion, SamplingMode, criterion_group, criterion_main};
+use miden_bench::context_setups::build_benchmark_context;
+use miden_bench::cycle_counting_benchmarks::ExecutionBenchmark;
 use miden_protocol::MIN_PROOF_SECURITY_LEVEL;
 use miden_protocol::transaction::TransactionVerifier;
 use miden_tx::LocalTransactionProver;

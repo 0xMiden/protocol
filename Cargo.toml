@@ -1,7 +1,7 @@
 [workspace]
 members = [
   "bin/bench-note-checker",
-  "bin/bench-transaction",
+  "bin/miden-bench",
   "crates/miden-agglayer",
   "crates/miden-block-prover",
   "crates/miden-objects",

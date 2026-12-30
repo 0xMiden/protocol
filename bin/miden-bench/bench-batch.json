@@ -1,0 +1,110 @@
+{
+  "1 transaction, each consuming and creating 1 note": {
+    "num_transactions": 1,
+    "num_input_notes": 1,
+    "num_output_notes": 1,
+    "trace": {
+      "core_rows": 2954,
+      "chiplets_rows": 579,
+      "eidos_compression_rows": 7392,
+      "byte_pair_lookup_rows": 65536,
+      "chiplets_shape": {
+        "hasher_rows": 464,
+        "bitwise_rows": 6,
+        "memory_rows": 108,
+        "kernel_rom_rows": 0,
+        "ace_rows": 0
+      }
+    }
+  },
+  "8 transactions, each consuming and creating 2 notes": {
+    "num_transactions": 8,
+    "num_input_notes": 16,
+    "num_output_notes": 16,
+    "trace": {
+      "core_rows": 32027,
+      "chiplets_rows": 4991,
+      "eidos_compression_rows": 11232,
+      "byte_pair_lookup_rows": 65536,
+      "chiplets_shape": {
+        "hasher_rows": 3440,
+        "bitwise_rows": 27,
+        "memory_rows": 1523,
+        "kernel_rom_rows": 0,
+        "ace_rows": 0
+      }
+    }
+  },
+  "32 transactions, each consuming and creating 2 notes": {
+    "num_transactions": 32,
+    "num_input_notes": 64,
+    "num_output_notes": 64,
+    "trace": {
+      "core_rows": 128016,
+      "chiplets_rows": 19474,
+      "eidos_compression_rows": 22080,
+      "byte_pair_lookup_rows": 65536,
+      "chiplets_shape": {
+        "hasher_rows": 13264,
+        "bitwise_rows": 99,
+        "memory_rows": 6110,
+        "kernel_rom_rows": 0,
+        "ace_rows": 0
+      }
+    }
+  },
+  "128 transactions, each consuming and creating 2 notes": {
+    "num_transactions": 128,
+    "num_input_notes": 256,
+    "num_output_notes": 256,
+    "trace": {
+      "core_rows": 511535,
+      "chiplets_rows": 77368,
+      "eidos_compression_rows": 64864,
+      "byte_pair_lookup_rows": 65536,
+      "chiplets_shape": {
+        "hasher_rows": 52528,
+        "bitwise_rows": 387,
+        "memory_rows": 24452,
+        "kernel_rom_rows": 0,
+        "ace_rows": 0
+      }
+    }
+  },
+  "1024 transactions, each consuming and creating 1 note": {
+    "num_transactions": 1024,
+    "num_input_notes": 1024,
+    "num_output_notes": 1024,
+    "trace": {
+      "core_rows": 2518703,
+      "chiplets_rows": 404664,
+      "eidos_compression_rows": 269664,
+      "byte_pair_lookup_rows": 65536,
+      "chiplets_shape": {
+        "hasher_rows": 292016,
+        "bitwise_rows": 3075,
+        "memory_rows": 109572,
+        "kernel_rom_rows": 0,
+        "ace_rows": 0
+      }
+    }
+  },
+  "8 transactions, each consuming the note the previous one created": {
+    "num_transactions": 8,
+    "num_input_notes": 8,
+    "num_output_notes": 8,
+    "trace": {
+      "core_rows": 18448,
+      "chiplets_rows": 3272,
+      "eidos_compression_rows": 9696,
+      "byte_pair_lookup_rows": 65536,
+      "chiplets_shape": {
+        "hasher_rows": 2384,
+        "bitwise_rows": 27,
+        "memory_rows": 860,
+        "kernel_rom_rows": 0,
+        "ace_rows": 0
+      }
+    }
+  }
+}

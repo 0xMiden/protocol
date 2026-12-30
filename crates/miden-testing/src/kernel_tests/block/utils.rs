@@ -15,8 +15,7 @@ use miden_protocol::transaction::{
 use miden_standards::code_builder::CodeBuilder;
 use miden_tx::LocalTransactionProver;
 
-use crate::kernel_tests::batch::proven_tx_builder::MockProvenTxBuilder;
-use crate::{MockChain, MockTransactionInput, MockTransactionNoteInput};
+use crate::{MockChain, MockProvenTxBuilder, MockTransactionInput, MockTransactionNoteInput};
 
 // MOCK CHAIN BUILDER EXTENSION
 // ================================================================================================

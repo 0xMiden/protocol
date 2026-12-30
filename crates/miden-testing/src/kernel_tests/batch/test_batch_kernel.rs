@@ -30,8 +30,7 @@ use miden_tx_batch::{BatchExecutor, LocalBatchProver};
 use rstest::rstest;
 
 use super::proposed_batch::{TestSetup, mock_note, mock_output_note, setup_chain};
-use super::proven_tx_builder::MockProvenTxBuilder;
-use crate::{Auth, MockChain};
+use crate::{Auth, MockChain, MockProvenTxBuilder};
 
 // SETUP HELPERS
 // ================================================================================================

@@ -1,7 +1,7 @@
 //! Benchmarked consumption costs of the standard notes, and helpers turning them into fees.
 //!
 //! Each constant is the number of VM cycles of the canonical network-account transaction
-//! consuming the note, measured by the `bench-transaction` binary: an account authenticated
+//! consuming the note, measured by the `miden-bench` binary: an account authenticated
 //! with [`AuthNetworkAccount`](crate::account::auth::AuthNetworkAccount) (carrying the
 //! components the note requires) consumes the note on a fee-charging chain, so the measured
 //! cycles include the allowlist checks and TX_FEE note creation.
@@ -21,7 +21,7 @@
 //! from that cost (and from the costs of the notes its consumption creates).
 //!
 //! The table is regenerated with `make update-generated`; a snapshot test in
-//! `bench-transaction` fails CI when a checked-in value drifts more than 5% from the measured
+//! `miden-bench` fails CI when a checked-in value drifts more than 5% from the measured
 //! one (small drift from unrelated changes is tolerated - the pricing safety margin dwarfs
 //! it).
 
