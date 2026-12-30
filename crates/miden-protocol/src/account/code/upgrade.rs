@@ -1,9 +1,9 @@
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
-use super::procedures_as_elements;
 use crate::account::{AccountCode, AccountProcedureRoot};
 use crate::errors::AccountCodeUpgradeError;
+use crate::utils::FeltSliceExt;
 use crate::vm::AdviceMap;
 use crate::{ACCOUNT_CODE_UPGRADE_COMMITMENT_DOMAIN, Felt, Hasher, Word};
 
@@ -157,26 +157,10 @@ impl AccountCodeUpgrade {
         }
 
         Vec::from(advice_map_entries(
-            roots_as_elements(&self.removed_procedures),
-            roots_as_elements(&self.added_procedures),
+            self.removed_procedures.iter().copied().flat_map(Word::from).collect(),
+            self.added_procedures.iter().copied().flat_map(Word::from).collect(),
             self.new_auth_procedure.map_or(Word::empty(), Word::from),
         ))
-    }
-
-    /// Returns the advice map entries in the layout of
-    /// [`AccountCodeUpgrade::to_advice_map_entries`] for the provided `removed_roots`,
-    /// `added_roots` and `new_auth_root`, with the entry under the code upgrade commitment
-    /// first.
-    ///
-    /// Unlike [`AccountCodeUpgrade::to_advice_map_entries`], this does not validate the roots, so
-    /// it is intended for tests of the validation of the transaction kernel and the host.
-    #[cfg(any(feature = "testing", test))]
-    pub fn advice_map_entries_unchecked(
-        removed_roots: Vec<Felt>,
-        added_roots: Vec<Felt>,
-        new_auth_root: Word,
-    ) -> [(Word, Vec<Felt>); 3] {
-        advice_map_entries(removed_roots, added_roots, new_auth_root)
     }
 
     /// Reads the [`AccountCodeUpgrade`] with the provided `commitment` from the entries of
@@ -200,19 +184,18 @@ impl AccountCodeUpgrade {
         };
 
         let commitments = get_entry(commitment)?;
-        let (&[removed_roots_commitment, added_roots_commitment, new_auth_procedure], []) =
-            commitments.as_chunks::<{ Word::NUM_ELEMENTS }>()
+        let Some(&[removed_roots_commitment, added_roots_commitment, new_auth_procedure]) =
+            commitments.to_words().as_deref()
         else {
             return Err(AccountCodeUpgradeError::CommitmentsEntryLength(commitments.len()));
         };
 
-        let new_auth_procedure = Word::from(new_auth_procedure);
         let new_auth_procedure = (!new_auth_procedure.is_empty())
             .then(|| AccountProcedureRoot::from_raw(new_auth_procedure));
 
         Self::new(
-            roots_from_elements(get_entry(Word::from(removed_roots_commitment))?)?,
-            roots_from_elements(get_entry(Word::from(added_roots_commitment))?)?,
+            roots_from_elements(get_entry(removed_roots_commitment)?)?,
+            roots_from_elements(get_entry(added_roots_commitment)?)?,
             new_auth_procedure,
         )
     }
@@ -235,7 +218,7 @@ fn split_auth_procedure(
 
 /// Returns the advice map entries of a code upgrade with the provided roots, with the entry under
 /// the code upgrade commitment first (see [`AccountCodeUpgrade::to_advice_map_entries`]).
-fn advice_map_entries(
+pub(crate) fn advice_map_entries(
     removed_roots: Vec<Felt>,
     added_roots: Vec<Felt>,
     new_auth_root: Word,
@@ -258,22 +241,16 @@ fn advice_map_entries(
     ]
 }
 
-/// Returns the elements of the sorted `procedures`.
-fn roots_as_elements(procedures: &BTreeSet<AccountProcedureRoot>) -> Vec<Felt> {
-    procedures_as_elements(&procedures.iter().copied().collect::<Vec<_>>())
-}
-
 /// Returns the set of procedure roots encoded by `elements`, which must be sorted in ascending
 /// order and unique.
 fn roots_from_elements(
     elements: &[Felt],
 ) -> Result<BTreeSet<AccountProcedureRoot>, AccountCodeUpgradeError> {
-    let (roots, []) = elements.as_chunks::<{ Word::NUM_ELEMENTS }>() else {
-        return Err(AccountCodeUpgradeError::RootsNotWordAligned);
-    };
-    let roots: Vec<AccountProcedureRoot> = roots
-        .iter()
-        .map(|root| AccountProcedureRoot::from_raw(Word::from(*root)))
+    let roots: Vec<AccountProcedureRoot> = elements
+        .to_words()
+        .ok_or(AccountCodeUpgradeError::RootsNotWordAligned)?
+        .into_iter()
+        .map(AccountProcedureRoot::from_raw)
         .collect();
 
     if !roots.is_sorted_by(|previous, next| previous < next) {

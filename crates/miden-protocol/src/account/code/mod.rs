@@ -19,7 +19,7 @@ use crate::utils::create_external_node_forest;
 pub mod procedure;
 use procedure::{AccountProcedureRoot, PrintableProcedure};
 
-mod upgrade;
+pub(crate) mod upgrade;
 pub use upgrade::AccountCodeUpgrade;
 
 // ACCOUNT CODE
