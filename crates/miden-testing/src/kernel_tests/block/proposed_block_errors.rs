@@ -20,11 +20,8 @@ use crate::kernel_tests::batch::proposed_batch::{
     generate_account,
     setup_circular_note_dependency_test,
 };
-use crate::kernel_tests::block::utils::{
-    MockChainBlockExt,
-    create_code_patch_batch,
-    setup_noop_and_update,
-};
+use crate::kernel_tests::block::proposed_block_success::setup_noop_and_update;
+use crate::kernel_tests::block::utils::{MockChainBlockExt, create_code_patch_batch};
 use crate::utils::create_p2any_note;
 use crate::{Auth, MockChain};
 

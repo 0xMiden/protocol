@@ -4,24 +4,29 @@ use std::vec::Vec;
 
 use anyhow::Context;
 use assert_matches::assert_matches;
-use miden_protocol::account::{AccountId, AccountUpdateDetails};
+use miden_protocol::Felt;
+use miden_protocol::account::{Account, AccountId, AccountType, AccountUpdateDetails};
 use miden_protocol::asset::FungibleAsset;
 use miden_protocol::batch::BatchCodePatch;
 use miden_protocol::block::{BlockCodePatch, BlockInputs, ProposedBlock};
-use miden_protocol::note::NoteType;
+use miden_protocol::note::{Note, NoteType};
 use miden_protocol::testing::account_id::ACCOUNT_ID_SENDER;
-use miden_protocol::transaction::{TransactionCodePatch, TransactionHeader};
+use miden_protocol::transaction::{
+    ExecutedTransaction,
+    ProvenTransaction,
+    RawOutputNote,
+    TransactionCodePatch,
+    TransactionHeader,
+};
+use miden_standards::testing::account_component::MockAccountComponent;
+use miden_standards::testing::note::NoteBuilder;
 use miden_tx::LocalTransactionProver;
+use rand::RngExt;
 use rstest::rstest;
 
-use super::utils::{
-    MockChainBlockExt,
-    code_patch_sharing_mock_code,
-    create_code_patch_batch,
-    setup_noop_and_update,
-};
+use super::utils::{MockChainBlockExt, code_patch_sharing_mock_code, create_code_patch_batch};
 use crate::kernel_tests::batch::proposed_batch::generate_account;
-use crate::{Auth, MockChain};
+use crate::{AccountState, Auth, MockChain, MockTransactionInput};
 
 /// Tests that we can build empty blocks.
 #[tokio::test]
@@ -354,4 +359,83 @@ async fn noop_only_account_is_excluded_from_updates() -> anyhow::Result<()> {
     assert!(block.updated_accounts().is_empty());
 
     Ok(())
+}
+
+// HELPER FUNCTIONS
+// ================================================================================================
+
+/// Builds an update X -> Y and a NOOP on either X or Y.
+pub(super) async fn setup_noop_and_update(
+    noop_on_final_state: bool,
+) -> anyhow::Result<(MockChain, ProvenTransaction, ProvenTransaction)> {
+    let account_builder = Account::builder(rand::rng().random())
+        .account_type(AccountType::Public)
+        .with_component(MockAccountComponent::with_empty_slots());
+
+    let mut builder = MockChain::builder();
+    let mut account0 = builder.add_account_from_builder(
+        Auth::Conditional,
+        account_builder,
+        AccountState::Exists,
+    )?;
+
+    let noop_note0 =
+        NoteBuilder::new(ACCOUNT_ID_SENDER.try_into().unwrap(), &mut rand::rng()).build()?;
+    let noop_note1 =
+        NoteBuilder::new(ACCOUNT_ID_SENDER.try_into().unwrap(), &mut rand::rng()).build()?;
+    builder.add_output_note(RawOutputNote::Full(noop_note0.clone()));
+    builder.add_output_note(RawOutputNote::Full(noop_note1.clone()));
+    let mut chain = builder.build()?;
+
+    let state_updating_tx =
+        generate_conditional_tx(&mut chain, account0.clone(), noop_note1, true).await;
+    if noop_on_final_state {
+        account0.apply_patch(state_updating_tx.account_patch())?;
+    }
+    let noop_tx = generate_conditional_tx(&mut chain, account0, noop_note0, false).await;
+
+    // sanity check: NOOP transaction's init and final commitment should be the same.
+    assert_eq!(
+        noop_tx.initial_account().to_commitment(),
+        noop_tx.final_account().to_commitment()
+    );
+    // sanity check: State-updating transaction's init and final commitment should *not* be the
+    // same.
+    assert_ne!(
+        state_updating_tx.initial_account().to_commitment(),
+        state_updating_tx.final_account().to_commitment()
+    );
+
+    let tx0 = LocalTransactionProver::default().prove_dummy(noop_tx)?;
+    let tx1 = LocalTransactionProver::default().prove_dummy(state_updating_tx)?;
+
+    Ok((chain, tx0, tx1))
+}
+
+/// Generates a transaction, which depending on the `modify_storage` flag, does the following:
+/// - if `modify_storage` is true, it increments the storage item of the account.
+/// - if `modify_storage` is false, it does nothing (NOOP).
+///
+/// To make this transaction (always) non-empty, it consumes one "noop note", which does nothing.
+async fn generate_conditional_tx(
+    chain: &mut MockChain,
+    input: impl Into<MockTransactionInput>,
+    noop_note: Note,
+    modify_storage: bool,
+) -> ExecutedTransaction {
+    let auth_args = [
+        Felt::new_unchecked(97),
+        Felt::new_unchecked(98),
+        Felt::new_unchecked(99),
+        // increment nonce if modify_storage is true
+        if modify_storage { Felt::ONE } else { Felt::ZERO },
+    ];
+
+    let mock_tx = chain
+        .build_transaction(input)
+        .authenticated_input_note(noop_note.id())
+        .auth_args(auth_args.into())
+        .build()
+        .unwrap();
+    mock_tx.execute().await.unwrap()
 }
