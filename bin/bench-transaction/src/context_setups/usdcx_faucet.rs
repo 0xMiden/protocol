@@ -13,7 +13,6 @@ use miden_protocol::crypto::dsa::ecdsa_k256_keccak::SigningKey;
 use miden_protocol::crypto::hash::keccak::Keccak256;
 use miden_protocol::note::Note;
 use miden_protocol::testing::account_id::ACCOUNT_ID_FEE_FAUCET;
-use miden_protocol::transaction::RawOutputNote;
 use miden_protocol::utils::serde::{Deserializable, Serializable};
 use miden_standards::account::fees::BasicConstantFeePolicy;
 use miden_testing::{Auth, MockChainBuilder, MockTransaction};
@@ -169,7 +168,7 @@ pub fn tx_consume_xusdc_mint_note(hook_data_len: usize) -> Result<MockTransactio
         .generate_serial_number(builder.rng_mut())
         .build()?
         .into();
-    builder.add_output_note(RawOutputNote::Full(mint_note.clone()));
+    builder.add_public_note(mint_note.clone())?;
 
     let mock_chain = builder.build()?;
 
@@ -201,7 +200,7 @@ pub fn tx_consume_xusdc_burn_note() -> Result<MockTransaction> {
         },
         builder.rng_mut(),
     )?;
-    builder.add_output_note(RawOutputNote::Full(burn_note.clone()));
+    builder.add_public_note(burn_note.clone())?;
 
     let mock_chain = builder.build()?;
 
@@ -232,7 +231,7 @@ pub fn tx_consume_xreserve_set_attester_note() -> Result<MockTransaction> {
         u8::from(false),
         builder.rng_mut(),
     )?;
-    builder.add_output_note(RawOutputNote::Full(set_attester_note.clone()));
+    builder.add_public_note(set_attester_note.clone())?;
 
     let mock_chain = builder.build()?;
 

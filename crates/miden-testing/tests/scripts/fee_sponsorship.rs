@@ -6,7 +6,7 @@ use miden_protocol::crypto::rand::EidosRandomCoin;
 use miden_protocol::errors::MasmError;
 use miden_protocol::errors::tx_kernel::ERR_EPILOGUE_TOTAL_NUMBER_OF_ASSETS_MUST_STAY_THE_SAME;
 use miden_protocol::note::{Note, NoteAssets, NoteTag, NoteType, PartialNoteMetadata};
-use miden_protocol::transaction::{RawOutputNote, TransactionScript};
+use miden_protocol::transaction::TransactionScript;
 use miden_standards::code_builder::CodeBuilder;
 use miden_standards::errors::standards::{
     ERR_FEE_SPONSORSHIP_MUST_CONTAIN_EXACTLY_ONE_ASSET,
@@ -103,7 +103,7 @@ fn setup(reclaim_height: Option<BlockNumber>, reclaimer: Reclaimer) -> anyhow::R
             .generate_serial_number(&mut rng)
             .build()?,
     );
-    builder.add_output_note(RawOutputNote::Full(sponsorship_note.clone()));
+    builder.add_public_note(sponsorship_note.clone())?;
 
     // Advance past genesis so that a reclaim height of 1 counts as reached. Without this every
     // reclaim path would stop at the height check before reaching the checks under test.
@@ -237,7 +237,7 @@ async fn script_rejects_note_without_exactly_one_asset() -> anyhow::Result<()> {
         .with_tag(NoteTag::with_account_target(network_account.id()));
     let assetless_sponsorship =
         Note::new(NoteAssets::default(), metadata, storage.into_recipient(rng.random()));
-    builder.add_output_note(RawOutputNote::Full(assetless_sponsorship.clone()));
+    builder.add_public_note(assetless_sponsorship.clone())?;
     let mock_chain = builder.build()?;
 
     let result = mock_chain

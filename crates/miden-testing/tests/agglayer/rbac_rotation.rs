@@ -25,7 +25,6 @@ use miden_agglayer::{
 use miden_protocol::account::AccountId;
 use miden_protocol::account::auth::AuthScheme;
 use miden_protocol::note::Note;
-use miden_protocol::transaction::RawOutputNote;
 use miden_protocol::{Felt, Word};
 use miden_standards::account::access::RoleBasedAccessControl;
 use miden_standards::account::auth::NetworkAccount;
@@ -114,7 +113,7 @@ async fn faucet_accepts_rbac_config_note() -> anyhow::Result<()> {
     )?;
 
     builder.add_account(faucet)?;
-    builder.add_output_note(RawOutputNote::Full(grant.clone()));
+    builder.add_public_note(grant.clone())?;
     let mut mock_chain = builder.build()?;
 
     consume_note(&mut mock_chain, faucet_id, &grant).await?;
@@ -147,12 +146,12 @@ async fn granted_ger_injector_can_update_ger() -> anyhow::Result<()> {
         },
         builder.rng_mut(),
     )?;
-    builder.add_output_note(RawOutputNote::Full(grant.clone()));
+    builder.add_public_note(grant.clone())?;
 
     let ger = ExitRoot::from(GER_BYTES);
     let update_ger_note =
         UpdateGerNote::create(ger, new_injector.id(), bridge_id, builder.rng_mut())?;
-    builder.add_output_note(RawOutputNote::Full(update_ger_note.clone()));
+    builder.add_public_note(update_ger_note.clone())?;
 
     let mut mock_chain = builder.build()?;
 
@@ -188,12 +187,12 @@ async fn revoked_ger_injector_cannot_update_ger() -> anyhow::Result<()> {
         },
         builder.rng_mut(),
     )?;
-    builder.add_output_note(RawOutputNote::Full(revoke.clone()));
+    builder.add_public_note(revoke.clone())?;
 
     let ger = ExitRoot::from(GER_BYTES);
     let update_ger_note =
         UpdateGerNote::create(ger, setup.ger_injector.id(), bridge_id, builder.rng_mut())?;
-    builder.add_output_note(RawOutputNote::Full(update_ger_note.clone()));
+    builder.add_public_note(update_ger_note.clone())?;
 
     let mut mock_chain = builder.build()?;
 
@@ -231,7 +230,7 @@ async fn paused_bridge_allows_role_rotation() -> anyhow::Result<()> {
         bridge_id,
         builder.rng_mut(),
     )?;
-    builder.add_output_note(RawOutputNote::Full(pause.clone()));
+    builder.add_public_note(pause.clone())?;
 
     let grant = rbac_config_note(
         bridge_admin_account_id(),
@@ -242,7 +241,7 @@ async fn paused_bridge_allows_role_rotation() -> anyhow::Result<()> {
         },
         builder.rng_mut(),
     )?;
-    builder.add_output_note(RawOutputNote::Full(grant.clone()));
+    builder.add_public_note(grant.clone())?;
 
     let mut mock_chain = builder.build()?;
 

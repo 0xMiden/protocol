@@ -16,7 +16,6 @@ use miden_protocol::account::{
 };
 use miden_protocol::asset::AssetAmount;
 use miden_protocol::note::Note;
-use miden_protocol::transaction::RawOutputNote;
 use miden_standards::account::access::pausable::{Pausable, PausableManager};
 use miden_standards::account::access::{AccessControl, Authority};
 use miden_standards::account::faucets::{FungibleFaucet, TokenName};
@@ -194,8 +193,8 @@ async fn owner_freezes_then_gated_procedure_is_blocked() -> anyhow::Result<()> {
 
     let freeze_note = build_freeze_note(*OWNER_ID)?;
     let pause_note = build_pause_note(*OWNER_ID)?;
-    builder.add_output_note(RawOutputNote::Full(freeze_note.clone()));
-    builder.add_output_note(RawOutputNote::Full(pause_note.clone()));
+    builder.add_public_note(freeze_note.clone())?;
+    builder.add_public_note(pause_note.clone())?;
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
@@ -224,8 +223,8 @@ async fn frozen_blocks_authority_gated_metadata_setter() -> anyhow::Result<()> {
 
     let freeze_note = build_freeze_note(*OWNER_ID)?;
     let set_max_supply_note = build_set_max_supply_note(*OWNER_ID, 500_000)?;
-    builder.add_output_note(RawOutputNote::Full(freeze_note.clone()));
-    builder.add_output_note(RawOutputNote::Full(set_max_supply_note.clone()));
+    builder.add_public_note(freeze_note.clone())?;
+    builder.add_public_note(set_max_supply_note.clone())?;
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
@@ -250,7 +249,7 @@ async fn non_owner_cannot_freeze() -> anyhow::Result<()> {
     let faucet = add_owner_faucet(&mut builder, *OWNER_ID, 62)?;
 
     let attacker_freeze_note = build_freeze_note(*NON_OWNER_ID)?;
-    builder.add_output_note(RawOutputNote::Full(attacker_freeze_note.clone()));
+    builder.add_public_note(attacker_freeze_note.clone())?;
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
@@ -275,9 +274,9 @@ async fn owner_unfreezes_and_surface_works_again() -> anyhow::Result<()> {
     let freeze_note = build_freeze_note(*OWNER_ID)?;
     let unfreeze_note = build_unfreeze_note(*OWNER_ID)?;
     let pause_note = build_pause_note(*OWNER_ID)?;
-    builder.add_output_note(RawOutputNote::Full(freeze_note.clone()));
-    builder.add_output_note(RawOutputNote::Full(unfreeze_note.clone()));
-    builder.add_output_note(RawOutputNote::Full(pause_note.clone()));
+    builder.add_public_note(freeze_note.clone())?;
+    builder.add_public_note(unfreeze_note.clone())?;
+    builder.add_public_note(pause_note.clone())?;
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
@@ -321,7 +320,7 @@ async fn frozen_blocks_role_holder_and_freeze_needs_admin() -> anyhow::Result<()
         &admin_freeze_note,
         &pause_note_after,
     ] {
-        builder.add_output_note(RawOutputNote::Full(note.clone()));
+        builder.add_public_note(note.clone())?;
     }
 
     let mut mock_chain = builder.build()?;
@@ -384,7 +383,7 @@ async fn freeze_and_unfreeze_use_distinct_roles() -> anyhow::Result<()> {
         &freezer_freeze_note,
         &unfreezer_unfreeze_note,
     ] {
-        builder.add_output_note(RawOutputNote::Full(note.clone()));
+        builder.add_public_note(note.clone())?;
     }
 
     let mut mock_chain = builder.build()?;
@@ -449,7 +448,7 @@ async fn freezer_can_freeze_but_cannot_unfreeze_or_authorize() -> anyhow::Result
         &admin_unfreeze_note,
         &unfreezer_unfreeze_note,
     ] {
-        builder.add_output_note(RawOutputNote::Full(note.clone()));
+        builder.add_public_note(note.clone())?;
     }
 
     let mut mock_chain = builder.build()?;
@@ -548,7 +547,7 @@ async fn admin_reassigns_a_procedure_to_a_new_role(#[case] frozen: bool) -> anyh
         &freeze_note,
         &unfreeze_note,
     ] {
-        builder.add_output_note(RawOutputNote::Full(note.clone()));
+        builder.add_public_note(note.clone())?;
     }
 
     let mut mock_chain = builder.build()?;
@@ -592,7 +591,7 @@ async fn unmapping_a_procedure_falls_back_to_admin() -> anyhow::Result<()> {
     let admin_pause = build_pause_note(admin)?;
     let unmap = build_set_procedure_role_note(admin, Felt::ZERO, pause_root)?;
     for note in [&admin_pause, &unmap] {
-        builder.add_output_note(RawOutputNote::Full(note.clone()));
+        builder.add_public_note(note.clone())?;
     }
 
     let mut mock_chain = builder.build()?;
@@ -624,7 +623,7 @@ async fn memberless_role_takes_a_procedure_out_of_service() -> anyhow::Result<()
     let admin_pause = build_pause_note(admin)?;
     let restore = build_set_procedure_role_note(admin, Felt::ZERO, pause_root)?;
     for note in [&disable, &admin_pause, &restore] {
-        builder.add_output_note(RawOutputNote::Full(note.clone()));
+        builder.add_public_note(note.clone())?;
     }
 
     let mut mock_chain = builder.build()?;
@@ -654,7 +653,7 @@ async fn memberless_set_procedure_role_is_recoverable() -> anyhow::Result<()> {
     let reassign = build_set_procedure_role_note(admin, Felt::from(&role("ROLE_MNGR")), self_root)?;
     let restore = build_set_procedure_role_note(admin, Felt::ZERO, self_root)?;
     for note in [&reassign, &restore, &grant_role_mngr] {
-        builder.add_output_note(RawOutputNote::Full(note.clone()));
+        builder.add_public_note(note.clone())?;
     }
 
     let mut mock_chain = builder.build()?;
@@ -698,7 +697,7 @@ async fn set_procedure_role_respects_role_delegation(
         build_note(admin, set_role_admin_script(&role("PAUSER"), Some(&role("PAUSER_ADMIN"))))?;
     let unmap = build_set_procedure_role_note(admin, Felt::ZERO, pause_root)?;
     for note in [&grant_pauser_admin, &delegate_pauser, &unmap] {
-        builder.add_output_note(RawOutputNote::Full(note.clone()));
+        builder.add_public_note(note.clone())?;
     }
 
     let mut mock_chain = builder.build()?;
@@ -730,7 +729,7 @@ async fn set_procedure_role_rejects_a_non_canonical_role_symbol() -> anyhow::Res
 
     // 27 announces a one-character symbol carrying no character; it names no role.
     let note = build_set_procedure_role_note(admin, Felt::new(27)?, PausableManager::pause_root())?;
-    builder.add_output_note(RawOutputNote::Full(note.clone()));
+    builder.add_public_note(note.clone())?;
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;

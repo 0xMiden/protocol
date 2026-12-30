@@ -11,7 +11,6 @@ use miden_protocol::assembly::debuginfo::SourceManagerSync;
 use miden_protocol::crypto::rand::EidosRandomCoin;
 use miden_protocol::note::Note;
 use miden_protocol::testing::account_id::AccountIdBuilder;
-use miden_protocol::transaction::RawOutputNote;
 use miden_standards::account::access::Ownable2Step;
 use miden_standards::errors::standards::{ERR_SENDER_NOT_NOMINATED_OWNER, ERR_SENDER_NOT_OWNER};
 use miden_standards::testing::note::NoteBuilder;
@@ -163,7 +162,7 @@ async fn test_transfer_ownership_only_owner() -> anyhow::Result<()> {
     let mut rng = EidosRandomCoin::new([Felt::from(100u32); 4].into());
     let note = create_transfer_note(non_owner, new_owner, &mut rng, Arc::clone(&source_manager))?;
 
-    builder.add_output_note(RawOutputNote::Full(note.clone()));
+    builder.add_public_note(note.clone())?;
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
 
@@ -194,7 +193,7 @@ async fn test_complete_ownership_transfer() -> anyhow::Result<()> {
     let transfer_note =
         create_transfer_note(owner, new_owner, &mut rng, Arc::clone(&source_manager))?;
 
-    builder.add_output_note(RawOutputNote::Full(transfer_note.clone()));
+    builder.add_public_note(transfer_note.clone())?;
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
 
@@ -252,7 +251,7 @@ async fn test_accept_ownership_only_nominated_owner() -> anyhow::Result<()> {
     let transfer_note =
         create_transfer_note(owner, new_owner, &mut rng, Arc::clone(&source_manager))?;
 
-    builder.add_output_note(RawOutputNote::Full(transfer_note.clone()));
+    builder.add_public_note(transfer_note.clone())?;
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
 
@@ -297,7 +296,7 @@ async fn test_accept_ownership_no_nominated() -> anyhow::Result<()> {
     let mut rng = EidosRandomCoin::new([Felt::from(200u32); 4].into());
     let accept_note = create_accept_note(owner, &mut rng, Arc::clone(&source_manager))?;
 
-    builder.add_output_note(RawOutputNote::Full(accept_note.clone()));
+    builder.add_public_note(accept_note.clone())?;
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
 
@@ -330,7 +329,7 @@ async fn test_cancel_transfer() -> anyhow::Result<()> {
     let transfer_note =
         create_transfer_note(owner, new_owner, &mut rng, Arc::clone(&source_manager))?;
 
-    builder.add_output_note(RawOutputNote::Full(transfer_note.clone()));
+    builder.add_public_note(transfer_note.clone())?;
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
 
@@ -381,7 +380,7 @@ async fn test_transfer_to_self_creates_self_nomination() -> anyhow::Result<()> {
     let mut rng = EidosRandomCoin::new([Felt::from(100u32); 4].into());
     let note = create_transfer_note(owner, owner, &mut rng, Arc::clone(&source_manager))?;
 
-    builder.add_output_note(RawOutputNote::Full(note.clone()));
+    builder.add_public_note(note.clone())?;
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
 
@@ -413,7 +412,7 @@ async fn test_renounce_ownership() -> anyhow::Result<()> {
     let mut rng = EidosRandomCoin::new([Felt::from(200u32); 4].into());
     let renounce_note = create_renounce_note(owner, &mut rng, Arc::clone(&source_manager))?;
 
-    builder.add_output_note(RawOutputNote::Full(renounce_note.clone()));
+    builder.add_public_note(renounce_note.clone())?;
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
 
@@ -450,7 +449,7 @@ async fn test_renounce_ownership_clears_pending_nomination() -> anyhow::Result<(
     let transfer_note =
         create_transfer_note(owner, new_owner, &mut rng, Arc::clone(&source_manager))?;
 
-    builder.add_output_note(RawOutputNote::Full(transfer_note.clone()));
+    builder.add_public_note(transfer_note.clone())?;
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
 
@@ -525,7 +524,7 @@ async fn test_transfer_ownership_fails_with_invalid_account_id() -> anyhow::Resu
         .code(script)
         .build()?;
 
-    builder.add_output_note(RawOutputNote::Full(note.clone()));
+    builder.add_public_note(note.clone())?;
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
 

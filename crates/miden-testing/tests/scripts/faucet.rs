@@ -639,7 +639,7 @@ async fn prove_burning_fungible_asset_on_existing_faucet_succeeds() -> anyhow::R
             .build()?,
     );
 
-    builder.add_output_note(RawOutputNote::Full(note.clone()));
+    builder.add_public_note(note.clone())?;
     let mock_chain = builder.build()?;
 
     let token_metadata = FungibleFaucet::try_from(faucet.storage())?;
@@ -710,7 +710,7 @@ async fn faucet_burn_fungible_asset_fails_amount_exceeds_token_supply() -> anyho
 
     let note = get_note_with_fungible_asset_and_script(fungible_asset, burn_note_script_code);
 
-    builder.add_output_note(RawOutputNote::Full(note.clone()));
+    builder.add_public_note(note.clone())?;
     let mock_chain = builder.build()?;
 
     let tx = mock_chain
@@ -761,7 +761,7 @@ async fn faucet_burn_rejects_non_fungible_asset() -> anyhow::Result<()> {
             .build()?,
     );
 
-    builder.add_output_note(RawOutputNote::Full(note.clone()));
+    builder.add_public_note(note.clone())?;
     let mock_chain = builder.build()?;
 
     let tx = mock_chain
@@ -905,7 +905,7 @@ async fn test_public_note_creation_with_script_from_code_to_register() -> anyhow
         .code(trigger_note_script_code)
         .build()?;
 
-    builder.add_output_note(RawOutputNote::Full(trigger_note.clone()));
+    builder.add_private_note(trigger_note.clone().try_into()?);
     let mock_chain = builder.build()?;
 
     // There is intentionally no call to expected_output_notes here, so the host can only find the
@@ -1041,7 +1041,7 @@ async fn network_faucet_mint() -> anyhow::Result<()> {
         .into();
 
     // Add the MINT note to the mock chain
-    builder.add_output_note(RawOutputNote::Full(mint_note.clone()));
+    builder.add_public_note(mint_note.clone())?;
     let mut mock_chain = builder.build()?;
 
     // EXECUTE MINT NOTE AGAINST NETWORK FAUCET
@@ -1465,7 +1465,7 @@ async fn test_network_faucet_transfer_ownership() -> anyhow::Result<()> {
         .build()?;
 
     // Add the transfer note to the builder before building the chain
-    builder.add_output_note(RawOutputNote::Full(transfer_note.clone()));
+    builder.add_private_note(transfer_note.clone().try_into()?);
     let mut mock_chain = builder.build()?;
 
     // Prove the block to make the transfer note exist on-chain
@@ -1669,8 +1669,8 @@ async fn test_network_faucet_renounce_ownership() -> anyhow::Result<()> {
         .script(transfer_script)
         .build()?;
 
-    builder.add_output_note(RawOutputNote::Full(renounce_note.clone()));
-    builder.add_output_note(RawOutputNote::Full(transfer_note.clone()));
+    builder.add_private_note(renounce_note.clone().try_into()?);
+    builder.add_private_note(transfer_note.clone().try_into()?);
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
 
@@ -1768,7 +1768,7 @@ async fn network_faucet_burn() -> anyhow::Result<()> {
         .build()?
         .into();
 
-    builder.add_output_note(RawOutputNote::Full(note.clone()));
+    builder.add_public_note(note.clone())?;
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
 
@@ -1828,7 +1828,7 @@ async fn network_faucet_burn_rejects_asset_mismatch() -> anyhow::Result<()> {
         .script(BurnNote::script())
         .build()?;
 
-    builder.add_output_note(RawOutputNote::Full(note.clone()));
+    builder.add_public_note(note.clone())?;
     let mock_chain = builder.build()?;
     let result = mock_chain
         .build_transaction(faucet.id())
@@ -1874,7 +1874,7 @@ async fn network_faucet_burn_rejects_faucet_id_mismatch() -> anyhow::Result<()> 
         .script(BurnNote::script())
         .build()?;
 
-    builder.add_output_note(RawOutputNote::Full(note.clone()));
+    builder.add_public_note(note.clone())?;
     let mock_chain = builder.build()?;
     let result = mock_chain
         .build_transaction(faucet.id())
@@ -1924,8 +1924,8 @@ async fn test_network_faucet_non_owner_cannot_burn_when_owner_only_policy_active
         .generate_serial_number(&mut rng)
         .build()?
         .into();
-    builder.add_output_note(RawOutputNote::Full(set_policy_note.clone()));
-    builder.add_output_note(RawOutputNote::Full(burn_note.clone()));
+    builder.add_private_note(set_policy_note.clone().try_into()?);
+    builder.add_public_note(burn_note.clone())?;
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
 
@@ -1982,8 +1982,8 @@ async fn test_network_faucet_owner_can_burn_when_owner_only_policy_active() -> a
         .generate_serial_number(&mut rng)
         .build()?
         .into();
-    builder.add_output_note(RawOutputNote::Full(set_policy_note.clone()));
-    builder.add_output_note(RawOutputNote::Full(burn_note.clone()));
+    builder.add_private_note(set_policy_note.clone().try_into()?);
+    builder.add_public_note(burn_note.clone())?;
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
 
@@ -2069,7 +2069,7 @@ async fn test_network_faucet_burn_below_min_burn_amount_fails() -> anyhow::Resul
         .generate_serial_number(&mut rng)
         .build()?
         .into();
-    builder.add_output_note(RawOutputNote::Full(burn_note.clone()));
+    builder.add_public_note(burn_note.clone())?;
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
 
@@ -2111,7 +2111,7 @@ async fn test_network_faucet_burn_at_min_burn_amount_succeeds() -> anyhow::Resul
         .generate_serial_number(&mut rng)
         .build()?
         .into();
-    builder.add_output_note(RawOutputNote::Full(burn_note.clone()));
+    builder.add_public_note(burn_note.clone())?;
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
 
@@ -2165,8 +2165,8 @@ async fn test_network_faucet_owner_can_set_min_burn_amount() -> anyhow::Result<(
         .generate_serial_number(&mut rng)
         .build()?
         .into();
-    builder.add_output_note(RawOutputNote::Full(set_note.clone()));
-    builder.add_output_note(RawOutputNote::Full(burn_note.clone()));
+    builder.add_public_note(set_note.clone())?;
+    builder.add_public_note(burn_note.clone())?;
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
 
@@ -2240,9 +2240,9 @@ async fn test_network_faucet_get_min_burn_amount() -> anyhow::Result<()> {
         .code(updated_get_note_script.as_str())
         .build()?;
 
-    builder.add_output_note(RawOutputNote::Full(initial_get_note.clone()));
-    builder.add_output_note(RawOutputNote::Full(set_note.clone()));
-    builder.add_output_note(RawOutputNote::Full(updated_get_note.clone()));
+    builder.add_private_note(initial_get_note.clone().try_into()?);
+    builder.add_public_note(set_note.clone())?;
+    builder.add_private_note(updated_get_note.clone().try_into()?);
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
 
@@ -2295,7 +2295,7 @@ async fn test_network_faucet_non_owner_cannot_set_min_burn_amount() -> anyhow::R
 
     let mut rng = EidosRandomCoin::new([Felt::from(620u32); 4].into());
     let set_note = create_set_min_burn_amount_note(non_owner_account_id, faucet.id(), 5, &mut rng)?;
-    builder.add_output_note(RawOutputNote::Full(set_note.clone()));
+    builder.add_public_note(set_note.clone())?;
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
 
@@ -2384,7 +2384,7 @@ async fn test_set_max_supply_rejects_cap_above_fungible_asset_max_amount() -> an
         .note_type(NoteType::Private)
         .script(set_note_script)
         .build()?;
-    builder.add_output_note(RawOutputNote::Full(set_note.clone()));
+    builder.add_private_note(set_note.clone().try_into()?);
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
 
@@ -2466,7 +2466,7 @@ async fn test_mint_note_output_note_types(#[case] note_type: NoteType) -> anyhow
         .build()?
         .into();
 
-    builder.add_output_note(RawOutputNote::Full(mint_note.clone()));
+    builder.add_public_note(mint_note.clone())?;
     let mut mock_chain = builder.build()?;
 
     let mock_tx = mock_chain
@@ -2754,7 +2754,7 @@ async fn network_faucet_mint_with_blocklist() -> anyhow::Result<()> {
         .build()?
         .into();
 
-    builder.add_output_note(RawOutputNote::Full(mint_note.clone()));
+    builder.add_public_note(mint_note.clone())?;
     let mock_chain = builder.build()?;
 
     let executed = mock_chain

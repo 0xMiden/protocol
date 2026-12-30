@@ -170,7 +170,7 @@ async fn bridge_out_consecutive(
         bridge_account.id(),
         builder.rng_mut(),
     )?;
-    builder.add_output_note(RawOutputNote::Full(config_note.clone()));
+    builder.add_public_note(config_note.clone())?;
 
     // CREATE ALL B2AGG NOTES UPFRONT (before building mock chain)
     // --------------------------------------------------------------------------------------------
@@ -189,7 +189,7 @@ async fn bridge_out_consecutive(
             faucet.id(),
             builder.rng_mut(),
         )?;
-        builder.add_output_note(RawOutputNote::Full(note.clone()));
+        builder.add_public_note(note.clone())?;
         notes.push(note);
     }
 
@@ -489,7 +489,7 @@ async fn bridge_out_at_high_num_leaves(#[case] initial_num_leaves: u32) -> anyho
         bridge_account.id(),
         builder.rng_mut(),
     )?;
-    builder.add_output_note(RawOutputNote::Full(config_note.clone()));
+    builder.add_public_note(config_note.clone())?;
 
     let destination_network = vectors.destination_networks[0];
     let eth_address =
@@ -503,7 +503,7 @@ async fn bridge_out_at_high_num_leaves(#[case] initial_num_leaves: u32) -> anyho
         faucet.id(),
         builder.rng_mut(),
     )?;
-    builder.add_output_note(RawOutputNote::Full(b2agg_note.clone()));
+    builder.add_public_note(b2agg_note.clone())?;
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
@@ -621,7 +621,7 @@ async fn test_bridge_out_fails_with_unregistered_faucet() -> anyhow::Result<()> 
         builder.rng_mut(),
     )?;
 
-    builder.add_output_note(RawOutputNote::Full(b2agg_note.clone()));
+    builder.add_public_note(b2agg_note.clone())?;
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
 
@@ -730,7 +730,7 @@ async fn test_bridge_out_rejects_invalid_b2agg_note(
         bridge_account.id(),
         builder.rng_mut(),
     )?;
-    builder.add_output_note(RawOutputNote::Full(config_note.clone()));
+    builder.add_public_note(config_note.clone())?;
 
     // CREATE THE INVALID B2AGG NOTE (targets the bridge)
     // --------------------------------------------------------------------------------------------
@@ -776,7 +776,7 @@ async fn test_bridge_out_rejects_invalid_b2agg_note(
         },
     };
 
-    builder.add_output_note(RawOutputNote::Full(b2agg_note.clone()));
+    builder.add_note(b2agg_note.clone())?;
 
     // BUILD MOCK CHAIN WITH ALL ACCOUNTS AND PENDING OUTPUT NOTES
     // --------------------------------------------------------------------------------------------
@@ -906,7 +906,7 @@ async fn b2agg_note_reclaim_scenario(#[case] native_token: bool) -> anyhow::Resu
         builder.rng_mut(),
     )?;
 
-    builder.add_output_note(RawOutputNote::Full(b2agg_note.clone()));
+    builder.add_public_note(b2agg_note.clone())?;
     let mut mock_chain = builder.build()?;
 
     // Store the initial asset balance of the user account
@@ -1049,7 +1049,7 @@ async fn b2agg_note_non_target_account_cannot_consume() -> anyhow::Result<()> {
         builder.rng_mut(),
     )?;
 
-    builder.add_output_note(RawOutputNote::Full(b2agg_note.clone()));
+    builder.add_public_note(b2agg_note.clone())?;
     let mock_chain = builder.build()?;
 
     // ATTEMPT TO CONSUME B2AGG NOTE WITH MALICIOUS ACCOUNT (SHOULD FAIL)
@@ -1143,7 +1143,7 @@ async fn bridge_out_lock_native_token() -> anyhow::Result<()> {
         bridge_account.id(),
         builder.rng_mut(),
     )?;
-    builder.add_output_note(RawOutputNote::Full(config_note.clone()));
+    builder.add_public_note(config_note.clone())?;
 
     // B2AGG note carrying a native asset.
     let amount = 42u64;
@@ -1160,7 +1160,7 @@ async fn bridge_out_lock_native_token() -> anyhow::Result<()> {
         sender_account.id(),
         builder.rng_mut(),
     )?;
-    builder.add_output_note(RawOutputNote::Full(b2agg_note.clone()));
+    builder.add_public_note(b2agg_note.clone())?;
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;

@@ -2198,7 +2198,7 @@ async fn test_private_output_sealed_by_note_script(
             attachment_scheme = attachment_scheme.as_u16(),
         ))
         .build()?;
-    builder.add_output_note(RawOutputNote::Full(input_note.clone()));
+    builder.add_public_note(input_note.clone())?;
     let chain = builder.build()?;
     let mutation_code = match mutation {
         OutputNoteMutation::None => String::new(),

@@ -484,7 +484,7 @@ fn build_chain(
     notes: impl IntoIterator<Item = Note>,
 ) -> anyhow::Result<MockChain> {
     for note in notes {
-        builder.add_output_note(RawOutputNote::Full(note));
+        builder.add_private_note(note.try_into()?);
     }
 
     builder.build()

@@ -594,7 +594,7 @@ async fn user_code_can_abort_transaction_with_summary() -> anyhow::Result<()> {
     let input_note = create_spawn_note(vec![&output_note])?;
 
     let mut builder = MockChain::builder();
-    builder.add_output_note(RawOutputNote::Full(input_note.clone()));
+    builder.add_public_note(input_note.clone())?;
     let mock_chain = builder.build()?;
 
     let mock_tx = mock_chain

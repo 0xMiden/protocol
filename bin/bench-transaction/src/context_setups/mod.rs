@@ -573,7 +573,7 @@ pub async fn tx_consume_claim_note(
         builder.rng_mut(),
     )?;
 
-    builder.add_output_note(RawOutputNote::Full(claim_note.clone()));
+    builder.add_public_note(claim_note.clone())?;
 
     // CREATE CONFIG_AGG_BRIDGE NOTE
     let config_note = ConfigAggBridgeNote::create(
@@ -589,12 +589,12 @@ pub async fn tx_consume_claim_note(
         bridge_account.id(),
         builder.rng_mut(),
     )?;
-    builder.add_output_note(RawOutputNote::Full(config_note.clone()));
+    builder.add_public_note(config_note.clone())?;
 
     // CREATE UPDATE_GER NOTE
     let update_ger_note =
         UpdateGerNote::create(ger, ger_injector.id(), bridge_account.id(), builder.rng_mut())?;
-    builder.add_output_note(RawOutputNote::Full(update_ger_note.clone()));
+    builder.add_public_note(update_ger_note.clone())?;
 
     // BUILD MOCK CHAIN
     let mut mock_chain = builder.build()?;
@@ -760,7 +760,7 @@ pub async fn tx_consume_b2agg_note(
         bridge_account.id(),
         builder.rng_mut(),
     )?;
-    builder.add_output_note(RawOutputNote::Full(config_note.clone()));
+    builder.add_public_note(config_note.clone())?;
 
     // CREATE B2AGG NOTE
     let destination_network = vectors.destination_networks[0];
@@ -775,7 +775,7 @@ pub async fn tx_consume_b2agg_note(
         faucet.id(),
         builder.rng_mut(),
     )?;
-    builder.add_output_note(RawOutputNote::Full(b2agg_note.clone()));
+    builder.add_public_note(b2agg_note.clone())?;
 
     // BUILD MOCK CHAIN
     let mut mock_chain = builder.build()?;
@@ -842,7 +842,7 @@ fn setup_faucet_registration(
         bridge_account.id(),
         builder.rng_mut(),
     )?;
-    builder.add_output_note(RawOutputNote::Full(config_note.clone()));
+    builder.add_public_note(config_note.clone())?;
 
     Ok((agglayer_faucet, config_note))
 }
@@ -884,7 +884,7 @@ pub async fn tx_consume_deregister_agg_faucet_note() -> Result<MockTransaction> 
         bridge_account.id(),
         builder.rng_mut(),
     )?;
-    builder.add_output_note(RawOutputNote::Full(deregister_note.clone()));
+    builder.add_public_note(deregister_note.clone())?;
 
     let mut mock_chain = builder.build()?;
 
@@ -916,7 +916,7 @@ pub async fn tx_consume_update_ger_note() -> Result<MockTransaction> {
     let (_proof_data, _leaf_data, ger, _cgi_chain_hash) = ClaimDataSource::L1ToMiden.get_data();
     let update_ger_note =
         UpdateGerNote::create(ger, ger_injector.id(), bridge_account.id(), builder.rng_mut())?;
-    builder.add_output_note(RawOutputNote::Full(update_ger_note.clone()));
+    builder.add_public_note(update_ger_note.clone())?;
 
     let mock_chain = builder.build()?;
 
@@ -941,11 +941,11 @@ pub async fn tx_consume_remove_ger_note() -> Result<MockTransaction> {
     let (_proof_data, _leaf_data, ger, _cgi_chain_hash) = ClaimDataSource::L1ToMiden.get_data();
     let update_ger_note =
         UpdateGerNote::create(ger, ger_injector.id(), bridge_account.id(), builder.rng_mut())?;
-    builder.add_output_note(RawOutputNote::Full(update_ger_note.clone()));
+    builder.add_public_note(update_ger_note.clone())?;
 
     let remove_ger_note =
         RemoveGerNote::create(ger, ger_remover.id(), bridge_account.id(), builder.rng_mut())?;
-    builder.add_output_note(RawOutputNote::Full(remove_ger_note.clone()));
+    builder.add_public_note(remove_ger_note.clone())?;
 
     let mut mock_chain = builder.build()?;
 

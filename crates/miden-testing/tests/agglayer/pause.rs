@@ -18,7 +18,6 @@ use miden_protocol::block::account_tree::AccountIdKey;
 use miden_protocol::crypto::rand::EidosRandomCoin;
 use miden_protocol::note::{Note, NoteAssets};
 use miden_protocol::testing::account_id::AccountIdBuilder;
-use miden_protocol::transaction::RawOutputNote;
 use miden_standards::errors::standards::{
     ERR_NOTE_ACTIVE_ACCOUNT_IS_NOT_NETWORK_TARGET_ACCOUNT,
     ERR_PAUSABLE_IS_PAUSED,
@@ -74,7 +73,7 @@ fn stage_pause_note(
         PauseConfig::Unpause => bridge_admin_account_id(),
     };
     let note = pause_config_note(sender, setup.bridge.id(), action)?;
-    builder.add_output_note(RawOutputNote::Full(note.clone()));
+    builder.add_public_note(note.clone())?;
     Ok(note)
 }
 
@@ -88,7 +87,7 @@ async fn assert_note_rejected_while_paused(build_note: BuildNote<'_>) -> anyhow:
     let mut builder = MockChain::builder();
     let setup = setup_bridge(&mut builder)?;
     let note = build_note(&mut builder, &setup)?;
-    builder.add_output_note(RawOutputNote::Full(note.clone()));
+    builder.add_public_note(note.clone())?;
     let pause_note = stage_pause_note(&mut builder, &setup, PauseConfig::Pause)?;
     let mut mock_chain = builder.build()?;
 
@@ -271,7 +270,7 @@ async fn paused_bridge_allows_deregister_faucet() -> anyhow::Result<()> {
         setup.bridge.id(),
         builder.rng_mut(),
     )?;
-    builder.add_output_note(RawOutputNote::Full(register_note.clone()));
+    builder.add_public_note(register_note.clone())?;
 
     let deregister_note = DeregisterAggFaucetNote::create(
         faucet_id,
@@ -279,7 +278,7 @@ async fn paused_bridge_allows_deregister_faucet() -> anyhow::Result<()> {
         setup.bridge.id(),
         builder.rng_mut(),
     )?;
-    builder.add_output_note(RawOutputNote::Full(deregister_note.clone()));
+    builder.add_public_note(deregister_note.clone())?;
     let pause_note = stage_pause_note(&mut builder, &setup, PauseConfig::Pause)?;
     let mut mock_chain = builder.build()?;
 
@@ -351,10 +350,10 @@ async fn paused_bridge_allows_remove_ger() -> anyhow::Result<()> {
     let ger = ExitRoot::from([0x22; 32]);
     let update_note =
         UpdateGerNote::create(ger, setup.ger_injector.id(), setup.bridge.id(), builder.rng_mut())?;
-    builder.add_output_note(RawOutputNote::Full(update_note.clone()));
+    builder.add_public_note(update_note.clone())?;
     let remove_note =
         RemoveGerNote::create(ger, setup.ger_remover.id(), setup.bridge.id(), builder.rng_mut())?;
-    builder.add_output_note(RawOutputNote::Full(remove_note.clone()));
+    builder.add_public_note(remove_note.clone())?;
     let pause_note = stage_pause_note(&mut builder, &setup, PauseConfig::Pause)?;
 
     let mut mock_chain = builder.build()?;
@@ -386,7 +385,7 @@ async fn unpause_restores_operation() -> anyhow::Result<()> {
     let ger = ExitRoot::from([0x33; 32]);
     let update_note =
         UpdateGerNote::create(ger, setup.ger_injector.id(), setup.bridge.id(), builder.rng_mut())?;
-    builder.add_output_note(RawOutputNote::Full(update_note.clone()));
+    builder.add_public_note(update_note.clone())?;
     let pause_note = stage_pause_note(&mut builder, &setup, PauseConfig::Pause)?;
     let unpause_note = stage_pause_note(&mut builder, &setup, PauseConfig::Unpause)?;
 

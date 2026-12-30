@@ -15,7 +15,6 @@ use miden_protocol::account::{Account, AccountId, AccountProcedureRoot, AccountT
 use miden_protocol::asset::{Asset, FungibleAsset};
 use miden_protocol::crypto::rand::EidosRandomCoin;
 use miden_protocol::note::{Note, NoteTag, NoteType};
-use miden_protocol::transaction::RawOutputNote;
 use miden_protocol::{Felt, Word};
 use miden_standards::account::access::{AccessControl, Authority, Ownable2Step, Pausable};
 use miden_standards::account::policies::{
@@ -218,7 +217,7 @@ async fn allow_then_receive_succeeds() -> anyhow::Result<()> {
     )?;
 
     let allow_note = build_admin_note(owner_id, target_account.id(), "allow_account", 1)?;
-    builder.add_output_note(RawOutputNote::Full(allow_note.clone()));
+    builder.add_private_note(allow_note.clone().try_into()?);
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
@@ -315,7 +314,7 @@ async fn allow_then_disallow_blocks_subsequent_receive() -> anyhow::Result<()> {
     )?;
 
     let disallow_note = build_admin_note(owner_id, target_account.id(), "disallow_account", 3)?;
-    builder.add_output_note(RawOutputNote::Full(disallow_note.clone()));
+    builder.add_private_note(disallow_note.clone().try_into()?);
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
@@ -346,8 +345,8 @@ async fn allow_already_allowed_is_noop() -> anyhow::Result<()> {
 
     let allow_note_1 = build_admin_note(owner_id, target_account.id(), "allow_account", 5)?;
     let allow_note_2 = build_admin_note(owner_id, target_account.id(), "allow_account", 6)?;
-    builder.add_output_note(RawOutputNote::Full(allow_note_1.clone()));
-    builder.add_output_note(RawOutputNote::Full(allow_note_2.clone()));
+    builder.add_private_note(allow_note_1.clone().try_into()?);
+    builder.add_private_note(allow_note_2.clone().try_into()?);
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
@@ -368,7 +367,7 @@ async fn disallow_when_not_allowed_is_noop() -> anyhow::Result<()> {
     let faucet = add_faucet_with_owner_allowlist_transfer(&mut builder, owner_id)?;
 
     let disallow_note = build_admin_note(owner_id, target_account.id(), "disallow_account", 7)?;
-    builder.add_output_note(RawOutputNote::Full(disallow_note.clone()));
+    builder.add_private_note(disallow_note.clone().try_into()?);
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
@@ -398,7 +397,7 @@ async fn allow_does_not_affect_other_accounts() -> anyhow::Result<()> {
 
     // Allow one account; the other should still be rejected (default-deny).
     let allow_note = build_admin_note(owner_id, allowed_account.id(), "allow_account", 8)?;
-    builder.add_output_note(RawOutputNote::Full(allow_note.clone()));
+    builder.add_private_note(allow_note.clone().try_into()?);
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
@@ -462,7 +461,7 @@ async fn mint_succeeds_after_faucet_disallows_itself() -> anyhow::Result<()> {
     let target = builder.add_existing_wallet(Auth::IncrNonce)?;
 
     let disallow_faucet_note = build_admin_note(owner_id, faucet.id(), "disallow_account", 9)?;
-    builder.add_output_note(RawOutputNote::Full(disallow_faucet_note.clone()));
+    builder.add_private_note(disallow_faucet_note.clone().try_into()?);
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;
@@ -591,7 +590,7 @@ async fn rbac_allowlister_can_allow_and_disallow() -> anyhow::Result<()> {
     let allow = build_admin_note(allowlister, target_account.id(), "allow_account", 41)?;
     let disallow = build_admin_note(allowlister, target_account.id(), "disallow_account", 42)?;
     for note in [&grant, &allow, &disallow] {
-        builder.add_output_note(RawOutputNote::Full(note.clone()));
+        builder.add_note(note.clone())?;
     }
 
     let mut mock_chain = builder.build()?;
@@ -640,7 +639,7 @@ async fn rbac_allow_fails_when_sender_lacks_role() -> anyhow::Result<()> {
     let faucet = add_rbac_faucet_with_allowlist(&mut builder, admin, [])?;
 
     let allow = build_admin_note(stranger, target_account.id(), "allow_account", 43)?;
-    builder.add_output_note(RawOutputNote::Full(allow.clone()));
+    builder.add_private_note(allow.clone().try_into()?);
 
     let mut mock_chain = builder.build()?;
     mock_chain.prove_next_block()?;

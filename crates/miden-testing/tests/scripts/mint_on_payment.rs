@@ -10,7 +10,7 @@ use miden_protocol::errors::MasmError;
 use miden_protocol::errors::protocol::ERR_NOTE_TOO_MANY_STORAGE_ITEMS;
 use miden_protocol::note::{Note, NoteType};
 use miden_protocol::testing::account_id::ACCOUNT_ID_PUBLIC_FUNGIBLE_FAUCET_1;
-use miden_protocol::transaction::{ExecutedTransaction, RawOutputNote};
+use miden_protocol::transaction::ExecutedTransaction;
 use miden_protocol::{Felt, Word};
 use miden_standards::account::access::{Authority, Pausable};
 use miden_standards::account::faucets::{AssetStatus, NonFungibleFaucet, TokenName};
@@ -208,7 +208,7 @@ fn build_chain(
     notes: impl IntoIterator<Item = Note>,
 ) -> anyhow::Result<MockChain> {
     for note in notes {
-        builder.add_output_note(RawOutputNote::Full(note));
+        builder.add_note(note)?;
     }
 
     builder.build()

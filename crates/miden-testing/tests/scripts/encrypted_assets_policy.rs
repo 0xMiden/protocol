@@ -533,7 +533,7 @@ async fn authority_rotates_issuer_key() -> anyhow::Result<()> {
         faucet.id(),
         EncryptedAssetsIssuerKey::new(new_secret_key.public_key()),
     )?;
-    builder.add_output_note(RawOutputNote::Full(rotation_note.clone()));
+    builder.add_public_note(rotation_note.clone())?;
     let mut mock_chain = builder.build()?;
 
     consume_note(&mut mock_chain, faucet.id(), &rotation_note).await?;
@@ -608,8 +608,8 @@ async fn network_faucet_mints_notes_without_attachment(
         build_mint_note_for(owner, &p2id_note(faucet.id(), faucet.id(), NoteType::Public, 2)?, 5)?;
     let output_note = p2id_note(faucet.id(), faucet.id(), output_note_type, 1)?;
     let mint_note_under_test = build_mint_note_for(owner, &output_note, 6)?;
-    builder.add_output_note(RawOutputNote::Full(first_mint_note.clone()));
-    builder.add_output_note(RawOutputNote::Full(mint_note_under_test.clone()));
+    builder.add_public_note(first_mint_note.clone())?;
+    builder.add_public_note(mint_note_under_test.clone())?;
     let mock_chain = builder.build()?;
 
     let executed = mock_chain

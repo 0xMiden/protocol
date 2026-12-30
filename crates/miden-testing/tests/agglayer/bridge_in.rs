@@ -251,7 +251,7 @@ async fn test_bridge_in_claim_to_p2id(
     )?;
 
     // Add the claim note to the builder before building the mock chain
-    builder.add_output_note(RawOutputNote::Full(claim_note.clone()));
+    builder.add_public_note(claim_note.clone())?;
 
     // CREATE CONFIG_AGG_BRIDGE NOTE (registers faucet + token address in bridge)
     // --------------------------------------------------------------------------------------------
@@ -268,13 +268,13 @@ async fn test_bridge_in_claim_to_p2id(
         bridge_account.id(),
         builder.rng_mut(),
     )?;
-    builder.add_output_note(RawOutputNote::Full(config_note.clone()));
+    builder.add_public_note(config_note.clone())?;
 
     // CREATE UPDATE_GER NOTE WITH GLOBAL EXIT ROOT
     // --------------------------------------------------------------------------------------------
     let update_ger_note =
         UpdateGerNote::create(ger, ger_injector.id(), bridge_account.id(), builder.rng_mut())?;
-    builder.add_output_note(RawOutputNote::Full(update_ger_note.clone()));
+    builder.add_public_note(update_ger_note.clone())?;
 
     let config_sponsorship = add_fee_sponsorship(
         &mut builder,
@@ -600,7 +600,7 @@ async fn test_mint_cannot_be_consumed_by_unrelated_faucet() -> anyhow::Result<()
         sender_account.id(),
         builder.rng_mut(),
     )?;
-    builder.add_output_note(RawOutputNote::Full(claim_note.clone()));
+    builder.add_public_note(claim_note.clone())?;
 
     // Register faucet_A in the bridge for the claim's origin token address.
     let config_note = ConfigAggBridgeNote::create(
@@ -616,7 +616,7 @@ async fn test_mint_cannot_be_consumed_by_unrelated_faucet() -> anyhow::Result<()
         bridge_account.id(),
         builder.rng_mut(),
     )?;
-    builder.add_output_note(RawOutputNote::Full(config_note.clone()));
+    builder.add_public_note(config_note.clone())?;
 
     // Register faucet_B too: it is a fully legitimate same-bridge faucet, so the attack below
     // fails only because of the faucet bind, not because faucet_B is unknown to the bridge.
@@ -633,11 +633,11 @@ async fn test_mint_cannot_be_consumed_by_unrelated_faucet() -> anyhow::Result<()
         bridge_account.id(),
         builder.rng_mut(),
     )?;
-    builder.add_output_note(RawOutputNote::Full(config_note_b.clone()));
+    builder.add_public_note(config_note_b.clone())?;
 
     let update_ger_note =
         UpdateGerNote::create(ger, ger_injector.id(), bridge_account.id(), builder.rng_mut())?;
-    builder.add_output_note(RawOutputNote::Full(update_ger_note.clone()));
+    builder.add_public_note(update_ger_note.clone())?;
 
     let mut mock_chain = builder.clone().build()?;
 
@@ -784,7 +784,7 @@ async fn test_claim_rejects_wrong_destination_network() -> anyhow::Result<()> {
         faucet_manager.id(),
         builder.rng_mut(),
     )?;
-    builder.add_output_note(RawOutputNote::Full(claim_note.clone()));
+    builder.add_public_note(claim_note.clone())?;
 
     // CREATE CONFIG_AGG_BRIDGE NOTE (registers faucet + token address in bridge)
     // --------------------------------------------------------------------------------------------
@@ -801,13 +801,13 @@ async fn test_claim_rejects_wrong_destination_network() -> anyhow::Result<()> {
         bridge_account.id(),
         builder.rng_mut(),
     )?;
-    builder.add_output_note(RawOutputNote::Full(config_note.clone()));
+    builder.add_public_note(config_note.clone())?;
 
     // CREATE UPDATE_GER NOTE WITH GLOBAL EXIT ROOT
     // --------------------------------------------------------------------------------------------
     let update_ger_note =
         UpdateGerNote::create(ger, ger_injector.id(), bridge_account.id(), builder.rng_mut())?;
-    builder.add_output_note(RawOutputNote::Full(update_ger_note.clone()));
+    builder.add_public_note(update_ger_note.clone())?;
 
     // BUILD MOCK CHAIN WITH ALL ACCOUNTS
     // --------------------------------------------------------------------------------------------
@@ -929,7 +929,7 @@ async fn test_duplicate_claim_note_rejected() -> anyhow::Result<()> {
         faucet_manager.id(),
         builder.rng_mut(),
     )?;
-    builder.add_output_note(RawOutputNote::Full(claim_note_1.clone()));
+    builder.add_public_note(claim_note_1.clone())?;
 
     // CREATE SECOND CLAIM NOTE (same proof data = same PROOF_DATA_KEY)
     let claim_inputs_2 = ClaimNoteStorage {
@@ -944,7 +944,7 @@ async fn test_duplicate_claim_note_rejected() -> anyhow::Result<()> {
         faucet_manager.id(),
         builder.rng_mut(),
     )?;
-    builder.add_output_note(RawOutputNote::Full(claim_note_2.clone()));
+    builder.add_public_note(claim_note_2.clone())?;
 
     // CREATE CONFIG_AGG_BRIDGE NOTE
     let config_note = ConfigAggBridgeNote::create(
@@ -960,12 +960,12 @@ async fn test_duplicate_claim_note_rejected() -> anyhow::Result<()> {
         bridge_account.id(),
         builder.rng_mut(),
     )?;
-    builder.add_output_note(RawOutputNote::Full(config_note.clone()));
+    builder.add_public_note(config_note.clone())?;
 
     // CREATE UPDATE_GER NOTE
     let update_ger_note =
         UpdateGerNote::create(ger, ger_injector.id(), bridge_account.id(), builder.rng_mut())?;
-    builder.add_output_note(RawOutputNote::Full(update_ger_note.clone()));
+    builder.add_public_note(update_ger_note.clone())?;
 
     // BUILD MOCK CHAIN
     let mut mock_chain = builder.clone().build()?;
@@ -1098,7 +1098,7 @@ async fn test_claim_rejects_removed_ger() -> anyhow::Result<()> {
         faucet_manager.id(),
         builder.rng_mut(),
     )?;
-    builder.add_output_note(RawOutputNote::Full(claim_note.clone()));
+    builder.add_public_note(claim_note.clone())?;
 
     // CREATE CONFIG_AGG_BRIDGE NOTE
     let config_note = ConfigAggBridgeNote::create(
@@ -1114,17 +1114,17 @@ async fn test_claim_rejects_removed_ger() -> anyhow::Result<()> {
         bridge_account.id(),
         builder.rng_mut(),
     )?;
-    builder.add_output_note(RawOutputNote::Full(config_note.clone()));
+    builder.add_public_note(config_note.clone())?;
 
     // CREATE UPDATE_GER NOTE
     let update_ger_note =
         UpdateGerNote::create(ger, ger_injector.id(), bridge_account.id(), builder.rng_mut())?;
-    builder.add_output_note(RawOutputNote::Full(update_ger_note.clone()));
+    builder.add_public_note(update_ger_note.clone())?;
 
     // CREATE REMOVE_GER NOTE (removes the GER the claim's proof is verified against)
     let remove_ger_note =
         RemoveGerNote::create(ger, ger_remover.id(), bridge_account.id(), builder.rng_mut())?;
-    builder.add_output_note(RawOutputNote::Full(remove_ger_note.clone()));
+    builder.add_public_note(remove_ger_note.clone())?;
 
     // BUILD MOCK CHAIN
     let mut mock_chain = builder.build()?;
@@ -1280,7 +1280,7 @@ async fn bridge_in_unlock_native_token() -> anyhow::Result<()> {
         bridge_account.id(),
         builder.rng_mut(),
     )?;
-    builder.add_output_note(RawOutputNote::Full(config_note.clone()));
+    builder.add_public_note(config_note.clone())?;
 
     // B2AGG note that will seed the bridge's vault with `miden_claim_amount_u64` of native asset.
     let bridge_asset: Asset =
@@ -1296,7 +1296,7 @@ async fn bridge_in_unlock_native_token() -> anyhow::Result<()> {
         lock_sender.id(),
         builder.rng_mut(),
     )?;
-    builder.add_output_note(RawOutputNote::Full(b2agg_note.clone()));
+    builder.add_public_note(b2agg_note.clone())?;
 
     // CLAIM note targeting the bridge.
     let serial_num = proof_data.to_commitment();
@@ -1307,12 +1307,12 @@ async fn bridge_in_unlock_native_token() -> anyhow::Result<()> {
     };
     let claim_note =
         ClaimNote::create(claim_inputs, bridge_account.id(), claim_sender.id(), builder.rng_mut())?;
-    builder.add_output_note(RawOutputNote::Full(claim_note.clone()));
+    builder.add_public_note(claim_note.clone())?;
 
     // GER for the claim's Merkle proof.
     let update_ger_note =
         UpdateGerNote::create(ger, ger_injector.id(), bridge_account.id(), builder.rng_mut())?;
-    builder.add_output_note(RawOutputNote::Full(update_ger_note.clone()));
+    builder.add_public_note(update_ger_note.clone())?;
 
     let mut mock_chain = builder.clone().build()?;
 
@@ -1561,7 +1561,7 @@ async fn bridge_in_unlock_native_duplicate_rejected() -> anyhow::Result<()> {
         bridge_account.id(),
         builder.rng_mut(),
     )?;
-    builder.add_output_note(RawOutputNote::Full(config_note.clone()));
+    builder.add_public_note(config_note.clone())?;
 
     // Lock 2x the claim amount so the bridge vault could (if nullifier were broken) serve the
     // replayed claim.
@@ -1580,7 +1580,7 @@ async fn bridge_in_unlock_native_duplicate_rejected() -> anyhow::Result<()> {
         lock_sender.id(),
         builder.rng_mut(),
     )?;
-    builder.add_output_note(RawOutputNote::Full(b2agg_note.clone()));
+    builder.add_public_note(b2agg_note.clone())?;
 
     let claim_inputs_1 = ClaimNoteStorage {
         proof_data: proof_data.clone(),
@@ -1593,7 +1593,7 @@ async fn bridge_in_unlock_native_duplicate_rejected() -> anyhow::Result<()> {
         claim_sender.id(),
         builder.rng_mut(),
     )?;
-    builder.add_output_note(RawOutputNote::Full(claim_note_1.clone()));
+    builder.add_public_note(claim_note_1.clone())?;
 
     let claim_inputs_2 = ClaimNoteStorage {
         proof_data: proof_data.clone(),
@@ -1606,11 +1606,11 @@ async fn bridge_in_unlock_native_duplicate_rejected() -> anyhow::Result<()> {
         claim_sender.id(),
         builder.rng_mut(),
     )?;
-    builder.add_output_note(RawOutputNote::Full(claim_note_2.clone()));
+    builder.add_public_note(claim_note_2.clone())?;
 
     let update_ger_note =
         UpdateGerNote::create(ger, ger_injector.id(), bridge_account.id(), builder.rng_mut())?;
-    builder.add_output_note(RawOutputNote::Full(update_ger_note.clone()));
+    builder.add_public_note(update_ger_note.clone())?;
 
     let mut mock_chain = builder.clone().build()?;
 
@@ -1809,7 +1809,7 @@ async fn test_claim_fails_when_origin_network_unregistered() -> anyhow::Result<(
         sender_account.id(),
         builder.rng_mut(),
     )?;
-    builder.add_output_note(RawOutputNote::Full(claim_note.clone()));
+    builder.add_public_note(claim_note.clone())?;
 
     // Register the faucet under the WRONG origin network. The leaf in the CLAIM will carry
     // `leaf_origin_network`, so `lookup_faucet_by_token_address` will compute a different key
@@ -1827,11 +1827,11 @@ async fn test_claim_fails_when_origin_network_unregistered() -> anyhow::Result<(
         bridge_account.id(),
         builder.rng_mut(),
     )?;
-    builder.add_output_note(RawOutputNote::Full(config_note.clone()));
+    builder.add_public_note(config_note.clone())?;
 
     let update_ger_note =
         UpdateGerNote::create(ger, ger_injector.id(), bridge_account.id(), builder.rng_mut())?;
-    builder.add_output_note(RawOutputNote::Full(update_ger_note.clone()));
+    builder.add_public_note(update_ger_note.clone())?;
 
     let mut mock_chain = builder.clone().build()?;
 
@@ -1952,7 +1952,7 @@ async fn test_reregister_clears_prior_token_key() -> anyhow::Result<()> {
         sender_account.id(),
         builder.rng_mut(),
     )?;
-    builder.add_output_note(RawOutputNote::Full(claim_note.clone()));
+    builder.add_public_note(claim_note.clone())?;
 
     // Registration #1: under the leaf's own origin network, so the leaf-network token key points at
     // the faucet.
@@ -1969,7 +1969,7 @@ async fn test_reregister_clears_prior_token_key() -> anyhow::Result<()> {
         bridge_account.id(),
         builder.rng_mut(),
     )?;
-    builder.add_output_note(RawOutputNote::Full(config_note_leaf_network.clone()));
+    builder.add_public_note(config_note_leaf_network.clone())?;
 
     // Registration #2: re-register the SAME faucet under a different origin network. This writes a
     // new token key, updates the metadata, and clears the prior leaf-network token key.
@@ -1986,11 +1986,11 @@ async fn test_reregister_clears_prior_token_key() -> anyhow::Result<()> {
         bridge_account.id(),
         builder.rng_mut(),
     )?;
-    builder.add_output_note(RawOutputNote::Full(config_note_reregister.clone()));
+    builder.add_public_note(config_note_reregister.clone())?;
 
     let update_ger_note =
         UpdateGerNote::create(ger, ger_injector.id(), bridge_account.id(), builder.rng_mut())?;
-    builder.add_output_note(RawOutputNote::Full(update_ger_note.clone()));
+    builder.add_public_note(update_ger_note.clone())?;
 
     let mut mock_chain = builder.clone().build()?;
 

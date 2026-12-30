@@ -9,7 +9,6 @@ use miden_protocol::account::{Account, AccountBuilder, AccountId, AccountType};
 use miden_protocol::asset::{AssetId, FungibleAsset, NonFungibleAsset, TokenSymbol};
 use miden_protocol::crypto::merkle::smt::SmtProof;
 use miden_protocol::note::{Note, NoteTag, NoteType};
-use miden_protocol::transaction::RawOutputNote;
 use miden_protocol::vm::AdviceInputs;
 use miden_standards::account::access::{AccessControl, Pausable, PausableManager};
 use miden_standards::account::faucets::{NonFungibleFaucet, TokenName};
@@ -164,7 +163,7 @@ pub fn tx_consume_mint_note_fungible_network() -> Result<MockTransaction> {
         .generate_serial_number(builder.rng_mut())
         .build()?
         .into();
-    builder.add_output_note(RawOutputNote::Full(mint_note.clone()));
+    builder.add_public_note(mint_note.clone())?;
 
     let mock_chain = builder.build()?;
 
@@ -211,7 +210,7 @@ pub fn tx_consume_mint_note_non_fungible_network() -> Result<MockTransaction> {
         .generate_serial_number(builder.rng_mut())
         .build()?
         .into();
-    builder.add_output_note(RawOutputNote::Full(mint_note.clone()));
+    builder.add_public_note(mint_note.clone())?;
 
     let mock_chain = builder.build()?;
 
@@ -242,7 +241,7 @@ pub fn tx_consume_burn_note_network() -> Result<MockTransaction> {
         .generate_serial_number(builder.rng_mut())
         .build()?
         .into();
-    builder.add_output_note(RawOutputNote::Full(burn_note.clone()));
+    builder.add_public_note(burn_note.clone())?;
 
     let mock_chain = builder.build()?;
 
