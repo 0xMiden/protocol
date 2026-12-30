@@ -1,6 +1,7 @@
 use core::num::NonZeroU16;
 use core::slice;
 
+use anyhow::Context;
 use miden_protocol::account::auth::AuthScheme;
 use miden_protocol::account::{Account, AccountCodeInterface, AccountComponentCode, AccountId};
 use miden_protocol::asset::{Asset, FungibleAsset, NonFungibleAsset};
@@ -24,7 +25,13 @@ use miden_protocol::testing::account_id::{
     ACCOUNT_ID_REGULAR_PUBLIC_ACCOUNT_IMMUTABLE_CODE_2,
 };
 use miden_protocol::testing::note::DEFAULT_NOTE_SCRIPT;
-use miden_protocol::transaction::{ExecutedTransaction, RawOutputNote};
+use miden_protocol::transaction::{
+    ExecutedTransaction,
+    PreparedTransactionScript,
+    RawOutputNote,
+    TransactionScript,
+    TransactionScriptRoot,
+};
 use miden_protocol::{Felt, Hasher, Word};
 use miden_standards::account::faucets::{FungibleFaucet, NonFungibleFaucet};
 use miden_standards::account::wallets::BasicWallet;
@@ -42,6 +49,24 @@ use miden_testing::utils::create_p2any_note;
 use miden_testing::{Auth, MockChain, assert_transaction_executor_error};
 use miden_tx::TransactionExecutorError;
 use rand::RngExt;
+
+/// Asserts that `script` has the canonical `expected_root` and that its data is part of the
+/// prepared advice map rather than of the script's MAST forest.
+fn assert_send_notes_script(
+    script: &SendNotesTransactionScript,
+    expected_root: TransactionScriptRoot,
+) {
+    let prepared = PreparedTransactionScript::from(script.clone());
+    assert_eq!(prepared.script().root(), expected_root);
+    assert!(
+        prepared.script().mast().advice_map().is_empty(),
+        "the script's forest should not carry advice"
+    );
+    assert!(
+        prepared.advice_map().contains_key(&prepared.script_args()),
+        "the prepared advice map should contain the payload"
+    );
+}
 
 /// Tests the execution of the generated send_note transaction script in case the sending account
 /// has the [`BasicWallet`][wallet] interface.
@@ -115,11 +140,15 @@ async fn test_send_note_script_basic_wallet() -> anyhow::Result<()> {
         slice::from_ref(&partial_note),
         expiration_delta,
     )?;
+    assert_send_notes_script(
+        &send_note_transaction_script,
+        SendWalletNotesTransactionScript::script_root(),
+    );
 
     let executed_transaction = mock_chain
         .build_transaction(sender_basic_wallet_account.id())
         .authenticated_input_note(spawn_note.id())
-        .send_notes_script(&send_note_transaction_script)
+        .prepared_tx_script(send_note_transaction_script)
         .expected_output_note(RawOutputNote::Full(p2id_note.clone()))
         .build()?
         .execute()
@@ -203,7 +232,7 @@ async fn test_send_note_script_basic_wallet_without_assets() -> anyhow::Result<(
 
     let executed_transaction = mock_chain
         .build_transaction(sender_basic_wallet_account.id())
-        .send_notes_script(&send_note_transaction_script)
+        .prepared_tx_script(send_note_transaction_script)
         .expected_output_notes(vec![RawOutputNote::Full(assetless_note.clone())])
         .build()?
         .execute()
@@ -276,8 +305,8 @@ fn test_send_note_script_rejects_sender_mismatch() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Tests that embedding the payload in the script's MAST forest leaves the script root untouched,
-/// so a single canonical root covers every set of output notes and stays allowlistable.
+/// Tests that the script root does not depend on the payload, so a single canonical root covers
+/// every set of output notes and stays allowlistable.
 #[test]
 fn test_send_note_script_root_is_independent_of_payload() -> anyhow::Result<()> {
     let wallet_interface =
@@ -289,11 +318,7 @@ fn test_send_note_script_root_is_independent_of_payload() -> anyhow::Result<()> 
         matches!(script, SendNotesTransactionScript::Wallet(_)),
         "a wallet interface should select the wallet script"
     );
-    assert_eq!(
-        script.tx_script().root(),
-        SendWalletNotesTransactionScript::script_root(),
-        "the embedded payload must not change the script root"
-    );
+    assert_send_notes_script(&script, SendWalletNotesTransactionScript::script_root());
     assert!(
         SendNotesTransactionScript::script_roots()
             .contains(&SendWalletNotesTransactionScript::script_root()),
@@ -306,10 +331,10 @@ fn test_send_note_script_root_is_independent_of_payload() -> anyhow::Result<()> 
         &[note.into()],
         NonZeroU16::new(10).expect("10 is non-zero"),
     )?;
-    assert_eq!(script.tx_script().root(), other.tx_script().root());
+    assert_send_notes_script(&other, SendWalletNotesTransactionScript::script_root());
     assert_ne!(
-        script.tx_script_args(),
-        other.tx_script_args(),
+        PreparedTransactionScript::from(script).script_args(),
+        PreparedTransactionScript::from(other).script_args(),
         "a different payload should still change the script arguments"
     );
 
@@ -331,20 +356,21 @@ async fn test_send_note_script_non_fungible_faucet() -> anyhow::Result<()> {
     let mut rng = EidosRandomCoin::new(Word::from([1, 2, 3, 4u32]));
     let note = create_p2any_note(faucet_account.id(), NoteType::Public, [asset], &mut rng);
 
-    let script =
-        SendNotesTransactionScript::new(&faucet_account.code_interface(), &[note.clone().into()])?;
+    let expiration_delta = NonZeroU16::new(10).expect("10 is non-zero");
+    let script = SendNotesTransactionScript::with_expiration_delta(
+        &faucet_account.code_interface(),
+        &[note.clone().into()],
+        expiration_delta,
+    )?;
     assert!(
         matches!(script, SendNotesTransactionScript::NonFungible(_)),
         "a non-fungible faucet interface should select the non-fungible script"
     );
-    assert_eq!(
-        script.tx_script().root(),
-        SendNonFungibleFaucetNotesTransactionScript::script_root()
-    );
+    assert_send_notes_script(&script, SendNonFungibleFaucetNotesTransactionScript::script_root());
 
     let executed_transaction = mock_chain
         .build_transaction(faucet_account.id())
-        .send_notes_script(&script)
+        .prepared_tx_script(script)
         .expected_output_note(RawOutputNote::Full(note.clone()))
         .build()?
         .execute()
@@ -354,6 +380,11 @@ async fn test_send_note_script_non_fungible_faucet() -> anyhow::Result<()> {
     assert_eq!(
         executed_transaction.output_notes().get_note(0),
         &RawOutputNote::Full(note.with_minimal_script())
+    );
+    assert_eq!(
+        executed_transaction.expiration_block_num(),
+        executed_transaction.block_header().block_num() + u32::from(expiration_delta.get()),
+        "the payload-supplied expiration delta should be applied",
     );
 
     Ok(())
@@ -389,10 +420,7 @@ fn test_dedicated_send_notes_scripts_validate_their_interface() -> anyhow::Resul
     // A faucet interface dispatches to the fungible faucet script.
     let dispatched = SendNotesTransactionScript::new(&faucet_interface, &[faucet_note.into()])?;
     assert!(matches!(dispatched, SendNotesTransactionScript::Fungible(_)));
-    assert_eq!(
-        dispatched.tx_script().root(),
-        SendFungibleFaucetNotesTransactionScript::script_root()
-    );
+    assert_send_notes_script(&dispatched, SendFungibleFaucetNotesTransactionScript::script_root());
 
     Ok(())
 }
@@ -491,10 +519,14 @@ async fn test_send_note_script_fungible_faucet() -> anyhow::Result<()> {
         slice::from_ref(&partial_note),
         expiration_delta,
     )?;
+    assert_send_notes_script(
+        &send_note_transaction_script,
+        SendFungibleFaucetNotesTransactionScript::script_root(),
+    );
 
     let executed_transaction = mock_chain
         .build_transaction(sender_fungible_faucet_account.id())
-        .send_notes_script(&send_note_transaction_script)
+        .prepared_tx_script(send_note_transaction_script)
         .expected_output_note(RawOutputNote::Full(note.clone()))
         .build()?
         .execute()
@@ -569,7 +601,7 @@ async fn test_send_note_script_multiple_notes_basic_wallet() -> anyhow::Result<(
 
     let executed_transaction = mock_chain
         .build_transaction(sender_account.id())
-        .send_notes_script(&script)
+        .prepared_tx_script(script)
         .expected_output_notes(vec![
             RawOutputNote::Full(note_a.clone()),
             RawOutputNote::Full(note_b.clone()),
@@ -618,7 +650,7 @@ async fn test_send_note_script_multiple_notes_basic_wallet() -> anyhow::Result<(
 /// Builds a faucet account and the genuine `send_notes` payload for a single one-asset note,
 /// returning the chain, the account, the script, and the payload elements.
 async fn faucet_with_single_asset_payload()
--> anyhow::Result<(MockChain, Account, SendNotesTransactionScript, Vec<Felt>)> {
+-> anyhow::Result<(MockChain, Account, TransactionScript, Vec<Felt>)> {
     let mut builder = MockChain::builder();
     let faucet_account = builder.add_existing_basic_faucet(
         Auth::BasicAuth { auth_scheme: AuthScheme::Falcon512Eidos },
@@ -634,13 +666,12 @@ async fn faucet_with_single_asset_payload()
 
     let script = SendNotesTransactionScript::new(&faucet_account.code_interface(), &[note.into()])?;
 
-    // The genuine payload is read back out of the script's embedded advice map.
-    let payload = script
-        .tx_script()
-        .mast()
-        .advice_map()
-        .get(&script.tx_script_args())
-        .expect("the script should embed its payload")
+    // The genuine payload is read back out of the prepared script's advice map.
+    let (script, payload_commitment, advice_map) =
+        PreparedTransactionScript::from(script).into_parts();
+    let payload = advice_map
+        .get(&payload_commitment)
+        .context("the advice map should contain the payload")?
         .to_vec();
 
     Ok((mock_chain, faucet_account, script, payload))
@@ -651,13 +682,13 @@ async fn faucet_with_single_asset_payload()
 async fn execute_with_payload(
     mock_chain: &MockChain,
     faucet_account: &Account,
-    script: &SendNotesTransactionScript,
+    script: TransactionScript,
     payload: Vec<Felt>,
 ) -> anyhow::Result<Result<ExecutedTransaction, TransactionExecutorError>> {
     let tampered_args = Hasher::hash_elements(&payload);
     Ok(mock_chain
         .build_transaction(faucet_account.id())
-        .tx_script(script.tx_script().clone())
+        .tx_script(script)
         .tx_script_args(tampered_args)
         .add_advice_map_entry(tampered_args, payload)
         .build()?
@@ -684,7 +715,7 @@ async fn test_send_note_script_faucet_rejects_multi_asset_payload() -> anyhow::R
     let insert_at = first_asset_start + SendNotesTransactionScript::ITEM_NUM_ELEMENTS;
     payload.splice(insert_at..insert_at, first_asset);
 
-    let result = execute_with_payload(&mock_chain, &faucet_account, &script, payload).await?;
+    let result = execute_with_payload(&mock_chain, &faucet_account, script, payload).await?;
 
     assert_transaction_executor_error!(result, ERR_SEND_NOTES_FAUCET_NOTE_REQUIRES_ONE_ASSET);
 

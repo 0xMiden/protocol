@@ -2204,7 +2204,7 @@ async fn test_multisig_proc_threshold_overrides(
     let mock_tx_builder2 = mock_chain
         .build_transaction(multisig_account.id())
         .expected_output_note(RawOutputNote::Full(output_note))
-        .send_notes_script(&send_note_transaction_script)
+        .prepared_tx_script(send_note_transaction_script)
         .multisig_auth_args(MultisigAuthArgs::new(
             mock_chain.latest_block_header().block_num(),
             salt2,

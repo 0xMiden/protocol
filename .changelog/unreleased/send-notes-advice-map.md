@@ -1,0 +1,1 @@
+[BREAKING] Added `PreparedTransactionScript` and `TransactionArgs::with_prepared_tx_script`, which replace `tx_script` and `tx_script_args` on `SendNotesTransactionScript` and its variants, whose advice data is no longer embedded in the script's MAST forest.

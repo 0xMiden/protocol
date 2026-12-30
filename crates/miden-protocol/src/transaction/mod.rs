@@ -13,6 +13,7 @@ mod logs;
 mod ordered_transactions;
 mod outputs;
 mod partial_blockchain;
+mod prepared_script;
 mod provable_tx;
 mod proven_tx;
 mod script;
@@ -49,6 +50,7 @@ pub use outputs::{
     TransactionOutputs,
 };
 pub use partial_blockchain::PartialBlockchain;
+pub use prepared_script::PreparedTransactionScript;
 pub use provable_tx::ProvableTransaction;
 pub use proven_tx::{InputNoteCommitment, ProvenTransaction, TxAccountUpdate};
 pub use script::{TRANSACTION_SCRIPT_ATTRIBUTE, TransactionScript, TransactionScriptRoot};

@@ -131,7 +131,7 @@ pub async fn setup_circular_note_dependency_test()
     let executed_tx1 = chain
         .build_transaction(account.clone())
         .unauthenticated_input_note(note_x.clone())
-        .send_notes_script(&tx_script_y)
+        .prepared_tx_script(tx_script_y)
         .expected_output_note(RawOutputNote::Full(note_y.clone()))
         .build()?
         .execute()
@@ -150,7 +150,7 @@ pub async fn setup_circular_note_dependency_test()
     let executed_tx2 = chain
         .build_transaction(updated_account)
         .unauthenticated_input_note(note_y)
-        .send_notes_script(&tx_script_x)
+        .prepared_tx_script(tx_script_x)
         .expected_output_note(RawOutputNote::Full(note_x.clone()))
         .build()?
         .execute()
@@ -1128,7 +1128,7 @@ async fn cross_tx_circular_note_dependency_is_rejected_2() -> anyhow::Result<()>
     // TX 2: create note_x with the asset from the account vault.
     let executed_tx2 = chain
         .build_transaction(updated_account)
-        .send_notes_script(&tx_script_x)
+        .prepared_tx_script(tx_script_x)
         .expected_output_note(RawOutputNote::Full(note_x.clone()))
         .build()?
         .execute()

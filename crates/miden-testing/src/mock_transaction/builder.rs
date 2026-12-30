@@ -18,10 +18,15 @@ use miden_protocol::block::BlockNumber;
 use miden_protocol::block::account_tree::AccountWitness;
 use miden_protocol::note::{Note, NoteId};
 use miden_protocol::package::loaded_mast_forest_from_package;
-use miden_protocol::transaction::{IesSealSeed, RawOutputNote, TransactionArgs, TransactionScript};
+use miden_protocol::transaction::{
+    IesSealSeed,
+    PreparedTransactionScript,
+    RawOutputNote,
+    TransactionArgs,
+    TransactionScript,
+};
 use miden_protocol::vm::Package;
 use miden_standards::account::auth::{FeeConversionInfo, commit_fee_conversion_info};
-use miden_standards::tx_script::SendNotesTransactionScript;
 use miden_tx::TransactionMastStore;
 use miden_tx::auth::BasicAuthenticator;
 use rand::RngExt;
@@ -234,14 +239,14 @@ impl<'chain> MockTransactionBuilder<'chain> {
         self
     }
 
-    /// Sets the transaction script and script arguments required to execute the provided
-    /// [`SendNotesTransactionScript`].
-    ///
-    /// The script's advice map entries are embedded in its MAST forest, so they load with the
-    /// script and need not be set here.
-    pub fn send_notes_script(self, script: &SendNotesTransactionScript) -> Self {
-        self.tx_script(script.tx_script().clone())
-            .tx_script_args(script.tx_script_args())
+    /// Sets the transaction script together with its arguments and advice map entries.
+    pub fn prepared_tx_script(
+        mut self,
+        prepared_script: impl Into<PreparedTransactionScript>,
+    ) -> Self {
+        let (tx_script, tx_script_args, advice_map) = prepared_script.into().into_parts();
+        self.advice_inputs.extend(advice_map.into());
+        self.tx_script(tx_script).tx_script_args(tx_script_args)
     }
 
     /// Sets the desired auth arguments.

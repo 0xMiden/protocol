@@ -382,7 +382,7 @@ async fn send_note_with_attachments(
 
     let mut tx_builder = mock_chain
         .build_transaction(wallet.id())
-        .send_notes_script(&send_script)
+        .prepared_tx_script(send_script)
         .foreign_accounts([mock_chain.get_foreign_account_inputs(faucet.id())?]);
     match recipient_preimage {
         RecipientPreimage::Expected => {

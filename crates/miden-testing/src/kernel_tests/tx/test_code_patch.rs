@@ -97,7 +97,7 @@ async fn note_scripts_are_put_into_code_patch() -> anyhow::Result<()> {
 
     let executed_tx = mock_chain
         .build_transaction(account.id())
-        .send_notes_script(&script)
+        .prepared_tx_script(script)
         .expected_output_notes(notes.iter().cloned().map(RawOutputNote::Full).collect())
         .build()?
         .execute()
@@ -133,7 +133,7 @@ async fn block_registers_created_procedures() -> anyhow::Result<()> {
     )?;
     let executed_tx = mock_chain
         .build_transaction(account.id())
-        .send_notes_script(&script)
+        .prepared_tx_script(script)
         .expected_output_notes(vec![RawOutputNote::Full(custom_note)])
         .build()?
         .execute()
@@ -173,7 +173,7 @@ async fn consumed_note_script_is_resolved_from_code_registry() -> anyhow::Result
     )?;
     let executed_tx = mock_chain
         .build_transaction(account.id())
-        .send_notes_script(&script)
+        .prepared_tx_script(script)
         .expected_output_notes(vec![RawOutputNote::Full(custom_note.clone())])
         .build()?
         .execute()
@@ -218,7 +218,7 @@ async fn referenced_present_top_level_root_is_a_dependency() -> anyhow::Result<(
 
     let executed_tx = mock_chain
         .build_transaction(account.id())
-        .send_notes_script(&script)
+        .prepared_tx_script(script)
         .expected_output_notes(notes.iter().cloned().map(RawOutputNote::Full).collect())
         .build()?
         .execute()
@@ -260,7 +260,7 @@ async fn referenced_absent_procedure_is_a_created_procedure() -> anyhow::Result<
 
     let executed_tx = mock_chain
         .build_transaction(account.id())
-        .send_notes_script(&script)
+        .prepared_tx_script(script)
         .expected_output_note(RawOutputNote::Full(note.clone()))
         .register_code(Arc::clone(AccountCode::mock_account_package().mast_forest()))
         .build()?
@@ -302,7 +302,7 @@ async fn absent_script_without_code_is_rejected() -> anyhow::Result<()> {
         AdviceInputs::default().with_map(note.recipient().to_advice_map_entries());
     let result = mock_chain
         .build_transaction(account.id())
-        .send_notes_script(&script)
+        .prepared_tx_script(script)
         .extend_advice_inputs(recipient_preimage)
         .build()?
         .execute()
@@ -695,8 +695,7 @@ async fn auth_note_with_created_script_is_accepted(
         &[PartialNote::from(script_note.clone())],
     )?;
     let builder = TestTransactionBuilder::new(account)
-        .tx_script(script.tx_script().clone())
-        .tx_script_args(script.tx_script_args())
+        .prepared_tx_script(script)
         .expected_output_note(RawOutputNote::Full(script_note.clone()));
 
     let executed_tx = with_auth_note(builder, &auth_note, is_expected).build()?.execute().await?;
@@ -749,8 +748,7 @@ async fn auth_procedure_reads_code_patch_commitment(
             &[PartialNote::from(note.clone())],
         )?;
         builder = builder
-            .tx_script(script.tx_script().clone())
-            .tx_script_args(script.tx_script_args())
+            .prepared_tx_script(script)
             .expected_output_note(RawOutputNote::Full(note));
     }
     let executed_tx = builder.build()?.execute().await?;

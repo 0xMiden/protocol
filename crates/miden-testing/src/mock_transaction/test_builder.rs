@@ -13,7 +13,7 @@ use miden_protocol::assembly::debuginfo::SourceManagerSync;
 use miden_protocol::note::Note;
 use miden_protocol::testing::account_id::ACCOUNT_ID_REGULAR_PUBLIC_ACCOUNT_UPDATABLE_CODE;
 use miden_protocol::testing::noop_auth_component::NoopAuthComponent;
-use miden_protocol::transaction::{RawOutputNote, TransactionScript};
+use miden_protocol::transaction::{PreparedTransactionScript, RawOutputNote, TransactionScript};
 use miden_protocol::{EMPTY_WORD, MastForest};
 use miden_standards::testing::account_component::IncrNonceAuthComponent;
 use miden_standards::testing::mock_account::MockAccountExt;
@@ -126,6 +126,16 @@ impl TestTransactionBuilder {
     pub(crate) fn tx_script_args(mut self, tx_script_args: Word) -> Self {
         self.tx_script_args = tx_script_args;
         self
+    }
+
+    /// Set the transaction script together with its arguments and advice map entries.
+    pub(crate) fn prepared_tx_script(
+        mut self,
+        prepared_script: impl Into<PreparedTransactionScript>,
+    ) -> Self {
+        let (tx_script, tx_script_args, advice_map) = prepared_script.into().into_parts();
+        self.advice_inputs.extend(advice_map.into());
+        self.tx_script(tx_script).tx_script_args(tx_script_args)
     }
 
     /// Set the desired auth arguments.

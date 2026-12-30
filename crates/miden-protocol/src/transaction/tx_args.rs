@@ -9,6 +9,7 @@ use crate::EMPTY_WORD;
 use crate::account::AccountUpgrade;
 use crate::account::auth::BoundSignature;
 use crate::note::{NoteId, NoteRecipient};
+use crate::transaction::PreparedTransactionScript;
 use crate::vm::{AdviceInputs, AdviceMap};
 
 // TRANSACTION ARGUMENTS
@@ -120,6 +121,18 @@ impl TransactionArgs {
         self.tx_script = Some(tx_script);
         self.tx_script_args = tx_script_args;
         self
+    }
+
+    /// Returns new [`TransactionArgs`] instantiated with the provided prepared transaction script,
+    /// whose advice map entries extend the existing advice inputs.
+    ///
+    /// If the transaction script and arguments are already set, they will be overwritten with the
+    /// newly provided ones.
+    #[must_use]
+    pub fn with_prepared_tx_script(mut self, prepared_script: PreparedTransactionScript) -> Self {
+        let (tx_script, tx_script_args, advice_map) = prepared_script.into_parts();
+        self.extend_advice_inputs(advice_map.into());
+        self.with_tx_script_and_args(tx_script, tx_script_args)
     }
 
     /// Returns new [`TransactionArgs`] instantiated with the provided note arguments.
@@ -277,12 +290,16 @@ impl Default for TransactionArgs {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+    use std::sync::Arc;
     use std::vec::Vec;
+
+    use anyhow::Context;
 
     use crate::account::AccountUpgrade;
     use crate::note::Note;
-    use crate::transaction::TransactionArgs;
-    use crate::vm::AdviceInputs;
+    use crate::transaction::{PreparedTransactionScript, TransactionArgs, TransactionScript};
+    use crate::utils::create_external_node_forest;
+    use crate::vm::{AdviceInputs, AdviceMap};
     use crate::{Felt, Word};
 
     #[test]
@@ -308,5 +325,32 @@ mod tests {
         assert_eq!(tx_args.advice_inputs(), &advice_inputs);
         assert_eq!(tx_args.tx_script_args(), Word::new([Felt::from(4_u32); 4]));
         assert_eq!(tx_args.auth_args(), Word::new([Felt::from(5_u32); 4]));
+    }
+
+    #[test]
+    fn with_prepared_tx_script_keeps_existing_advice() -> anyhow::Result<()> {
+        let mast = create_external_node_forest([Word::empty()])?;
+        let entrypoint = mast
+            .find_procedure_root(Word::empty())
+            .context("external node forest should contain its root")?;
+        let script_key = Word::from([1, 2, 3, 4_u32]);
+        let prepared = PreparedTransactionScript::new(
+            TransactionScript::from_parts(Arc::new(mast), entrypoint)?,
+            script_key,
+            AdviceMap::from_iter([(script_key, vec![Felt::from(42_u32)])]),
+        );
+
+        let caller_map =
+            AdviceMap::from_iter([(Word::from([5, 6, 7, 8_u32]), vec![Felt::from(9_u32)])]);
+        let mut expected_map = caller_map.clone();
+        expected_map.extend(prepared.advice_map().clone());
+
+        let tx_args = TransactionArgs::new(caller_map).with_prepared_tx_script(prepared.clone());
+
+        assert_eq!(tx_args.tx_script(), Some(prepared.script()));
+        assert_eq!(tx_args.tx_script_args(), prepared.script_args());
+        assert_eq!(tx_args.advice_inputs().map(), &expected_map);
+
+        Ok(())
     }
 }

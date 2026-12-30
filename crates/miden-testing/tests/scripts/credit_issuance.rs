@@ -1407,7 +1407,7 @@ async fn send_stablecoins(
 
     Ok(mock_chain
         .build_transaction(holder.id())
-        .send_notes_script(&script)
+        .prepared_tx_script(script)
         .expected_output_note(RawOutputNote::Full(note))
         .foreign_accounts(vec![mock_chain.get_foreign_account_inputs(stablecoin_faucet_id)?])
         .build()?
@@ -1439,7 +1439,7 @@ async fn send_note(
 
     let send_tx = mock_chain
         .build_transaction(sender.clone())
-        .send_notes_script(&send_notes_script)
+        .prepared_tx_script(send_notes_script)
         .expected_output_note(RawOutputNote::Full(note))
         .foreign_accounts(foreign_accounts)
         .native_fee_auth_args()
