@@ -72,6 +72,7 @@ use rand::SeedableRng;
 use rand::rngs::SmallRng;
 
 use super::test_ies::{SealingAccount, execute_sealing_transaction, secret_key};
+use crate::mock_chain::load_default_packages;
 use crate::{AccountState, Auth, MockChain, TestTransactionBuilder};
 
 /// Tests that a transaction which uses FPI and a signature can be re-executed from its executed
@@ -230,8 +231,9 @@ async fn mast_loading_preserves_data_store_errors() -> anyhow::Result<()> {
     let tx_inputs = mock_tx.tx_inputs().clone();
     let auth_root = *tx_inputs.account().code().procedures()[0].mast_root();
     let mut data_store = TransactionInputsDataStore::new(tx_inputs.clone());
-    // Keep the built-in packages, but omit the account's code so authentication must fetch it.
+    // Keep the default packages, but omit the account's code so authentication must fetch it.
     data_store.mast_store = TransactionMastStore::new();
+    load_default_packages(&data_store.mast_store);
 
     let error = TransactionExecutor::<'_, '_, _, UnreachableAuth>::new(&data_store)
         .execute_transaction(
@@ -348,6 +350,7 @@ struct TransactionInputsDataStore {
 impl TransactionInputsDataStore {
     fn new(tx_inputs: TransactionInputs) -> Self {
         let mast_store = TransactionMastStore::new();
+        load_default_packages(&mast_store);
         mast_store.load_account_code(tx_inputs.account().code());
         for foreign_account in tx_inputs.foreign_accounts().values() {
             mast_store.load_account_code(foreign_account.code());

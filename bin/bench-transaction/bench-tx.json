@@ -2,7 +2,7 @@
   "consume single P2ID note with Falcon signing": {
     "provenance": "producer_measured",
     "prologue": 5129,
-    "total_cycles": 48713,
+    "total_cycles": 45601,
     "notes_processing": 2422,
     "note_execution": [
       {
@@ -12,18 +12,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 41121,
+      "total": 38009,
       "auth_procedure": 34683
     },
     "trace": {
-      "core_rows": 48759,
-      "chiplets_rows": 6994,
-      "eidos_compression_rows": 110560,
+      "core_rows": 45647,
+      "chiplets_rows": 6292,
+      "eidos_compression_rows": 97632,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 4856,
+        "hasher_rows": 4184,
         "bitwise_rows": 89,
-        "memory_rows": 2047,
+        "memory_rows": 2017,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }
@@ -32,7 +32,7 @@
   "consume single P2ID note with ECDSA signing": {
     "provenance": "producer_measured",
     "prologue": 5129,
-    "total_cycles": 19467,
+    "total_cycles": 16355,
     "notes_processing": 2422,
     "note_execution": [
       {
@@ -42,18 +42,18 @@
     ],
     "tx_script_processing": 41,
     "epilogue": {
-      "total": 11875,
+      "total": 8763,
       "auth_procedure": 5437
     },
     "trace": {
-      "core_rows": 19513,
-      "chiplets_rows": 4521,
-      "eidos_compression_rows": 66720,
+      "core_rows": 16401,
+      "chiplets_rows": 3819,
+      "eidos_compression_rows": 53792,
       "byte_pair_lookup_rows": 65536,
       "chiplets_shape": {
-        "hasher_rows": 3488,
+        "hasher_rows": 2816,
         "bitwise_rows": 113,
-        "memory_rows": 918,
+        "memory_rows": 888,
         "kernel_rom_rows": 1,
         "ace_rows": 0
       }

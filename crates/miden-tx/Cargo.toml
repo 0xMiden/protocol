@@ -25,7 +25,6 @@ std = [
   "miden-protocol/std",
   "miden-prover/std",
   "miden-standards/std",
-  "miden-usdcx/std",
 ]
 testing = ["miden-processor/testing", "miden-protocol/testing", "miden-standards/testing"]
 
@@ -34,7 +33,6 @@ testing = ["miden-processor/testing", "miden-protocol/testing", "miden-standards
 miden-agglayer  = { workspace = true }
 miden-protocol  = { workspace = true }
 miden-standards = { workspace = true }
-miden-usdcx     = { workspace = true }
 
 # Miden dependencies
 miden-core-lib  = { workspace = true }
