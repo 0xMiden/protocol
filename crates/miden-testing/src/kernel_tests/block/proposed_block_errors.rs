@@ -32,6 +32,7 @@ fn with_reference_block_commitment(batch: &ProvenBatch, commitment: Word) -> Pro
         batch.account_updates().clone(),
         batch.input_notes().clone(),
         batch.output_notes().to_vec(),
+        batch.batch_note_tree_root(),
         batch.batch_expiration_block_num(),
         batch.transactions().clone(),
         batch.transaction_logs().clone(),
