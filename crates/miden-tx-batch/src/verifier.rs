@@ -1,5 +1,4 @@
 use miden_protocol::batch::{BatchKernel, BatchOutputs, ProvenBatch};
-use miden_protocol::block::BlockNumber;
 use miden_protocol::vm::ProgramInfo;
 use miden_protocol::{PROTOCOL_PROOF_HASH, Word};
 use miden_verifier::{ExecutionClaim, ExecutionProof, VerificationError, Verifier};
@@ -55,12 +54,13 @@ impl BatchVerifier {
         let stack_inputs =
             BatchKernel::build_input_stack(batch.reference_block_commitment(), batch.id());
 
-        // The kernel binds the batch's INPUT_NOTES_COMMITMENT but not the batch note tree root or
-        // expiration, so those are passed as the empty word and zero.
+        // The kernel binds the batch's INPUT_NOTES_COMMITMENT but not the batch note tree root, so
+        // that is passed as the empty word. The expiration is the running minimum the kernel
+        // computes from (unverified) advice, which must equal the batch's claimed expiration.
         let stack_outputs = BatchOutputs::new(
             batch.input_notes().commitment(),
             Word::empty(),
-            BlockNumber::from(0u32),
+            batch.batch_expiration_block_num(),
         )
         .into_stack_outputs();
 
